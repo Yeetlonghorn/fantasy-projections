@@ -33,6 +33,13 @@ def make_stats(pos: str, tier: int, rng: random.Random) -> dict:
         s = dict(rec=6.2 * k, rec_yds=78 * k, rec_tds=0.5 * k, rush_att=0.2, rush_yds=1.5, rush_tds=0.01)
     elif pos == "TE":
         s = dict(rec=4.6 * k, rec_yds=48 * k, rec_tds=0.38 * k)
+    elif pos == "K":
+        s = dict(fg_made_0_39=rng.uniform(0.7, 1.2), fg_made_40_49=rng.uniform(0.4, 0.8), fg_made_50p=rng.uniform(0.15, 0.45),
+                 fg_missed=rng.uniform(0.2, 0.4), xp_made=rng.uniform(1.8, 3.2))
+        s["fg_made"] = s["fg_made_0_39"] + s["fg_made_40_49"] + s["fg_made_50p"]
+        return s
+    elif pos in ("LB", "DB"):
+        return dict(tackles=(7.5 if pos == "LB" else 5.5) * k * rng.uniform(0.85, 1.15))
     s["fumbles_lost"] = 0.02 * k
     s["two_pt"] = 0.02 * k
     return s
@@ -81,6 +88,7 @@ def main():
         ko_of[away] = ko_of[home] = ko
 
     # roster
+    extra = []  # K / LB / DB, same tuple shape; kept out of `players` so DK logic is untouched
     players = []  # (pid, name, pos, team, tier, stats)
     n = 0
     names_used = set()
@@ -95,7 +103,14 @@ def main():
                 n += 1
                 players.append((f"{4000 + n}", name, pos, team, tier, make_stats(pos, tier, rng)))
         players.append((team, f"{team} D/ST", "DST", team, 0, {}))
-    for pid, name, pos, team, *_ in players:
+    # kickers and IDP (no DK salaries / DK projections for these)
+    for team in TEAMS:
+        for pos, count in [("K", 1), ("LB", 3), ("DB", 3)]:
+            for tier in range(count):
+                name = f"{rng.choice(FIRST)} {rng.choice(LAST)} {pos}{tier + 1}"  # name pool is exhausted by offense
+                n += 1
+                extra.append((f"{4000 + n}", name, pos, team, tier, make_stats(pos, tier, rng)))
+    for pid, name, pos, team, *_ in players + extra:
         con.execute("INSERT INTO players VALUES (?,?,?,?,?,?,?,?,?)",
                     (pid, name, name.lower(), "DEF" if pos == "DST" else pos, team, None, None, "Active", ts))
 
@@ -107,13 +122,15 @@ def main():
         run_ids.append(cur.lastrowid)
     for run_id in run_ids[1:]:
         jitter = 1.0 if run_id == run_ids[-1] else 0.93
-        for pid, name, pos, team, tier, stats in players:
+        for pid, name, pos, team, tier, stats in players + extra:
             if pos != "DST":
                 for st, v in stats.items():
                     con.execute("INSERT INTO stat_projections VALUES (?,?,?,?,?,?,?)",
                                 (run_id, pid, st, round(v * jitter, 2), round(v * 0.45 + 0.1, 2),
                                  "market" if tier < 2 and rng.random() < 0.8 else "model", rng.randint(1, 5)))
             for sc in ("std", "half", "ppr", "dk"):
+                if pos in ("K", "LB", "DB") and sc == "dk":
+                    continue
                 if pos == "DST":
                     mean = rng.uniform(3.0, 9.5) * (1.0 if sc != "dk" else 1.05)
                     sd = 3.6

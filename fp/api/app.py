@@ -9,13 +9,17 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from fp import db
+from fp.markets import IDP_POSITIONS, IDP_STATS, KICKER_STATS
 
 WEB_DIR = Path(__file__).resolve().parent.parent.parent / "web"
 KEY_STATS = ["pass_yds", "pass_tds", "pass_int", "rush_att", "rush_yds", "rush_tds",
-             "rec", "rec_yds", "rec_tds"]
+             "rec", "rec_yds", "rec_tds", *KICKER_STATS, *IDP_STATS]
 SCORINGS = ("std", "half", "ppr", "dk")
 POSITIONS = {"QB": ("QB",), "RB": ("RB",), "WR": ("WR",), "TE": ("TE",),
-             "FLEX": ("RB", "WR", "TE"), "DST": ("DST", "DEF")}
+             "FLEX": ("RB", "WR", "TE"), "DST": ("DST", "DEF"),
+             "K": ("K",), "LB": ("LB",), "DB": ("DB",), "IDP": tuple(IDP_POSITIONS)}
+# ALL = offense + DST only; kickers and IDP are never mixed in.
+ALL_POSITIONS = ("QB", "RB", "WR", "TE", "DST", "DEF")
 
 app = FastAPI(title="Fantasy Projections")
 
@@ -91,10 +95,9 @@ def projections(
 
         sql = "SELECT * FROM fp_projections WHERE run_id=? AND scoring=?"
         args: list = [run_id, scoring]
-        if position != "ALL":
-            ps = POSITIONS[position]
-            sql += f" AND position IN ({','.join('?' * len(ps))})"
-            args += ps
+        ps = ALL_POSITIONS if position == "ALL" else POSITIONS[position]
+        sql += f" AND position IN ({','.join('?' * len(ps))})"
+        args += ps
         sql += " ORDER BY mean DESC, name"
         base = con.execute(sql, args).fetchall()
 

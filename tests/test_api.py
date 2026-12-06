@@ -110,3 +110,37 @@ def test_optimize_errors(client):
 def test_static_pages(client):
     assert client.get("/").status_code == 200
     assert client.get("/optimizer.html").status_code == 200
+
+
+def _proj(client, **kw):
+    return client.get("/api/projections", params={"season": 2026, "week": 14, "scoring": "ppr", **kw}).json()["rows"]
+
+
+def test_kicker_projections(client):
+    rows = _proj(client, position="K")
+    assert rows and {r["position"] for r in rows} == {"K"}
+    assert [r["pos_rank"] for r in rows[:3]] == ["K1", "K2", "K3"]
+    for s in ("fg_made", "fg_made_0_39", "fg_made_40_49", "fg_made_50p", "xp_made"):
+        assert s in rows[0]["stats"]
+
+
+def test_idp_projections(client):
+    lb, db_, idp = (_proj(client, position=p) for p in ("LB", "DB", "IDP"))
+    assert lb and db_ and {r["position"] for r in lb} == {"LB"} and {r["position"] for r in db_} == {"DB"}
+    assert {r["position"] for r in idp} == {"LB", "DB"} and len(idp) == len(lb) + len(db_)
+    assert lb[0]["pos_rank"] == "LB1" and "tackles" in lb[0]["stats"]
+    # IDP overall ordering is by projection, pos_rank counts within each position
+    assert all(idp[i]["proj"] >= idp[i + 1]["proj"] for i in range(len(idp) - 1))
+    assert {r["pos_rank"] for r in idp if r["position"] == "DB"} >= {"DB1", "DB2"}
+
+
+def test_all_and_flex_exclude_k_idp(client):
+    for p in ("ALL", "FLEX"):
+        assert not {r["position"] for r in _proj(client, position=p)} & {"K", "LB", "DB"}
+    assert "DST" in {r["position"] for r in _proj(client, position="ALL")}
+
+
+def test_k_idp_have_no_dk_rows(client):
+    for p in ("K", "LB", "DB", "IDP"):
+        assert _proj(client, position=p, scoring="dk") == []
+    assert not {r["position"] for r in _proj(client, scoring="dk")} & {"K", "LB", "DB"}
