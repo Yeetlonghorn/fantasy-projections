@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from fp import db
-from fp.markets import PROJECTED_STATS
-from fp.model import devig, props, scoring, team, usage
+from fp.markets import KICKER_STATS, PROJECTED_STATS
+from fp.model import devig, idp, kicker, props, scoring, team, usage
 from fp.model.project import run_projections
 from fp.model.simulate import fantasy_distribution
 from tests.fixtures_quant import IMPLIED, make_fixture_db
@@ -146,7 +146,7 @@ def test_run_projections_fixture(fx):
     fp = {(r["player_id"], r["scoring"]): dict(r) for r in
           fx.execute("SELECT * FROM fp_projections WHERE run_id=?", (run_id,))}
     # every skill player has all stats and all 4 scorings; 4 DSTs
-    skill = [p for p in st if "_" in p]
+    skill = [p for p in st if "_" in p and p.split("_")[1][:1] in "QRWT"]
     assert len(skill) == 33
     for p in skill:
         assert set(PROJECTED_STATS) <= set(st[p])
@@ -269,3 +269,154 @@ def test_lines_without_props_or_history(tmp_path):
     r = con.execute("SELECT * FROM fp_projections WHERE run_id=? AND player_id='x' AND scoring='dk'", (run_id,)).fetchone()
     assert r is not None and r["mean"] > 0 and r["team"] == "DAL" and r["opp"] == "NYG"
     assert con.execute("SELECT COUNT(*) FROM fp_projections WHERE run_id=? AND position='DST'", (run_id,)).fetchone()[0] == 8
+
+
+# ---------------- kickers ----------------
+def test_kicker_scoring_arithmetic():
+    line = dict(fg_made_0_39=2, fg_made_40_49=1, fg_made_50p=1, fg_missed=1, xp_made=3, xp_missed=1)
+    for sc in ("std", "half", "ppr"):
+        assert scoring.points(line, sc) == pytest.approx(6 + 4 + 5 - 1 + 3 - 1)
+    assert scoring.points(line, "dk") == 0  # DK has no kickers
+    assert scoring.points(dict(tackles=7), "ppr") == 7 and scoring.points(dict(tackles=7), "dk") == 0
+
+
+def test_kicking_pts_round_trip():
+    for mean, line in ((7.8, 7.5), (6.2, 6.5), (9.4, 8.5)):
+        o, u = props.prob_over_under("kicking_pts", mean, line)
+        assert props.solve_mean("kicking_pts", line, o / (o + u)) == pytest.approx(mean, rel=1e-3)
+    assert props.kicking_pts_pmf(8.0).sum() == pytest.approx(1.0, abs=1e-6)
+    assert (np.arange(len(props.kicking_pts_pmf(8.0))) * props.kicking_pts_pmf(8.0)).sum() == pytest.approx(8.0, rel=1e-4)
+
+
+def _ctx(implied=24.0, opp_implied=21.0):
+    v = team.team_volume(implied, implied - opp_implied)
+    return {"implied": implied, "hist": {}, **v}
+
+
+def test_fg_distance_split_and_misses():
+    rows = [dict(fg_att=3, fg_made=3, fg_made_0_39=0, fg_made_40_49=1, fg_made_50p=2, xp_att=2, xp_made=2)] * 6
+    st, info = kicker.kicker_means(_ctx(), rows, {"kicking_pts": (8.5, 3)})
+    bands = sum(st[k]["mean"] for k in ("fg_made_0_39", "fg_made_40_49", "fg_made_50p"))
+    assert bands == pytest.approx(st["fg_made"]["mean"])
+    assert st["fg_missed"]["mean"] == pytest.approx(st["fg_att"]["mean"] - st["fg_made"]["mean"])
+    assert st["xp_missed"]["mean"] == pytest.approx(st["xp_att"]["mean"] - st["xp_made"]["mean"])
+    # long-range kicker history moves his 50+ share above the league share, but shrunk (< raw 67%)
+    assert kicker.LEAGUE_DIST[2] < st["fg_made_50p"]["mean"] / st["fg_made"]["mean"] < 0.5
+    assert info["rates"]["fg_pct"] > kicker.LEAGUE_FG_PCT
+    # simulated fantasy mean = exact linear mean
+    dist, _ = kicker.kicker_distribution(st, info["rates"], n=20000, seed=3)
+    assert dist["std"]["mean"] == pytest.approx(scoring.points({k: v["mean"] for k, v in st.items()}, "std"))
+    assert dist["std"]["p10"] < dist["std"]["p50"] < dist["std"]["p90"]
+    assert "dk" not in dist
+
+
+def test_kicking_pts_market_blend():
+    c = _ctx()
+    m0, _ = kicker.kicker_means(c, None, {})
+    model_pts = 3 * m0["fg_made"]["mean"] + m0["xp_made"]["mean"]
+    m1, info = kicker.kicker_means(c, None, {"kicking_pts": (model_pts + 2.0, 5)})
+    new_pts = 3 * m1["fg_made"]["mean"] + m1["xp_made"]["mean"]
+    assert model_pts + 1.4 < new_pts < model_pts + 1.95        # mostly toward the market, blended
+    assert m1["fg_made"]["mean"] > m0["fg_made"]["mean"] and m1["xp_made"]["mean"] > m0["xp_made"]["mean"]
+    assert m1["fg_made"]["source"] == "market" and m0["fg_made"]["source"] == "model"
+    assert 0.5 < kicker.market_share(m1, info) < 1
+
+
+def test_kicker_volume_follows_implied_points():
+    lo, _ = kicker.kicker_means(_ctx(17.0, 24.0), None)
+    hi, _ = kicker.kicker_means(_ctx(29.0, 20.0), None)
+    assert hi["xp_att"]["mean"] > lo["xp_att"]["mean"] + 1 and hi["fg_att"]["mean"] > lo["fg_att"]["mean"]
+
+
+# ---------------- IDP ----------------
+def test_tackle_prop_round_trip():
+    for mean, line in ((8.3, 7.5), (4.6, 4.5), (10.2, 9.5)):
+        o, u = props.prob_over_under("tackles", mean, line)
+        assert props.solve_mean("tackles", line, o / (o + u)) == pytest.approx(mean, rel=1e-3)
+    rows = [dict(player_id="d", market="tackles", book=b, fetched_at="t", line=6.5, over_price=-110, under_price=-110)
+            for b in ("draftkings", "fanduel")]
+    rows += [dict(player_id="e", market=m, book="draftkings", fetched_at="t", line=ln, over_price=-110, under_price=-110)
+             for m, ln in (("tackles_solo", 4.5), ("tackle_assists", 1.5))]
+    c = props.consensus_from_rows(rows, extra_markets=props.IDP_EXTRA_MARKETS)
+    assert 6.6 < c[("d", "tackles")]["mean"] < 7.3 and c[("d", "tackles")]["n_books"] == 2
+    mk = {k[1]: (v["mean"], v["n_books"]) for k, v in c.items() if k[0] == "e"}
+    combined = idp.market_tackles(mk)[0]
+    assert combined == pytest.approx(mk["tackles_solo"][0] + mk["tackle_assists"][0])
+    solo_only = idp.market_tackles({"tackles_solo": mk["tackles_solo"]})[0]
+    assert solo_only == pytest.approx(mk["tackles_solo"][0] / idp.SOLO_SHARE)
+
+
+def _def_hist(team="DAL", weeks=6, lb=9, db=5, team_tk=60):
+    rows, tw = {"lb": [], "db": []}, {}
+    for wk in range(12, 12 - weeks, -1):
+        rows["lb"].append(dict(season=2026, week=wk, team=team, tackles=lb))
+        rows["db"].append(dict(season=2026, week=wk, team=team, tackles=db))
+        tw[(2026, wk, team)] = team_tk
+    return rows, tw
+
+
+def test_team_tackles_fallback_scales_with_opponent_plays():
+    rows, tw = _def_hist()
+    roster = [dict(pid="lb", pos="LB", avail=1.0, rows=rows["lb"]), dict(pid="db", pos="DB", avail=1.0, rows=rows["db"]),
+              dict(pid="new", pos="DB", avail=1.0, rows=None)]
+    lo = idp.allocate_team_tackles(idp.expected_team_tackles(55, 1.0), roster, {}, tw)
+    hi = idp.allocate_team_tackles(idp.expected_team_tackles(70, 1.0), roster, {}, tw)
+    for p in ("lb", "db", "new"):
+        assert hi[p]["mean"] == pytest.approx(lo[p]["mean"] * 70 / 55)
+    assert 8 < hi["lb"]["mean"] < 11 and lo["new"]["mean"] < 1
+    # team rate calibrated from history: def_tackles per opponent play
+    team_rows = [dict(season=2026, week=w, team=t, opp=o, plays=pl, def_tackles=dt)
+                 for w in range(5, 12) for t, o, pl, dt in (("DAL", "NYG", 60, 66), ("NYG", "DAL", 66, 60))]
+    league, rates = idp.tackle_rates(team_rows, idp.team_week_tackles(team_rows, []))
+    assert league == pytest.approx(1.0) and rates["DAL"] == pytest.approx(1.0)
+    # more opponent plays through team.py -> more expected tackles
+    assert team.team_volume(28, 7)["plays"] > team.team_volume(18, -7)["plays"]
+
+
+def test_idp_injury_and_market():
+    rows, tw = _def_hist()
+    roster = [dict(pid="lb", pos="LB", avail=0.0, rows=rows["lb"]),
+              dict(pid="lb2", pos="LB", avail=1.0, rows=[dict(r, tackles=4) for r in rows["lb"]]),
+              dict(pid="db", pos="DB", avail=0.85, rows=rows["db"])]
+    base = idp.allocate_team_tackles(60, [dict(r, avail=1.0) for r in roster], {}, tw)
+    out = idp.allocate_team_tackles(60, roster, {"db": {"tackles": (6.0, 3)}}, tw)
+    assert out["lb"]["mean"] == 0
+    assert out["lb2"]["mean"] > base["lb2"]["mean"] * 1.5          # absorbs the injured starter's volume
+    assert out["db"] == {"mean": pytest.approx(6.0 * 0.85), "source": "market", "n_books": 3}
+
+
+def test_kickers_idp_end_to_end(fx):
+    run_id = run_projections(fx, 2026, 13)
+    st = _stats(fx, run_id)
+    fp = {(r["player_id"], r["scoring"]): dict(r) for r in
+          fx.execute("SELECT * FROM fp_projections WHERE run_id=?", (run_id,))}
+    for t in IMPLIED:
+        k = f"{t}_K1"
+        assert set(KICKER_STATS) <= set(st[k])
+        assert (k, "dk") not in fp and (f"{t}_LB1", "dk") not in fp
+        f = fp[(k, "std")]
+        assert f["position"] == "K" and f["team"] == t and f["game_id"] and 5 < f["mean"] < 11
+        assert f["p10"] < f["p50"] < f["p90"]
+        assert fp[(k, "std")]["mean"] == pytest.approx(fp[(k, "ppr")]["mean"])
+        assert 6 < fp[(f"{t}_LB1", "std")]["mean"] < 11
+        assert 0 < fp[(f"{t}_DB3", "std")]["mean"] < 1.2         # no props, no history -> replacement
+    assert ("KC_K2", "std") not in fp                              # IR kicker skipped, K1 projected
+    assert st["KC_K1"]["fg_made"][1] == "market" and st["NYG_K1"]["fg_made"][1] == "model"
+    assert fp[("KC_K1", "std")]["market_share"] > 0.5 and fp[("NYG_K1", "std")]["market_share"] == 0
+    assert st["BUF_LB1"]["tackles"][1] == "market"                 # from solo + assist props
+    assert st["KC_DB1"]["tackles"][1] == "market" and st["KC_DB2"]["tackles"][1] == "model"
+    assert fp[("NYG_LB2", "std")]["mean"] == 0                     # Out
+    assert 2 < fp[("KC_LB2", "std")]["mean"] < 8 and fp[("KC_LB2", "std")]["opp"] == "BUF"
+
+
+def test_kickers_idp_without_history_or_props(tmp_path):
+    con = db.connect(tmp_path / "k.db")
+    con.execute("INSERT INTO game_lines VALUES ('2026_13_DAL_NYG','dk','t',3.0,-110,-110,44.0,-110,-110,NULL,NULL)")
+    con.executemany("INSERT INTO players(player_id, full_name, search_name, position, team) VALUES (?,?,?,?,?)",
+                    [("k", "K K", "kk", "K", "DAL"), ("l", "L B", "lb", "LB", "NYG"), ("c", "C B", "cb", "CB", "NYG")])
+    con.commit()
+    run_id = run_projections(con, 2026, 13)
+    rows = {r["player_id"]: dict(r) for r in con.execute(
+        "SELECT * FROM fp_projections WHERE run_id=? AND scoring='std'", (run_id,))}
+    assert 5 < rows["k"]["mean"] < 10 and rows["k"]["opp"] == "NYG"
+    assert rows["c"]["position"] == "DB" and 0 < rows["l"]["mean"] < 1.5

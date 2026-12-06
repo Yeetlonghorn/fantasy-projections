@@ -159,7 +159,7 @@ def team_history(con: sqlite3.Connection, season: int, week: int, n: int = 6) ->
             by[t].append(dict(r))
     for t, rs in by.items():
         def avg(k):
-            v = [x[k] for x in rs if x[k] is not None]
+            v = [x.get(k) for x in rs if x.get(k) is not None]
             return sum(v) / len(v) if v else None
         pa, ra, pl = avg("pass_att"), avg("rush_att"), avg("plays")
         db_rate = sacks_taken = None
@@ -168,7 +168,8 @@ def team_history(con: sqlite3.Connection, season: int, week: int, n: int = 6) ->
             db_rate = (pa + sacks_taken) / pl
         out[t] = {"n": len(rs), "plays": pl, "db_rate": db_rate, "sacks_taken": sacks_taken, "pf": avg("points_for"), "pa": avg("points_against"),
                   "sacks": avg("sacks"), "def_int": avg("def_int"), "fumbles_rec": avg("fumbles_rec"),
-                  "def_tds": avg("def_tds")}
+                  "def_tds": avg("def_tds"), "fg_att": avg("fg_att"), "fg_made": avg("fg_made"),
+                  "xp_att": avg("xp_att"), "xp_made": avg("xp_made"), "def_tackles": avg("def_tackles")}
     return out
 
 

@@ -376,3 +376,25 @@ def reconcile_passing(out: dict, qb: str, qb_weight: float = RECONCILE_QB_W) -> 
     for st in out.values():  # keep catches physically below targets after scaling
         if st["targets"]["mean"] > 0:
             st["rec"]["mean"] = min(st["rec"]["mean"], 0.98 * st["targets"]["mean"])
+
+
+def recent_player_rows(con: sqlite3.Connection, season: int, week: int, gsis_map: dict[str, str],
+                       positions: tuple[str, ...] | None = None, n: int = N_GAMES) -> tuple[dict, list]:
+    """({player_id: [row dicts, most recent first, <= n]}, all row dicts) from player_week_stats for the
+    current season before `week` and the previous season. Columns missing in an old DB read as None."""
+    try:
+        rows = con.execute(
+            """SELECT * FROM player_week_stats WHERE (season=? AND week<?) OR season=?
+               ORDER BY season DESC, week DESC""", (season, week, season - 1)).fetchall()
+    except sqlite3.Error:
+        return {}, []
+    per, alls = defaultdict(list), []
+    for r in rows:
+        d = dict(r)
+        alls.append(d)
+        if positions and (d.get("position") or "") not in positions:
+            continue
+        pid = d.get("player_id") or gsis_map.get(d.get("gsis_id"))
+        if pid and len(per[pid]) < n:
+            per[pid].append(d)
+    return dict(per), alls

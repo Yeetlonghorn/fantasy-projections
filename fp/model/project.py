@@ -5,7 +5,7 @@
 
 Pipeline: week games -> team contexts (team totals / lines) -> prop consensus -> per-team usage
 allocation (markets first, usage model fills gaps, team adds up) -> Monte Carlo fantasy distributions
--> DSTs -> write projection_runs / stat_projections / fp_projections. Missing data degrades to model
+-> DSTs -> kickers (fp.model.kicker) and IDP tackles (fp.model.idp) -> write projection_runs / stat_projections / fp_projections. Missing data degrades to model
 defaults; any per-team/per-player failure is logged in projection_runs.notes, never raised.
 """
 from __future__ import annotations
@@ -15,19 +15,26 @@ import logging
 import sqlite3
 import sys
 import traceback
+from collections import defaultdict
 from datetime import datetime, timezone
 
 from fp import db
-from fp.markets import SCORING, SCORING_SYSTEMS
+from fp.markets import IDP_POSITIONS, SCORING, SCORING_SYSTEMS
 from fp.model import dst as dst_mod
+from fp.model import idp as idp_mod
+from fp.model import kicker as kicker_mod
 from fp.model.props import market_consensus
 from fp.model.simulate import fantasy_distribution
 from fp.model.team import build_team_contexts, week_games
-from fp.model.usage import allocate_team, availability, load_history
+from fp.model.usage import allocate_team, availability, load_history, recent_player_rows
 from fp.teams import norm_team
 
 log = logging.getLogger("fp.model")
 POSITIONS = ("QB", "RB", "WR", "TE")
+# K / IDP positions (Sleeper detail positions mapped onto the contract's K, LB, DB)
+DEF_POS_MAP = {"K": "K", "PK": "K", "LB": "LB", "ILB": "LB", "OLB": "LB", "MLB": "LB",
+               "DB": "DB", "CB": "DB", "S": "DB", "SS": "DB", "FS": "DB"}
+KICK_IDP_MARKETS = {"fg_made", "xp_made", "kicking_pts", "tackles", "tackles_solo", "tackle_assists"}
 SKIP_PLAYER_STATUS = {"inactive", "practice squad"}
 OUT_PLAYER_STATUS = {"injured reserve", "physically unable to perform", "suspended", "non football injury"}
 
@@ -59,7 +66,7 @@ def build_rosters(con, teams: set[str], market: dict, notes: list) -> dict[str, 
     inj = {}
     for r in _q(con, "SELECT player_id, status, updated_at FROM injuries WHERE player_id IS NOT NULL ORDER BY updated_at"):
         inj[r["player_id"]] = r["status"]
-    market_pids = {pid for pid, _ in market}
+    market_pids = {pid for pid, mkt in market if mkt not in KICK_IDP_MARKETS}
 
     rosters: dict[str, list[dict]] = {t: [] for t in teams}
     seen = set()
@@ -91,6 +98,104 @@ def _market_share(stats: dict, scoring: str) -> float:
     tot = sum(abs(w.get(k, 0) * v["mean"]) for k, v in stats.items())
     mk = sum(abs(w.get(k, 0) * v["mean"]) for k, v in stats.items() if v["source"] == "market")
     return mk / tot if tot > 0 else 0.0
+
+
+def build_def_rosters(con, teams: set[str], by_player: dict) -> dict[str, list[dict]]:
+    """team -> [{pid, name, pos (K/LB/DB), team, avail, status}] from players + latest injuries."""
+    inj = {}
+    for r in _q(con, "SELECT player_id, status FROM injuries WHERE player_id IS NOT NULL ORDER BY updated_at"):
+        inj[r["player_id"]] = r["status"]
+    out: dict[str, list[dict]] = {t: [] for t in teams}
+    for r in _q(con, "SELECT * FROM players"):
+        pos = DEF_POS_MAP.get((r["position"] or "").upper())
+        team = norm_team(r["team"])
+        if not pos or team not in teams:
+            continue
+        pstat = (r["status"] or "").lower()
+        if pstat in SKIP_PLAYER_STATUS and r["player_id"] not in by_player:
+            continue
+        avail = 0.0 if pstat in OUT_PLAYER_STATUS else availability(inj.get(r["player_id"]))
+        out[team].append({"pid": r["player_id"], "name": r["full_name"] or r["player_id"], "pos": pos, "team": team,
+                          "avail": avail, "status": inj.get(r["player_id"]) or r["status"]})
+    return out
+
+
+def _lb_db_cap(prow_all: list[dict], tw: dict, real: set) -> float:
+    """Cap on LB+DB share of team tackles: history share (team-weeks with real def_tackles) + 0.05."""
+    lbdb = defaultdict(float)
+    for r in prow_all:
+        t = idp_mod._tackles(r)
+        if t and DEF_POS_MAP.get((r.get("position") or "").upper()) in ("LB", "DB"):
+            lbdb[(r["season"], r["week"], norm_team(r.get("team")))] += t
+    num = den = 0.0
+    for k, v in lbdb.items():
+        if k in tw and k in real:
+            num, den = num + v, den + tw[k]
+    return min(max(num / den + 0.05, 0.65), 0.92) if den > 500 else idp_mod.LB_DB_SHARE
+
+
+def project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes):
+    """Kicker + IDP stat rows and fp rows (std/half/ppr). Degrades to model/replacement levels without data."""
+    rosters = build_def_rosters(con, set(ctx), by_player)
+    rows_by_pid, prow_all = recent_player_rows(con, season, week, gsis_map, n=kicker_mod.KICK_GAMES)
+    team_rows = [dict(r) for r in _q(con, """SELECT * FROM team_week_stats WHERE (season=? AND week<?) OR season=?
+                                              ORDER BY season DESC, week DESC""", (season, week, season - 1))]
+    tw = idp_mod.team_week_tackles(team_rows, prow_all)
+    real = {(r["season"], r["week"], norm_team(r["team"])) for r in team_rows if r.get("def_tackles") is not None}
+    league_rate, team_rate = idp_mod.tackle_rates(team_rows, tw)
+    share = _lb_db_cap(prow_all, tw, real)
+    stat_rows, fp_rows = [], []
+    counts = {"K": 0, "LB": 0, "DB": 0}
+    for team, roster in sorted(rosters.items()):
+        c = ctx[team]
+        # ---- kicker: one per team (props > recent kicks > anyone), skipping unavailable ones
+        ks = [p for p in roster if p["pos"] == "K" and p["avail"] > 0]
+        if ks:
+            def kkey(p):
+                mk = by_player.get(p["pid"], {})
+                rs = rows_by_pid.get(p["pid"], [])
+                return (any(m in mk for m in kicker_mod.MKT_SD), sum((r.get("fg_att") or 0) + (r.get("xp_att") or 0)
+                                                                    for r in rs[:8]))
+            p = max(ks, key=kkey)
+            try:
+                stats, info = kicker_mod.kicker_means(c, rows_by_pid.get(p["pid"]), by_player.get(p["pid"], {}),
+                                                      p["avail"])
+                dist, sds = kicker_mod.kicker_distribution(stats, info["rates"], seed=f"{season}-{week}-{p['pid']}")
+                ms = kicker_mod.market_share(stats, info)
+                for k, v in stats.items():
+                    stat_rows.append((p["pid"], k, v["mean"], sds.get(k), v["source"], v["n_books"]))
+                for sc, d in dist.items():
+                    fp_rows.append((p["pid"], sc, p["name"], "K", team, c["opp"], c["game_id"], d["mean"], d["sd"],
+                                    d["p10"], d["p50"], d["p90"], ms))
+                counts["K"] += 1
+            except Exception:  # noqa: BLE001
+                notes.append(f"{team}: kicker failed: {traceback.format_exc(limit=1).strip().splitlines()[-1]}")
+        elif any(p["pos"] == "K" for p in roster):
+            notes.append(f"{team}: no available kicker")
+        # ---- IDP tackles
+        idp = [dict(p, rows=rows_by_pid.get(p["pid"])) for p in roster if p["pos"] in IDP_POSITIONS]
+        if not idp:
+            continue
+        opp_plays = (ctx.get(c["opp"]) or {}).get("plays", idp_mod.BASE_OPP_PLAYS)
+        team_tk = idp_mod.expected_team_tackles(opp_plays, team_rate.get(team, league_rate))
+        try:
+            alloc = idp_mod.allocate_team_tackles(team_tk, idp, by_player, tw, share)
+        except Exception:  # noqa: BLE001
+            notes.append(f"{team}: IDP allocation failed: {traceback.format_exc(limit=1).strip().splitlines()[-1]}")
+            continue
+        for p in idp:
+            v = alloc.get(p["pid"])
+            if v is None:
+                continue
+            dist, sd = idp_mod.tackle_distribution(v["mean"], seed=f"{season}-{week}-{p['pid']}")
+            stat_rows.append((p["pid"], "tackles", v["mean"], sd, v["source"], v["n_books"]))
+            for sc, d in dist.items():
+                fp_rows.append((p["pid"], sc, p["name"], p["pos"], team, c["opp"], c["game_id"], d["mean"], d["sd"],
+                                d["p10"], d["p50"], d["p90"], 1.0 if v["source"] == "market" else 0.0))
+            counts[p["pos"]] += 1
+    counts["tackle_rate"] = round(league_rate, 3)
+    counts["lbdb_cap"] = round(share, 3)
+    return stat_rows, fp_rows, counts
 
 
 def run_projections(con: sqlite3.Connection, season: int, week: int, notes_extra: str = "") -> int:
@@ -150,9 +255,18 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, notes_extra
         except Exception:  # noqa: BLE001
             notes.append(f"{team}: DST failed")
 
+    try:
+        k_stats, k_fp, kd_counts = project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes)
+        stat_rows += k_stats
+        fp_rows += k_fp
+    except Exception:  # noqa: BLE001
+        kd_counts = {}
+        notes.append(f"K/IDP failed: {traceback.format_exc(limit=1).strip().splitlines()[-1]}")
+
     n_tt = sum(1 for c in ctx.values() if c.get("has_team_totals"))
     head = (f"games={len(games)} teams={len(ctx)} teams_with_team_totals={n_tt} players={n_players} "
-            f"market_player_stats={len(market)} hist_players={len(hist)}")
+            f"market_player_stats={len(market)} hist_players={len(hist)} "
+            + " ".join(f"{k}={v}" for k, v in kd_counts.items())).strip()
     note = "; ".join([head] + ([notes_extra] if notes_extra else []) + notes[:40])
     with con:
         cur = con.execute("INSERT INTO projection_runs(season, week, created_at, notes) VALUES (?,?,?,?)",

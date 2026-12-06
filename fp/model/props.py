@@ -10,6 +10,11 @@ Distribution choices (documented assumptions):
   * rush attempts:         negative binomial, r=20
   * pass attempts:         negative binomial, r=60  (near Poisson; sd ~6-7 at 35 att)
   * pass completions:      negative binomial, r=100
+  * kickers: fg_made, xp_made Poisson; kicking_pts (3*FG + XP) = 3*Poisson(f) + Poisson(x) with the
+                           mean split FG-points 68% / XP 32% (league-typical), solved exactly by convolution.
+  * IDP tackles (solo+assist): negative binomial r=15 (LB 8.5 -> sd ~3.3); tackles_solo r=15,
+                           tackle_assists r=6 (assists are the noisier half). Solo/assist markets are not in
+                           MARKETS: consensus_from_rows(rows, extra_markets=...) lets fp.model.idp use them.
   * yards:                 gamma with market CV. Lines sit near the median; gamma right-skew puts the
                            mean a few % above the line. CVs are deliberately moderate because public
                            books also shade popular overs:
@@ -31,8 +36,11 @@ from scipy import optimize, stats
 from fp.markets import MARKETS
 from fp.model.devig import novig_over
 
-POISSON = {"pass_tds", "pass_int", "rush_tds", "rec_tds", "anytime_td"}
-NB_SIZE = {"rec": 12.0, "rush_att": 20.0, "pass_att": 60.0, "pass_cmp": 100.0, "targets": 10.0}
+POISSON = {"pass_tds", "pass_int", "rush_tds", "rec_tds", "anytime_td", "fg_made", "xp_made"}
+NB_SIZE = {"rec": 12.0, "rush_att": 20.0, "pass_att": 60.0, "pass_cmp": 100.0, "targets": 10.0,
+           "tackles": 15.0, "tackles_solo": 15.0, "tackle_assists": 6.0}
+KICK_PTS_FG_SHARE = 0.68   # share of kicking points from FGs (league ~1.65 FG made, ~2.35 XP made)
+IDP_EXTRA_MARKETS = ("tackles_solo", "tackle_assists")
 BOOK_WEIGHTS = {"pinnacle": 3.0, "circa": 3.0, "circasports": 3.0, "bookmaker": 2.0, "betcris": 2.0, "betonline": 1.5}
 
 
@@ -48,12 +56,31 @@ def yards_cv(market: str, line: float | None = None) -> float:
 
 
 def is_count(market: str) -> bool:
-    return market in POISSON or market in NB_SIZE
+    return market in POISSON or market in NB_SIZE or market == "kicking_pts"
+
+
+def kicking_pts_pmf(mean: float, fg_share: float = KICK_PTS_FG_SHARE, nmax: int | None = None):
+    """pmf of 3*Poisson(fg) + Poisson(xp) with 3*fg + xp = mean (array indexed by points)."""
+    import numpy as np
+    fg = max(mean, 1e-9) * fg_share / 3.0
+    xp = max(mean, 1e-9) * (1.0 - fg_share)
+    nmax = nmax or int(3 * (fg + 8 * math.sqrt(fg) + 6) + xp + 8 * math.sqrt(xp) + 6)
+    pf = stats.poisson(fg).pmf(np.arange(nmax // 3 + 1))
+    px = stats.poisson(xp).pmf(np.arange(nmax + 1))
+    out = np.zeros(nmax + 1)
+    for f, w in enumerate(pf):
+        out[3 * f:] += w * px[: nmax + 1 - 3 * f]
+    return out
 
 
 def prob_over_under(market: str, mean: float, line: float) -> tuple[float, float]:
     """(P(X > line), P(X < line)) under the market's distribution with the given mean."""
     mean = max(mean, 1e-9)
+    if market == "kicking_pts":
+        pmf = kicking_pts_pmf(mean)
+        under = float(pmf[: max(math.ceil(line), 0)].sum())
+        over = float(pmf[math.floor(line) + 1:].sum())
+        return over, under
     if is_count(market):
         if market in POISSON:
             d = stats.poisson(mean)
@@ -95,12 +122,12 @@ def book_weight(book: str) -> float:
     return BOOK_WEIGHTS.get((book or "").lower().replace(" ", "").replace("_", ""), 1.0)
 
 
-def consensus_from_rows(rows) -> dict:
+def consensus_from_rows(rows, extra_markets=()) -> dict:
     """rows: iterables of dicts with player_id, market, book, fetched_at, line, over_price, under_price.
     Returns {(player_id, market): {'mean', 'n_books', 'books': {book: mean}}}."""
     latest: dict = {}
     for r in rows:
-        if not r["player_id"] or r["market"] not in MARKETS:
+        if not r["player_id"] or (r["market"] not in MARKETS and r["market"] not in extra_markets):
             continue
         k = (r["player_id"], r["market"], r["book"])
         if k not in latest or r["fetched_at"] > latest[k][0]:
@@ -140,4 +167,4 @@ def market_consensus(con: sqlite3.Connection, season: int, week: int) -> dict:
     rows = con.execute(
         """SELECT player_id, market, book, fetched_at, line, over_price, under_price FROM props
            WHERE season=? AND week=? AND player_id IS NOT NULL""", (season, week)).fetchall()
-    return consensus_from_rows([dict(r) for r in rows])
+    return consensus_from_rows([dict(r) for r in rows], extra_markets=IDP_EXTRA_MARKETS)

@@ -6,6 +6,12 @@ Per team: QB1, QB2 (backup, no history), RB1, RB2, WR1, WR2, WR3, TE1 with weeks
 Props from draftkings / fanduel / pinnacle for QB1, RB1, WR1, WR2, TE1 (RB2 and WR3 have none).
 PHI WR2 is Out. NYG has a rookie WR on DK with no history and no props. One unmatched prop row.
 Some history rows have player_id NULL (resolved via players.gsis_id), as nflverse delivers them.
+
+Kickers / IDP (_add_kickers_idp): per team K1 (history, FG/XP + distance bands), LB1, LB2, DB1, DB2 with
+weeks 7-12 tackle history, DB3 with no history and no props. KC also has K2 on Injured Reserve.
+Kicker props (fg_made / xp_made / kicking_pts, 3 books) for KC, BUF, PHI; NYG K1 is model-only.
+Tackles props (3 books) for every LB1 except BUF (solo + assist props only, 2 books) and for KC DB1.
+NYG LB2 is Out. team_week_stats carry fg/xp attempts, def_tackles and real weekly opponents.
 """
 from __future__ import annotations
 
@@ -142,4 +148,88 @@ def make_fixture_db(path) -> "db.sqlite3.Connection":
         con.executemany("INSERT INTO injuries VALUES (?,?,?,?,?,?,?)", inj)
         con.executemany("INSERT INTO game_lines VALUES (?,?,?,?,?,?,?,?,?,?,?)", lines)
         con.executemany("INSERT INTO team_totals VALUES (?,?,?,?,?,?,?)", tt)
+    _add_kickers_idp(con)
     return con
+
+
+KIDP = {  # per-game history means
+    "K1": dict(pos="K", fg_att=2.0, fg_pct=0.86, xp_att=2.5),
+    "LB1": dict(pos="LB", tackles=8.5), "LB2": dict(pos="LB", tackles=5.0),
+    "DB1": dict(pos="DB", tackles=5.5), "DB2": dict(pos="DB", tackles=4.0),
+    "DB3": dict(pos="DB", nohist=True),
+}
+OPPS = {0: {"KC": "BUF", "BUF": "KC", "PHI": "NYG", "NYG": "PHI"},
+        1: {"KC": "PHI", "PHI": "KC", "BUF": "NYG", "NYG": "BUF"}}
+GAME_OF = {"KC": GAMES[0][0], "BUF": GAMES[0][0], "PHI": GAMES[1][0], "NYG": GAMES[1][0]}
+
+
+def _add_kickers_idp(con):
+    rng = random.Random(11)  # separate stream: offensive fixture data unchanged
+    players, hist, props, inj = [], [], [], []
+    for team in IMPLIED:
+        roles = dict(KIDP)
+        if team == "KC":
+            roles["K2"] = dict(pos="K", status="Injured Reserve", nohist=True)
+        for role, r in roles.items():
+            p = pid(team, role)
+            name = f"{team.title()} {role}"
+            gsis = f"00-{zlib.crc32(p.encode()) % 10**7:07d}"
+            players.append((p, name, name.lower().replace(" ", ""), r["pos"], team, gsis, None,
+                            r.get("status", "Active"), TS))
+            if r.get("nohist"):
+                continue
+            for wk in range(7, 13):
+                row = dict(season=SEASON, week=wk, gsis_id=gsis, player_id=p if wk % 2 else None, name=name,
+                           position=r["pos"], team=team, opp=OPPS[wk % 2][team])
+                if r["pos"] == "K":
+                    fga = rng.choice([1, 2, 2, 3])
+                    fgm = sum(rng.random() < r["fg_pct"] for _ in range(fga))
+                    b = [0, 0, 0]
+                    for _ in range(fgm):
+                        b[rng.choices([0, 1, 2], [0.5, 0.3, 0.2])[0]] += 1
+                    xpa = rng.choice([1, 2, 3, 3, 4])
+                    xpm = xpa - (rng.random() < 0.06)
+                    row.update(fg_att=fga, fg_made=fgm, fg_made_0_39=b[0], fg_made_40_49=b[1], fg_made_50p=b[2],
+                               fg_missed=fga - fgm, xp_att=xpa, xp_made=xpm, xp_missed=xpa - xpm)
+                else:
+                    t = max(0, round(r["tackles"] * rng.uniform(0.6, 1.4)))
+                    solo = round(t * 0.65)
+                    row.update(tackles=t, tackles_solo=solo, tackle_assists=t - solo)
+                hist.append(row)
+        gid = GAME_OF[team]
+        books = BOOKS
+        if team != "NYG":  # kicker props
+            for i, book in enumerate(books):
+                o, u = [(-115, -105), (-110, -110), (-104, -108)][i]
+                for market, line in (("fg_made", 1.5), ("xp_made", 2.5), ("kicking_pts", 7.5)):
+                    props.append((TS, SEASON, WEEK, gid, pid(team, "K1"), f"{team} K1", team, market, book, line, o, u))
+        for i, book in enumerate(books):
+            o, u = [(-120, -105), (-110, -110), (-108, -108)][i]
+            if team == "BUF":
+                if book != "pinnacle":
+                    props.append((TS, SEASON, WEEK, gid, pid(team, "LB1"), "x", team, "tackles_solo", book, 5.5, o, u))
+                    props.append((TS, SEASON, WEEK, gid, pid(team, "LB1"), "x", team, "tackle_assists", book, 2.5, o, u))
+            else:
+                props.append((TS, SEASON, WEEK, gid, pid(team, "LB1"), "x", team, "tackles", book, 7.5, o, u))
+            if team == "KC":
+                props.append((TS, SEASON, WEEK, gid, pid(team, "DB1"), "x", team, "tackles", book, 4.5, o, u))
+    inj.append((pid("NYG", "LB2"), "Nyg LB2", "NYG", "Out", "Knee", "sleeper", TS))
+    team_upd = []
+    for team in IMPLIED:
+        for wk in range(7, 13):
+            fga = rng.choice([1, 2, 2, 3])
+            xpa = rng.choice([1, 2, 3, 3, 4])
+            team_upd.append((fga, fga - (rng.random() < 0.15), xpa, xpa, 0.0, OPPS[wk % 2][team], SEASON, wk, team))
+    with con:
+        con.executemany("INSERT INTO players VALUES (?,?,?,?,?,?,?,?,?)", players)
+        cols = sorted({k for h in hist for k in h})
+        con.executemany(f"INSERT INTO player_week_stats ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                        [tuple(h.get(c) for c in cols) for h in hist])
+        con.executemany("UPDATE team_week_stats SET fg_att=?, fg_made=?, xp_att=?, xp_made=?, def_tackles=?, opp=? "
+                        "WHERE season=? AND week=? AND team=?", team_upd)
+        # def_tackles = opponent plays * 1.05 (+ noise)
+        con.execute("""UPDATE team_week_stats SET def_tackles = ROUND(1.05 * (SELECT o.plays FROM team_week_stats o
+                       WHERE o.season=team_week_stats.season AND o.week=team_week_stats.week
+                       AND o.team=team_week_stats.opp) + (week % 3) - 1)""")
+        con.executemany("INSERT INTO props VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", props)
+        con.executemany("INSERT INTO injuries VALUES (?,?,?,?,?,?,?)", inj)
