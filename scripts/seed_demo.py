@@ -55,6 +55,8 @@ def main():
     ap.add_argument("--week", type=int, default=14)
     a = ap.parse_args()
     rng = random.Random(42)
+    if db.DB_PATH.name == "fp.db":
+        sys.exit("refusing to wipe the real DB; set FP_DB=data/app.db")
     con = db.connect()
     now = datetime.now(timezone.utc).replace(microsecond=0)
     ts = now.isoformat()

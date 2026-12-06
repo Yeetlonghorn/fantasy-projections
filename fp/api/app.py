@@ -45,12 +45,13 @@ def weeks():
 
 
 # --------------------------------------------------------------------------- slates
+# Default slate = the biggest one (the main slate), ties broken by most recent fetch.
 def _slates(con, season: int, week: int) -> list[dict]:
     rows = con.execute(
-        """SELECT draft_group_id, COUNT(DISTINCT game_id) AS games, MIN(kickoff_utc) AS first_kickoff,
+        """SELECT draft_group_id, COUNT(DISTINCT game_id) AS games, MIN(kickoff_utc) AS earliest_kickoff,
                   COUNT(*) AS players, MAX(fetched_at) AS fetched_at
            FROM dk_salaries WHERE game_id LIKE ? GROUP BY draft_group_id
-           ORDER BY MAX(fetched_at) DESC, draft_group_id DESC""",
+           ORDER BY COUNT(DISTINCT game_id) DESC, MAX(fetched_at) DESC, draft_group_id DESC""",
         (_prefix(season, week) + "%",),
     ).fetchall()
     return [dict(r) for r in rows]
@@ -149,9 +150,9 @@ class OptimizeRequest(BaseModel):
     run_id: int
     draft_group_id: int
     n: int = Field(10, ge=1, le=150)
-    locks: list[str] = []          # player_id (DST: team abbr)
-    excludes: list[str] = []
-    exposures: dict[str, float] = {}   # player_id -> max exposure 0..1
+    locks: list[int | str] = []          # dk_player_id (player_id / DST team abbr also accepted)
+    excludes: list[int | str] = []
+    exposures: dict[str, float] = {}   # dk_player_id -> max exposure 0..1
     max_exposure: float = Field(1.0, gt=0, le=1)
     min_unique: int = Field(1, ge=1, le=9)
     qb_stack: int = Field(1, ge=0, le=4)
@@ -180,13 +181,22 @@ def _run_optimize(req: OptimizeRequest):
         con.close()
     if not pool:
         raise HTTPException(404, "empty player pool for that run / draft group")
+    # optimizer keys everything on dk_player_id; accept player_id too
+    lookup = {}
+    for p in pool:
+        lookup[str(p["dk_player_id"])] = p["dk_player_id"]
+        if p.get("player_id"):
+            lookup.setdefault(str(p["player_id"]), p["dk_player_id"])
+    conv = lambda xs: tuple(lookup[str(x)] for x in xs if str(x) in lookup)
+    exposures = {lookup[str(k)]: (0.0, max(0.0, min(1.0, float(v))))
+                 for k, v in req.exposures.items() if str(k) in lookup}
     try:
         lineups = dk.optimize(
-            pool, n=req.n, locks=tuple(req.locks), excludes=tuple(req.excludes),
+            pool, n=req.n, locks=conv(req.locks), excludes=conv(req.excludes),
             max_exposure=req.max_exposure, min_unique=req.min_unique, qb_stack=req.qb_stack,
             bring_back=req.bring_back, no_opp_dst=req.no_opp_dst, max_per_team=req.max_per_team,
             min_salary=req.min_salary, randomness=req.randomness, seed=req.seed,
-            exposures=req.exposures or None,
+            exposures=exposures or None,
         )
     except (ValueError, RuntimeError) as e:
         raise HTTPException(422, f"optimizer failed: {e}")
@@ -199,8 +209,8 @@ def _exposure(lineups: list[dict]) -> list[dict]:
     agg: dict = {}
     for lu in lineups:
         for p in lu["players"]:
-            key = p.get("player_id") or p.get("dk_player_id")
-            e = agg.setdefault(key, {"player_id": key, "name": p.get("name"), "position": p.get("position"),
+            key = p["dk_player_id"]
+            e = agg.setdefault(key, {"dk_player_id": key, "player_id": p.get("player_id"), "name": p.get("name"), "position": p.get("position"),
                                      "team": p.get("team"), "salary": p.get("salary"), "proj": p.get("proj"), "count": 0})
             e["count"] += 1
     n = len(lineups)
