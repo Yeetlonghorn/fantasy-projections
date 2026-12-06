@@ -45,7 +45,7 @@ async function load(){
   $("msg").textContent="Loading…";
   const [s,w]=st.week.split("-");
   const r=await fetch(`/api/projections?season=${s}&week=${w}&scoring=${st.scoring}&position=${st.pos}`);
-  if(!r.ok){$("msg").textContent="Error "+r.status;return}
+  if(!r.ok){$("msg").textContent=(r.status===404||r.status===400)?"This position needs the latest server. Close the start.bat window and run start.bat again.":"Error "+r.status;return}
   const j=await r.json();st.rows=j.rows;st.run=j.run_id;render();
 }
 function ui(){

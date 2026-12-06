@@ -11,8 +11,15 @@ from fp import db, ids
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
 _lock = threading.Lock()
+VERSION = 3  # bump when the API changes; the page warns if the server is older than the page
+
 STATUS: dict = {"running": False, "last_ok": None, "last_error": None, "last_run_id": None,
-                "season": None, "week": None, "started": None}
+                "season": None, "week": None, "started": None, "step": None, "progress": 0}
+
+# Rough share of total refresh time per step, used for the progress percentage.
+_WEIGHTS = {"sleeper players/injuries": 4, "nflverse history": 18, "espn schedule": 2,
+            "draftkings salaries": 8, "rotowire props": 8, "rotowire game lines": 4,
+            "id matching": 8, "projections": 48}
 
 
 def current_week() -> tuple[int, int]:
@@ -27,6 +34,7 @@ def current_week() -> tuple[int, int]:
 
 
 def _step(log, name, fn, *a, **k):
+    STATUS["step"] = name
     t = time.time()
     try:
         out = fn(*a, **k)
@@ -35,6 +43,14 @@ def _step(log, name, fn, *a, **k):
     except Exception as e:  # one broken source shouldn't kill the run
         log(f"[FAIL] {name}: {e!r}")
         return None
+    finally:
+        _done.append(name)
+        total = sum(_WEIGHTS.get(n, 5) for n in _plan) or 1
+        STATUS["progress"] = min(99, round(100 * sum(_WEIGHTS.get(n, 5) for n in _done) / total))
+
+
+_plan: list[str] = []
+_done: list[str] = []
 
 
 def run(season: int | None = None, week: int | None = None, *, odds_only: bool = False,
@@ -43,7 +59,10 @@ def run(season: int | None = None, week: int | None = None, *, odds_only: bool =
     if not _lock.acquire(blocking=False):
         log("[skip] a refresh is already running")
         return None
-    STATUS.update(running=True, started=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    STATUS.update(running=True, started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                  progress=0, step="starting")
+    _plan[:] = [n for n in _WEIGHTS if not (odds_only and n == "nflverse history")]
+    _done.clear()
     try:
         if season is None or week is None:
             s, w = current_week()
@@ -78,7 +97,7 @@ def run(season: int | None = None, week: int | None = None, *, odds_only: bool =
         log(f"[FAIL] pipeline: {e!r}")
         return None
     finally:
-        STATUS["running"] = False
+        STATUS.update(running=False, step=None, progress=100)
         _lock.release()
 
 

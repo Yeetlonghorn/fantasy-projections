@@ -272,7 +272,8 @@ def status():
             st["last_ok"] = r[0] if r else None
         finally:
             con.close()
-    return {**st, "refresh_minutes": int(os.environ.get("FP_REFRESH_MIN", "0") or 0)}
+    return {**st, "version": pipeline.VERSION,
+            "refresh_minutes": int(os.environ.get("FP_REFRESH_MIN", "0") or 0)}
 
 
 @app.post("/api/refresh")

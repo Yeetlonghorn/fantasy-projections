@@ -18,6 +18,26 @@ os.chdir(ROOT)
 from fp import db, pipeline  # noqa: E402
 
 
+def free_port(port: int) -> None:
+    """If an older copy of the site is still running on this port, stop it so the new code serves."""
+    import socket
+    import subprocess
+    import time
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", port)) != 0:
+            return  # port is free
+    print(f"An older copy of the site is running on port {port}; stopping it...")
+    if os.name == "nt":
+        out = subprocess.run(["netstat", "-ano"], capture_output=True, text=True).stdout
+        pids = {l.split()[-1] for l in out.splitlines()
+                if f":{port} " in l and "LISTENING" in l and l.split()[-1].isdigit()}
+        for pid in pids - {str(os.getpid())}:
+            subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True)
+    else:
+        subprocess.run(["sh", "-c", f"lsof -ti tcp:{port} -sTCP:LISTEN | xargs -r kill"], capture_output=True)
+    time.sleep(1.5)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--season", type=int)
@@ -40,6 +60,7 @@ def main():
         os.environ["FP_REFRESH_MIN"] = str(a.refresh_minutes)
         if a.season and a.week:
             os.environ["FP_SEASON"], os.environ["FP_WEEK"] = str(a.season), str(a.week)
+        free_port(a.port)
         print(f"\nSite: http://localhost:{a.port}   (Ctrl+C to stop)\n")
         uvicorn.run("fp.api.app:app", host=a.host, port=a.port, log_level="warning")
 
