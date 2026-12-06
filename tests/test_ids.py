@@ -95,3 +95,20 @@ def test_resolve_all(con):
     assert con.execute("SELECT player_id FROM dk_salaries WHERE position='DST'").fetchone()[0] == "DET"
     assert r["injuries"]["rate"] == 1.0
     assert con.execute("SELECT player_id FROM player_week_stats").fetchone()[0] == "7"
+
+
+def test_idp_and_kicker_resolution(tmp_path):
+    c = connect(tmp_path / "i.db")
+    for pid, n, pos, team, gsis in [("20", "Fred Warner", "LB", "SF", "00-0020"), ("21", "Derwin James", "DB", "LAC", "00-0021"),
+                                    ("22", "Brandon Aubrey", "K", "DAL", "00-0022")]:
+        c.execute("INSERT INTO players(player_id,full_name,search_name,position,team,gsis_id,status) VALUES(?,?,?,?,?,?,'Active')",
+                  (pid, n, search_name(n), pos, team, gsis))
+    assert resolve(c, "rotowire", "Fred Warner", "SF", "ILB") == "20"      # ILB -> LB
+    assert resolve(c, "rotowire", "Derwin James Jr.", "LAC", "S") == "21"  # S -> DB
+    assert resolve(c, "rotowire", "Brandon Aubrey", "DAL", "PK") == "22"
+    c.execute("INSERT INTO player_week_stats(season,week,gsis_id,name,position,team) VALUES(2025,1,'00-0020','Fred Warner','LB','SF')")
+    c.execute("INSERT INTO player_week_stats(season,week,gsis_id,name,position,team) VALUES(2025,1,'00-9999','Derwin James','DB','LAC')")
+    c.commit()
+    resolve_all(c)
+    got = dict(c.execute("SELECT gsis_id, player_id FROM player_week_stats").fetchall())
+    assert got == {"00-0020": "20", "00-9999": "21"}   # gsis join, then name fallback for DB

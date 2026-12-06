@@ -12,6 +12,30 @@ from fp.teams import norm_team
 URL = "https://api.sleeper.app/v1/players/nfl"
 RAW = Path(__file__).resolve().parents[2] / "data" / "raw"
 POSITIONS = {"QB", "RB", "WR", "TE", "K", "DEF"}
+# Sleeper defensive positions -> fantasy IDP positions
+IDP_MAP = {
+    "LB": "LB", "ILB": "LB", "OLB": "LB", "MLB": "LB",
+    "CB": "DB", "S": "DB", "FS": "DB", "SS": "DB", "DB": "DB",
+    "DL": "DL", "DE": "DL", "DT": "DL",
+}
+FANTASY_POS = POSITIONS | set(IDP_MAP.values())
+
+
+def map_position(p: dict) -> str | None:
+    """Fantasy position for a Sleeper player, or None to skip. Offense/K/DEF keep their position; IDP positions are
+    collapsed to LB/DB/DL. Offense/K wins over IDP (Travis Hunter: position DB, fantasy_positions WR/DB -> WR)."""
+    pos = p.get("position")
+    fps = p.get("fantasy_positions") or []
+    if pos in POSITIONS:
+        return pos
+    # FB / two-way players: prefer an offensive fantasy position
+    off = next((x for x in fps if x in POSITIONS - {"DEF"}), None)
+    if off:
+        return off
+    for x in [pos, *fps]:
+        if x in IDP_MAP:
+            return IDP_MAP[x]
+    return None
 
 
 def _get(url: str, name: str):
@@ -26,12 +50,11 @@ def load_players(con, data: dict) -> int:
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     rows, inj = [], []
     for pid, p in data.items():
-        pos = p.get("position")
-        if pos not in POSITIONS:
-            # FB / two-way players: use the Sleeper fantasy position (e.g. FB -> RB, Travis Hunter DB -> WR)
-            pos = next((x for x in p.get("fantasy_positions") or [] if x in POSITIONS - {"DEF"}), None)
-            if pos is None or not p.get("team"):
-                continue
+        pos = map_position(p)
+        if pos is None:
+            continue
+        if p.get("position") not in POSITIONS and not p.get("team"):
+            continue
         team = norm_team(p.get("team"))
         if pos == "DEF":
             name = f"{p.get('first_name', '')} {p.get('last_name', '')}".strip() or pid

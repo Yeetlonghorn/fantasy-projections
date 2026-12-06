@@ -31,3 +31,20 @@ def test_parse_game_lines():
     assert not any(r[1].endswith("_has") for r in rows)
     dk = next(r for r in rows if r[1] == "draftkings")
     assert dk[3] == 6.5 and dk[9] == 254 and dk[10] == -314 and dk[6] == 53.5
+
+
+def test_parse_kicker_idp_props():
+    rows = parse_props((FX / "idp_kick_snippet.html").read_text(), 2026, 13, "t")
+    by = {}
+    for r in rows:
+        by.setdefault(r[7], []).append(r)
+    assert set(by) == {"tackles", "kicking_pts", "fg_made", "xp_made", "tackles_solo", "tackle_assists"}
+    assert all(r[4] is None and r[3].startswith("2026_13_") for r in rows)
+    kp = {r[8]: r for r in by["kicking_pts"] if r[5] == "Daniel Carlson"}
+    assert kp["draftkings"][9] == 3.5 and kp["draftkings"][10] == -136 and kp["draftkings"][11] == 107
+    assert kp["draftkings"][3] == "2026_13_MIA_DEN"  # '@DEN' -> MIA away
+    assert kp["hardrock"][10] == -135 and kp["hardrock"][11] is None  # missing under kept
+    assert {r[8] for r in by["tackles"]} >= {"draftkings", "hardrock", "fanatics"}
+    assert {r[5] for r in by["tackles"]} and all(isinstance(r[10], int) for r in by["tackles"] if r[10] is not None)
+    fg = by["fg_made"]
+    assert {r[8] for r in fg} == {"draftkings", "fanduel"} and fg[0][9] == 1.5

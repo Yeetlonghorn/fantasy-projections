@@ -10,7 +10,12 @@ from fp.names import search_name
 from fp.teams import norm_team
 
 _SUFFIX = {"jr", "sr", "ii", "iii", "iv", "v"}
-_POS = {"DST": "DEF", "D/ST": "DEF", "D": "DEF", "PK": "K", "FB": "RB", "HB": "RB"}
+_POS = {"DST": "DEF", "D/ST": "DEF", "D": "DEF", "PK": "K", "FB": "RB", "HB": "RB",
+        # IDP: collapse to fantasy positions
+        "ILB": "LB", "OLB": "LB", "MLB": "LB",
+        "CB": "DB", "S": "DB", "FS": "DB", "SS": "DB", "SAF": "DB",
+        "DE": "DL", "DT": "DL", "NT": "DL"}
+_STAT_POS = ("QB", "RB", "WR", "TE", "K", "FB", "LB", "DB", "DL")
 
 # Whole-name nicknames (search_name -> search_name as stored in players).
 NICKNAMES = {
@@ -252,15 +257,15 @@ def resolve_all(con) -> dict:
     with con:
         con.execute("""UPDATE player_week_stats SET player_id=(SELECT p.player_id FROM players p
                        WHERE p.gsis_id=player_week_stats.gsis_id LIMIT 1) WHERE player_id IS NULL""")
-    rows = con.execute("""SELECT DISTINCT gsis_id, name, team, position FROM player_week_stats
-                          WHERE player_id IS NULL AND position IN ('QB','RB','WR','TE','K','FB')""").fetchall()
+    rows = con.execute(f"""SELECT DISTINCT gsis_id, name, team, position FROM player_week_stats
+                          WHERE player_id IS NULL AND position IN ({",".join(repr(x) for x in _STAT_POS)})""").fetchall()
     with con:
         for r in rows:
             pid = resolve(con, "nflverse", r["name"], r["team"], r["position"], source_id=r["gsis_id"])
             if pid:
                 con.execute("UPDATE player_week_stats SET player_id=? WHERE player_id IS NULL AND gsis_id=?", (pid, r["gsis_id"]))
-    # rate is over fantasy positions only (OL/DL/LB/etc. are not in `players`)
-    fp_pos = "position IN ('QB','RB','WR','TE','K','FB')"
+    # rate is over fantasy positions only (OL/P/etc. are not in `players`)
+    fp_pos = f"position IN ({','.join(repr(x) for x in _STAT_POS)})"
     total = con.execute(f"SELECT COUNT(*) FROM player_week_stats WHERE {fp_pos}").fetchone()[0]
     un = {}
     for r in con.execute(f"""SELECT name, team, position, COUNT(*) n, SUM(COALESCE(rush_att,0)+COALESCE(targets,0)+COALESCE(pass_att,0)) u
