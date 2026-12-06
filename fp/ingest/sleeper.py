@@ -28,7 +28,10 @@ def load_players(con, data: dict) -> int:
     for pid, p in data.items():
         pos = p.get("position")
         if pos not in POSITIONS:
-            continue
+            # FB / two-way players: use the Sleeper fantasy position (e.g. FB -> RB, Travis Hunter DB -> WR)
+            pos = next((x for x in p.get("fantasy_positions") or [] if x in POSITIONS - {"DEF"}), None)
+            if pos is None or not p.get("team"):
+                continue
         team = norm_team(p.get("team"))
         if pos == "DEF":
             name = f"{p.get('first_name', '')} {p.get('last_name', '')}".strip() or pid

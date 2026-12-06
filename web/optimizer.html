@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>DK Optimizer</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css"></head><body>
+<header><h1>FANTASY PROJECTIONS</h1><a href="/">Rankings</a><a href="optimizer.html" class="on">DK Optimizer</a><span class="sp"></span>
+<label class="mut">Week <select id="week"></select></label>
+<label class="mut">Slate <select id="slate"></select></label></header>
+<main><div class="grid">
+ <div class="panel"><h2>Player pool <span class="mut" id="pinfo"></span></h2>
+  <div class="bar"><div class="pills" id="pills"></div><input id="q" placeholder="Search" size="16">
+   <button id="clear">Clear locks / excludes</button></div>
+  <div class="scroll"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+ </div>
+ <div>
+  <div class="panel"><h2>Settings</h2>
+   <div class="settings">
+    <label>Lineups<input type="number" id="n" value="10" min="1" max="150"></label>
+    <label>Min unique players<input type="number" id="min_unique" value="2" min="1" max="9"></label>
+    <label>QB stack (WR/TE teammates)<select id="qb_stack"><option>0</option><option selected>1</option><option>2</option></select></label>
+    <label>Bring-back (opp skill)<select id="bring_back"><option selected>0</option><option>1</option><option>2</option></select></label>
+    <label>Randomness (0-1)<input type="number" id="randomness" value="0.15" min="0" max="1" step="0.05"></label>
+    <label>Global max exposure %<input type="number" id="max_exposure" value="100" min="1" max="100"></label>
+    <label class="chk"><input type="checkbox" id="no_opp_dst" checked> No DST vs own offense</label>
+   </div>
+   <button class="primary" id="go">Optimize</button> <button id="csv" disabled>Download DK CSV</button>
+   <span class="mut" id="status"></span><div class="err" id="err"></div>
+  </div>
+  <div class="panel" style="margin-top:10px"><h2>Exposure</h2><div class="scroll" style="max-height:40vh"><table><thead><tr><th class="l">Player</th><th class="l">Team</th><th>Sal</th><th>Proj</th><th>Count</th><th>%</th></tr></thead><tbody id="expo"></tbody></table></div></div>
+ </div>
+</div>
+<div class="cards" id="cards"></div></main><script src="optimizer.js"></script></body></html>

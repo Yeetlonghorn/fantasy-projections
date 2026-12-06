@@ -1,0 +1,76 @@
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const POS=["ALL","QB","RB","WR","TE","DST"];
+const S={pool:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},run:null,dg:null,sort:"proj",dir:-1};
+const val=p=>p.salary?p.proj/(p.salary/1000):0;
+const col={name:p=>p.name,position:p=>p.position,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val};
+
+function pillUi(){$("pills").innerHTML=POS.map(p=>`<button data-k="${p}" class="${p===S.pos?"on":""}">${p}</button>`).join("");
+ $("pills").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.pos=b.dataset.k;pillUi();render()})}
+function render(){
+  const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"]];
+  $("thead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}" class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th></tr>';
+  document.querySelectorAll("#thead th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;
+    if(S.sort===k)S.dir*=-1;else{S.sort=k;S.dir=k==="name"||k==="team"?1:-1}render()});
+  const q=S.q.toLowerCase();
+  const rows=S.pool.filter(p=>(S.pos==="ALL"||p.position===S.pos)&&(!q||(p.name+" "+p.team).toLowerCase().includes(q)));
+  const f=col[S.sort];
+  rows.sort((a,b)=>{const x=f(a),y=f(b);return (typeof x==="string"?x.localeCompare(y):x-y)*S.dir});
+  $("tbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),X=S.excl.has(id);
+    return `<tr class="${L?"locked":""} ${X?"excluded":""}"><td class="l"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}</td>
+    <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td>
+    <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
+    <td><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button></td><td><button class="tg excl ${X?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
+  $("pinfo").textContent=`(${rows.length}/${S.pool.length})`;
+  document.querySelectorAll("[data-l]").forEach(b=>b.onclick=()=>{const id=+b.dataset.l;S.lock.has(id)?S.lock.delete(id):(S.lock.add(id),S.excl.delete(id));render()});
+  document.querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>{const id=+b.dataset.x;S.excl.has(id)?S.excl.delete(id):(S.excl.add(id),S.lock.delete(id));render()});
+  document.querySelectorAll("input.ex").forEach(i=>i.onchange=()=>{const v=i.value===""?null:Math.max(0,Math.min(100,+i.value));
+    if(v==null)delete S.exp[i.dataset.id];else S.exp[i.dataset.id]=v});
+}
+function body(){
+  const g=id=>+$(id).value, ex={};
+  for(const [k,v] of Object.entries(S.exp))ex[k]=v/100;
+  return {run_id:S.run,draft_group_id:S.dg,n:g("n"),locks:[...S.lock],excludes:[...S.excl],exposures:ex,
+    max_exposure:g("max_exposure")/100,min_unique:g("min_unique"),qb_stack:g("qb_stack"),bring_back:g("bring_back"),
+    randomness:g("randomness"),no_opp_dst:$("no_opp_dst").checked};
+}
+async function post(url){return fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body())})}
+async function errText(r){try{const j=await r.json();return j.detail||r.status}catch{return r.status}}
+$("go").onclick=async()=>{
+  $("err").textContent="";$("status").textContent="Optimizing…";$("go").disabled=true;
+  try{const r=await post("/api/optimize");
+    if(!r.ok){$("err").textContent=await errText(r);$("status").textContent="";return}
+    const j=await r.json();$("status").textContent=`${j.n} lineups`;$("csv").disabled=false;show(j);
+  }finally{$("go").disabled=false}
+};
+$("csv").onclick=async()=>{
+  const r=await post("/api/optimize/csv");if(!r.ok){$("err").textContent=await errText(r);return}
+  const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());a.download=`dk_lineups_${S.dg}.csv`;a.click();
+};
+function show(j){
+  $("expo").innerHTML=j.exposure.map(e=>`<tr><td class="l"><span class="pos ${e.position}">${e.position}</span> ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
+  $("cards").innerHTML=j.lineups.map((lu,i)=>`<div class="card"><div class="h"><span>#${i+1}</span><span>${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()}</span></div><table>`+
+    lu.players.map(p=>`<tr><td class="mut">${p.slot}</td><td class="l">${esc(p.name)}</td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>").join("");
+}
+async function loadPool(){
+  S.lock.clear();S.excl.clear();S.exp={};$("cards").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;
+  if(!S.run||!S.dg){S.pool=[];render();$("err").textContent="No run / slate for this week.";return}
+  $("err").textContent="";
+  S.pool=await (await fetch(`/api/pool?run_id=${S.run}&draft_group_id=${S.dg}`)).json();render();
+}
+async function loadWeek(){
+  const [s,w]=$("week").value.split("-");
+  S.run=WEEKS.find(x=>x.season==s&&x.week==w)?.run_id;
+  const sl=await (await fetch(`/api/slates?season=${s}&week=${w}`)).json();
+  $("slate").innerHTML=sl.map(x=>`<option value="${x.draft_group_id}">${x.draft_group_id} · ${x.games} games · ${x.players} players</option>`).join("");
+  S.dg=sl.length?+$("slate").value:null;loadPool();
+}
+let WEEKS=[];
+(async()=>{
+  WEEKS=await (await fetch("/api/weeks")).json();
+  $("week").innerHTML=WEEKS.map(w=>`<option value="${w.season}-${w.week}">${w.season} Week ${w.week}</option>`).join("");
+  $("week").onchange=loadWeek;$("slate").onchange=()=>{S.dg=+$("slate").value;loadPool()};
+  $("q").oninput=e=>{S.q=e.target.value;render()};
+  $("clear").onclick=()=>{S.lock.clear();S.excl.clear();S.exp={};render()};
+  pillUi();if(WEEKS.length)loadWeek();else $("err").textContent="No projection runs yet.";
+})();

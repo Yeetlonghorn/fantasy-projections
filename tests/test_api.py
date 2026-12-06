@@ -1,0 +1,112 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from fp import db
+
+
+@pytest.fixture(scope="module")
+def client(tmp_path_factory):
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    path = tmp_path_factory.mktemp("api") / "t.db"
+    mp = pytest.MonkeyPatch()
+    mp.setattr(db, "DB_PATH", path)
+    spec = importlib.util.spec_from_file_location("seed_demo", Path(__file__).parent.parent / "scripts" / "seed_demo.py")
+    seed = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(seed)
+    mp.setattr(sys, "argv", ["seed", "--season", "2026", "--week", "14"])
+    seed.main()
+    from fp.api.app import app
+    yield TestClient(app)
+    mp.undo()
+
+
+def test_weeks(client):
+    w = client.get("/api/weeks").json()
+    assert [(x["season"], x["week"]) for x in w] == [(2026, 14), (2026, 13)]
+    assert w[0]["run_id"] > w[1]["run_id"]
+
+
+def test_slates(client):
+    s = client.get("/api/slates", params={"season": 2026, "week": 14}).json()
+    assert {x["games"] for x in s} == {13, 3}
+    assert s[0]["games"] == 13 and s[0]["players"] > 0 and s[0]["earliest_kickoff"]
+
+
+def test_projections_dk(client):
+    j = client.get("/api/projections", params={"season": 2026, "week": 14, "scoring": "dk"}).json()
+    rows = j["rows"]
+    assert rows and rows[0]["rank"] == 1
+    assert all(rows[i]["proj"] >= rows[i + 1]["proj"] for i in range(len(rows) - 1))
+    priced = [r for r in rows if r["salary"]]
+    assert priced and all(abs(r["value"] - r["proj"] / (r["salary"] / 1000)) < 0.01 for r in priced)
+    assert any(r["injury"] for r in rows)
+    assert all((r["injury"] or {}).get("status") != "Active" for r in rows)
+    qb = next(r for r in rows if r["position"] == "QB")
+    assert "pass_yds" in qb["stats"]
+
+
+def test_projections_filters(client):
+    p = {"season": 2026, "week": 14, "scoring": "ppr"}
+    assert {r["position"] for r in client.get("/api/projections", params={**p, "position": "QB"}).json()["rows"]} == {"QB"}
+    flex = {r["position"] for r in client.get("/api/projections", params={**p, "position": "FLEX"}).json()["rows"]}
+    assert flex == {"RB", "WR", "TE"}
+    assert client.get("/api/projections", params={**p, "position": "XX"}).status_code == 400
+    assert client.get("/api/projections", params={**p, "scoring": "bad"}).status_code == 400
+    assert client.get("/api/projections", params={"season": 2026, "week": 1}).json()["rows"] == []
+
+
+def test_run_id_selects_older_run(client):
+    w = client.get("/api/weeks").json()[0]
+    new = client.get("/api/projections", params={"season": 2026, "week": 14}).json()
+    old = client.get("/api/projections", params={"season": 2026, "week": 14, "run_id": w["run_id"] - 1}).json()
+    assert old["run_id"] == w["run_id"] - 1 and old["rows"][0]["proj"] != new["rows"][0]["proj"]
+
+
+def _req(client):
+    run = client.get("/api/weeks").json()[0]["run_id"]
+    dg = client.get("/api/slates", params={"season": 2026, "week": 14}).json()[0]["draft_group_id"]
+    return {"run_id": run, "draft_group_id": dg}
+
+
+def test_optimize_and_locks(client):
+    base = _req(client)
+    pool = client.get("/api/pool", params=base).json()
+    lock = next(p for p in pool if p["position"] == "WR")
+    excl = next(p for p in pool if p["position"] == "QB")
+    r = client.post("/api/optimize", json={**base, "n": 4, "locks": [lock["dk_player_id"]],
+                                           "excludes": [excl["dk_player_id"]], "min_unique": 2})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["n"] == 4
+    for lu in j["lineups"]:
+        assert lu["salary"] <= 50000 and len(lu["players"]) == 9
+        ids = [p["dk_player_id"] for p in lu["players"]]
+        assert lock["dk_player_id"] in ids and excl["dk_player_id"] not in ids
+    assert j["exposure"][0]["pct"] <= 100
+
+
+def test_optimize_exposure(client):
+    base = _req(client)
+    r = client.post("/api/optimize", json={**base, "n": 4, "max_exposure": 0.5, "qb_stack": 0}).json()
+    assert max(e["count"] for e in r["exposure"]) <= 2
+
+
+def test_optimize_csv(client):
+    r = client.post("/api/optimize/csv", json={**_req(client), "n": 2})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    assert "attachment" in r.headers["content-disposition"]
+    lines = r.text.strip().split("\n")
+    assert lines[0] == "QB,RB,RB,WR,WR,WR,TE,FLEX,DST" and len(lines) == 3
+
+
+def test_optimize_errors(client):
+    assert client.post("/api/optimize", json={"run_id": 1, "draft_group_id": 999}).status_code == 404
+    assert client.post("/api/optimize", json={**_req(client), "n": 0}).status_code == 422
+
+
+def test_static_pages(client):
+    assert client.get("/").status_code == 200
+    assert client.get("/optimizer.html").status_code == 200
