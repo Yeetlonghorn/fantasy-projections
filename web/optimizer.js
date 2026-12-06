@@ -31,7 +31,7 @@ function body(){
   const g=id=>+$(id).value, ex={};
   for(const [k,v] of Object.entries(S.exp))ex[k]=v/100;
   return {run_id:S.run,draft_group_id:S.dg,n:g("n"),locks:[...S.lock],excludes:[...S.excl],exposures:ex,
-    max_exposure:g("max_exposure")/100,min_unique:g("min_unique"),qb_stack:g("qb_stack"),bring_back:g("bring_back"),
+    max_exposure:g("max_exposure")/100,min_unique:g("min_unique"),qb_stack:g("qb_stack"),min_salary:g("min_salary"),bring_back:g("bring_back"),
     randomness:g("randomness"),no_opp_dst:$("no_opp_dst").checked};
 }
 async function post(url){return fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body())})}

@@ -158,9 +158,9 @@ class OptimizeRequest(BaseModel):
     exposures: dict[str, float] = {}   # dk_player_id -> max exposure 0..1
     max_exposure: float = Field(1.0, gt=0, le=1)
     min_unique: int = Field(1, ge=1, le=9)
-    qb_stack: int = Field(1, ge=0, le=4)
+    qb_stack: int = Field(0, ge=0, le=4)
     bring_back: int = Field(0, ge=0, le=3)
-    no_opp_dst: bool = True
+    no_opp_dst: bool = False
     randomness: float = Field(0.0, ge=0, le=1)
     max_per_team: int = Field(4, ge=1, le=8)
     min_salary: int = Field(0, ge=0)
