@@ -1,0 +1,140 @@
+"""Player props -> per-stat market means.
+
+For each (player, market, book) we take the latest snapshot, de-vig it, and solve for the mean of an
+assumed distribution such that P(X > line) equals the fair over probability (pushes excluded on
+integer lines: we match P(X>line) / (P(X>line) + P(X<line))).
+
+Distribution choices (documented assumptions):
+  * TDs / INTs:            Poisson. anytime_td: lambda = -ln(1 - p).
+  * receptions:            negative binomial, size r=12  (mild overdispersion vs Poisson)
+  * rush attempts:         negative binomial, r=20
+  * pass attempts:         negative binomial, r=60  (near Poisson; sd ~6-7 at 35 att)
+  * pass completions:      negative binomial, r=100
+  * yards:                 gamma with market CV. Lines sit near the median; gamma right-skew puts the
+                           mean a few % above the line. CVs are deliberately moderate because public
+                           books also shade popular overs:
+                             pass_yds .28, pass_rush_yds .27, rush_rec_yds .45,
+                             rush_yds .50 (.80 when line < 25, QB/backup lines),
+                             rec_yds  .55 (.75 when line < 25).
+Consensus = weighted mean of book means; sharp books weigh more. Books > 35% from the weighted
+median are dropped when >= 3 books quote (stale/bad lines).
+"""
+from __future__ import annotations
+
+import math
+import sqlite3
+from collections import defaultdict
+
+from scipy import optimize, stats
+
+from fp.markets import MARKETS
+from fp.model.devig import novig_over
+
+POISSON = {"pass_tds", "pass_int", "rush_tds", "rec_tds", "anytime_td"}
+NB_SIZE = {"rec": 12.0, "rush_att": 20.0, "pass_att": 60.0, "pass_cmp": 100.0, "targets": 10.0}
+BOOK_WEIGHTS = {"pinnacle": 3.0, "circa": 3.0, "bookmaker": 2.0, "betcris": 2.0, "betonline": 1.5}
+
+
+def yards_cv(market: str, line: float | None = None) -> float:
+    small = line is not None and line < 25
+    return {
+        "pass_yds": 0.28, "pass_rush_yds": 0.27, "rush_rec_yds": 0.45,
+        "rush_yds": 0.80 if small else 0.50,
+        "rec_yds": 0.75 if small else 0.55,
+    }.get(market, 0.5)
+
+
+def is_count(market: str) -> bool:
+    return market in POISSON or market in NB_SIZE
+
+
+def prob_over_under(market: str, mean: float, line: float) -> tuple[float, float]:
+    """(P(X > line), P(X < line)) under the market's distribution with the given mean."""
+    mean = max(mean, 1e-9)
+    if is_count(market):
+        if market in POISSON:
+            d = stats.poisson(mean)
+        else:
+            r = NB_SIZE[market]
+            d = stats.nbinom(r, r / (r + mean))
+        over = float(d.sf(math.floor(line)))           # P(X >= floor(line)+1)
+        under = float(d.cdf(math.ceil(line) - 1))       # P(X <= ceil(line)-1)
+        return over, under
+    cv = yards_cv(market, line)
+    k = 1.0 / cv ** 2
+    over = float(stats.gamma.sf(line, k, scale=mean / k))
+    return over, 1.0 - over
+
+
+def solve_mean(market: str, line: float, p_over: float) -> float | None:
+    """Mean such that the (push-excluded) P(over) equals p_over."""
+    if line is None or p_over is None or line < 0:
+        return None
+    p = min(max(p_over, 0.02), 0.98)
+    if market in POISSON and abs(line - 0.5) < 1e-9:
+        return -math.log(1.0 - p)                       # closed form
+    def f(m):
+        o, u = prob_over_under(market, m, line)
+        tot = o + u
+        return (o / tot if tot > 0 else 0.5) - p
+    lo, hi = 1e-4, max(10.0, line * 6 + 10)
+    try:
+        if f(lo) > 0:
+            return lo
+        if f(hi) < 0:
+            return hi
+        return float(optimize.brentq(f, lo, hi, xtol=1e-6))
+    except Exception:
+        return None
+
+
+def book_weight(book: str) -> float:
+    return BOOK_WEIGHTS.get((book or "").lower().replace(" ", "").replace("_", ""), 1.0)
+
+
+def consensus_from_rows(rows) -> dict:
+    """rows: iterables of dicts with player_id, market, book, fetched_at, line, over_price, under_price.
+    Returns {(player_id, market): {'mean', 'n_books', 'books': {book: mean}}}."""
+    latest: dict = {}
+    for r in rows:
+        if not r["player_id"] or r["market"] not in MARKETS:
+            continue
+        k = (r["player_id"], r["market"], r["book"])
+        if k not in latest or r["fetched_at"] > latest[k][0]:
+            latest[k] = (r["fetched_at"], [r])
+        elif r["fetched_at"] == latest[k][0]:
+            latest[k][1].append(r)
+    per_pm = defaultdict(dict)
+    for (pid, market, book), (_, rs) in latest.items():
+        best = None
+        for r in rs:  # alt lines in the same snapshot: use the one priced closest to even
+            line = 0.5 if market == "anytime_td" and r["line"] is None else r["line"]
+            p = novig_over(r["over_price"], r["under_price"], market)
+            if p is None or line is None:
+                continue
+            if best is None or abs(p - 0.5) < abs(best[1] - 0.5):
+                best = (line, p)
+        if best is None:
+            continue
+        m = solve_mean(market, best[0], best[1])
+        if m is not None and math.isfinite(m):
+            per_pm[(pid, market)][book] = m
+    out = {}
+    for key, books in per_pm.items():
+        items = list(books.items())
+        if len(items) >= 3:
+            vals = sorted(m for _, m in items)
+            med = vals[len(vals) // 2]
+            kept = [(b, m) for b, m in items if med <= 0 or abs(m - med) / med <= 0.35]
+            items = kept or items
+        w = sum(book_weight(b) for b, _ in items)
+        mean = sum(book_weight(b) * m for b, m in items) / w
+        out[key] = {"mean": mean, "n_books": len(items), "books": dict(items)}
+    return out
+
+
+def market_consensus(con: sqlite3.Connection, season: int, week: int) -> dict:
+    rows = con.execute(
+        """SELECT player_id, market, book, fetched_at, line, over_price, under_price FROM props
+           WHERE season=? AND week=? AND player_id IS NOT NULL""", (season, week)).fetchall()
+    return consensus_from_rows([dict(r) for r in rows])

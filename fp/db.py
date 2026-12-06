@@ -66,6 +66,18 @@ CREATE TABLE IF NOT EXISTS game_lines (
 );
 CREATE INDEX IF NOT EXISTS ix_game_lines ON game_lines(game_id, fetched_at);
 
+-- Team total points lines, one row per (game, team, book, fetch).
+CREATE TABLE IF NOT EXISTS team_totals (
+    game_id      TEXT NOT NULL,
+    team         TEXT NOT NULL,
+    book         TEXT NOT NULL,
+    fetched_at   TEXT NOT NULL,
+    line         REAL NOT NULL,
+    over_price   INTEGER,
+    under_price  INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_team_totals ON team_totals(game_id, team);
+
 -- Player props, one row per (player, market, book, line, fetch).
 -- market is one of fp.markets.MARKETS. For yes/no markets (anytime_td) line=0.5, over_price=yes price.
 CREATE TABLE IF NOT EXISTS props (

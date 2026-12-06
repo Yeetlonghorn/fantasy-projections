@@ -134,6 +134,31 @@ def parse_game_lines(rows: list[dict], season: int, week: int, fetched_at: str) 
     return out
 
 
+def parse_team_totals(rows: list[dict], season: int, week: int, fetched_at: str) -> list[tuple]:
+    """Per-team total points lines from the games-by-market JSON (one row per team per book)."""
+    games: dict[str, dict] = {}
+    for r in rows:
+        games.setdefault(r["gameID"], {})[r.get("homeAway")] = r
+    out = []
+    for g in games.values():
+        a, h = g.get("away"), g.get("home")
+        if not a or not h:
+            continue
+        away, home = norm_team(a["abbr"]), norm_team(h["abbr"])
+        if not away or not home:
+            continue
+        gid = f"{season}_{week:02d}_{away}_{home}"
+        for r, team in ((a, away), (h, home)):
+            books = {m.group(1) for k in r if (m := re.match(r"^([a-z0-9]+)_moneyline$", k))} - {"best"}
+            for b in sorted(books):
+                line = _num(r.get(f"{b}_teamTotalOver"))
+                if line is None:
+                    continue
+                out.append((gid, team, b, fetched_at, line,
+                            _price(r.get(f"{b}_teamTotalOverML")), _price(r.get(f"{b}_teamTotalUnderML"))))
+    return out
+
+
 def fetch_props(con, season: int, week: int) -> int:
     html = _get(PROPS_URL, f"pp_w{week}.html")
     rows = parse_props(html, season, week, _now())
@@ -154,6 +179,9 @@ def fetch_game_lines(con, season: int, week: int) -> int:
     with con:
         con.execute("DELETE FROM game_lines WHERE game_id LIKE ?", (f"{season}_{week:02d}_%",))
         con.executemany("INSERT INTO game_lines VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
+        tt = parse_team_totals(data, season, week, rows[0][2])
+        con.execute("DELETE FROM team_totals WHERE game_id LIKE ?", (f"{season}_{week:02d}_%",))
+        con.executemany("INSERT INTO team_totals VALUES (?,?,?,?,?,?,?)", tt)
     return len(rows)
 
 
