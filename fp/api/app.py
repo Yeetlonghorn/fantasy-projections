@@ -248,6 +248,49 @@ def optimize_csv(req: OptimizeRequest):
     )
 
 
+# --------------------------------------------------------------------------- data refresh
+def _refresh(odds_only: bool = True):
+    import os
+    from fp import pipeline
+    season = int(os.environ["FP_SEASON"]) if os.environ.get("FP_SEASON") else None
+    week = int(os.environ["FP_WEEK"]) if os.environ.get("FP_WEEK") else None
+    pipeline.run(season, week, odds_only=odds_only)
+
+
+@app.get("/api/status")
+def status():
+    from fp import pipeline
+    import os
+    return {**pipeline.STATUS, "refresh_minutes": int(os.environ.get("FP_REFRESH_MIN", "0") or 0)}
+
+
+@app.post("/api/refresh")
+def refresh():
+    import threading
+    from fp import pipeline
+    if pipeline.STATUS["running"]:
+        return {"started": False, "reason": "already running"}
+    threading.Thread(target=_refresh, daemon=True).start()
+    return {"started": True}
+
+
+@app.on_event("startup")
+def _auto_refresh():
+    import os
+    import threading
+    import time
+    minutes = int(os.environ.get("FP_REFRESH_MIN", "0") or 0)
+    if minutes <= 0:
+        return
+
+    def loop():
+        while True:
+            time.sleep(minutes * 60)
+            _refresh()
+
+    threading.Thread(target=loop, daemon=True).start()
+
+
 # --------------------------------------------------------------------------- static (must be last)
 if WEB_DIR.is_dir():
     app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

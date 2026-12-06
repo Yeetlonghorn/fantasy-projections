@@ -7,24 +7,23 @@ Personal NFL fantasy projections built from betting markets, plus a DraftKings l
 
 ![rankings](docs/rankings_wk13.png)
 
-## Setup (once)
-```bash
-git clone https://github.com/Yeetlonghorn/fantasy-projections && cd fantasy-projections
-python3 -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -r requirements.txt fastapi uvicorn
+## Setup (once, Windows)
+```powershell
+winget install --id Git.Git -e
+winget install --id Python.Python.3.12 -e
+# close and reopen PowerShell, then:
+cd ~
+git clone https://github.com/Yeetlonghorn/fantasy-projections
 ```
 
-## Every week
-```bash
-python scripts/run_week.py --season 2026 --week 13 --serve
-```
-Then open http://localhost:8000. That pulls Sleeper players/injuries, nflverse history, ESPN schedule,
-DraftKings salaries, RotoWire props + lines from 10 books, matches IDs, projects, and starts the site.
+## Run it
+Double-click **`start.bat`** in the folder. Your browser opens http://localhost:8000 once data has loaded (~45s).
+The current week is detected automatically, odds refresh every 30 minutes, and the **Refresh data** button pulls
+the latest right away (use it before lock).
 
-Close to lock, refresh odds/injuries only (fast):
-```bash
-python scripts/run_week.py --season 2026 --week 13 --odds-only --serve
-```
+To open it from your phone anywhere, see [docs/TAILSCALE.md](docs/TAILSCALE.md).
+
+Command line (any OS): `python scripts/run_week.py --serve` (`--season/--week` to pick a week, `--refresh-minutes 0` to turn off auto-refresh).
 
 ## Using the optimizer
 Optimizer tab → pick slate → set lineups / stack / exposure → Optimize → **Download DK CSV** →
