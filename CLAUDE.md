@@ -13,4 +13,4 @@ Stack: Python 3.13, SQLite (`fp/db.py`), FastAPI + plain HTML/JS (`web/`), SciPy
 - Run `python -m pytest -q` before reporting.
 
 ## Run the week
-`python scripts/run_week.py --season 2026 --week 14` (ingest -> project -> serve).
+`python scripts/run_week.py --season 2026 --week 13` (ingest -> project -> serve).
