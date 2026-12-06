@@ -1,0 +1,179 @@
+"""SQLite database: schema and connection helper.
+
+This schema is the contract between teams. Change it only through the CEO.
+Conventions:
+  * player_id  = Sleeper player id (TEXT). Every source maps onto it via player_aliases.
+  * team       = canonical abbreviation from fp.teams (e.g. 'JAX', 'WAS', 'LAR').
+  * game_id    = '{season}_{week:02d}_{AWAY}_{HOME}' (nflverse style), e.g. '2026_14_DET_ATL'.
+  * timestamps = ISO-8601 UTC strings.
+  * American odds stored as integers (-115, +240).
+"""
+import os
+import sqlite3
+from pathlib import Path
+
+DB_PATH = Path(os.environ.get("FP_DB", Path(__file__).resolve().parent.parent / "data" / "fp.db"))
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS players (
+    player_id    TEXT PRIMARY KEY,          -- Sleeper id
+    full_name    TEXT NOT NULL,
+    search_name  TEXT NOT NULL,             -- fp.names.search_name(full_name)
+    position     TEXT,                      -- QB RB WR TE K DEF
+    team         TEXT,                      -- canonical, NULL if free agent
+    gsis_id      TEXT,                      -- nflverse id, e.g. 00-0033873
+    espn_id      TEXT,
+    status       TEXT,                      -- Sleeper status (Active, Injured Reserve...)
+    updated_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_players_search ON players(search_name);
+CREATE INDEX IF NOT EXISTS ix_players_gsis ON players(gsis_id);
+
+-- Any source's identifier -> player_id. source in ('rotowire','draftkings','espn','nflverse').
+CREATE TABLE IF NOT EXISTS player_aliases (
+    source       TEXT NOT NULL,
+    source_key   TEXT NOT NULL,             -- source id, or search_name|team when the source has no id
+    player_id    TEXT NOT NULL,
+    PRIMARY KEY (source, source_key)
+);
+
+CREATE TABLE IF NOT EXISTS games (
+    game_id      TEXT PRIMARY KEY,
+    season       INTEGER NOT NULL,
+    week         INTEGER NOT NULL,
+    kickoff_utc  TEXT,
+    away_team    TEXT NOT NULL,
+    home_team    TEXT NOT NULL,
+    espn_id      TEXT,
+    status       TEXT,                      -- scheduled / in_progress / final
+    away_score   INTEGER,
+    home_score   INTEGER
+);
+
+-- One row per (game, book, fetch). Spread is from the HOME team's perspective (home -3.5 => -3.5).
+CREATE TABLE IF NOT EXISTS game_lines (
+    game_id      TEXT NOT NULL,
+    book         TEXT NOT NULL,
+    fetched_at   TEXT NOT NULL,
+    spread_home  REAL,
+    spread_home_price INTEGER,
+    spread_away_price INTEGER,
+    total        REAL,
+    over_price   INTEGER,
+    under_price  INTEGER,
+    home_ml      INTEGER,
+    away_ml      INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_game_lines ON game_lines(game_id, fetched_at);
+
+-- Player props, one row per (player, market, book, line, fetch).
+-- market is one of fp.markets.MARKETS. For yes/no markets (anytime_td) line=0.5, over_price=yes price.
+CREATE TABLE IF NOT EXISTS props (
+    fetched_at   TEXT NOT NULL,
+    season       INTEGER NOT NULL,
+    week         INTEGER NOT NULL,
+    game_id      TEXT,
+    player_id    TEXT,                      -- NULL if unmatched; raw_name kept for debugging
+    raw_name     TEXT NOT NULL,
+    team         TEXT,
+    market       TEXT NOT NULL,
+    book         TEXT NOT NULL,
+    line         REAL,
+    over_price   INTEGER,
+    under_price  INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_props ON props(season, week, player_id, market);
+
+CREATE TABLE IF NOT EXISTS dk_salaries (
+    draft_group_id   INTEGER NOT NULL,
+    dk_player_id     INTEGER NOT NULL,      -- the ID DraftKings needs in upload CSVs
+    player_id        TEXT,                  -- NULL if unmatched
+    name             TEXT NOT NULL,
+    position         TEXT NOT NULL,         -- QB RB WR TE DST
+    roster_positions TEXT NOT NULL,         -- e.g. 'RB/FLEX'
+    salary           INTEGER NOT NULL,
+    team             TEXT NOT NULL,
+    opp              TEXT,
+    game_id          TEXT,
+    game_info        TEXT,
+    kickoff_utc      TEXT,
+    dk_avg_pts       REAL,
+    fetched_at       TEXT NOT NULL,
+    PRIMARY KEY (draft_group_id, dk_player_id)
+);
+
+CREATE TABLE IF NOT EXISTS injuries (
+    player_id    TEXT,
+    raw_name     TEXT NOT NULL,
+    team         TEXT,
+    status       TEXT,                      -- Out / Doubtful / Questionable / IR ...
+    detail       TEXT,
+    source       TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);
+
+-- Weekly box-score + usage history from nflverse (regular + post season).
+CREATE TABLE IF NOT EXISTS player_week_stats (
+    season INTEGER NOT NULL, week INTEGER NOT NULL,
+    gsis_id TEXT NOT NULL, player_id TEXT, name TEXT, position TEXT, team TEXT, opp TEXT,
+    pass_att REAL, pass_cmp REAL, pass_yds REAL, pass_tds REAL, pass_int REAL,
+    rush_att REAL, rush_yds REAL, rush_tds REAL,
+    targets REAL, rec REAL, rec_yds REAL, rec_tds REAL,
+    fumbles_lost REAL, two_pt REAL,
+    target_share REAL, air_yards_share REAL,
+    offense_snaps REAL, offense_pct REAL,
+    dk_pts REAL,
+    PRIMARY KEY (season, week, gsis_id)
+);
+
+-- Team-level weekly totals (for usage shares + DST model).
+CREATE TABLE IF NOT EXISTS team_week_stats (
+    season INTEGER NOT NULL, week INTEGER NOT NULL, team TEXT NOT NULL, opp TEXT,
+    points_for REAL, points_against REAL,
+    pass_att REAL, rush_att REAL, plays REAL,
+    sacks REAL, def_int REAL, fumbles_rec REAL, def_tds REAL,
+    PRIMARY KEY (season, week, team)
+);
+
+-- Projection output. One run = one execution of the projection engine.
+CREATE TABLE IF NOT EXISTS projection_runs (
+    run_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    season       INTEGER NOT NULL,
+    week         INTEGER NOT NULL,
+    created_at   TEXT NOT NULL,
+    notes        TEXT
+);
+
+-- Per-stat projections. source = 'market' (from props) or 'model' (usage fill-in).
+CREATE TABLE IF NOT EXISTS stat_projections (
+    run_id INTEGER NOT NULL, player_id TEXT NOT NULL, stat TEXT NOT NULL,
+    mean REAL NOT NULL, sd REAL, source TEXT NOT NULL, n_books INTEGER,
+    PRIMARY KEY (run_id, player_id, stat)
+);
+
+-- Fantasy points per scoring system: 'std', 'half', 'ppr', 'dk'.
+CREATE TABLE IF NOT EXISTS fp_projections (
+    run_id INTEGER NOT NULL, player_id TEXT NOT NULL, scoring TEXT NOT NULL,
+    name TEXT, position TEXT, team TEXT, opp TEXT, game_id TEXT,
+    mean REAL NOT NULL, sd REAL, p10 REAL, p50 REAL, p90 REAL,
+    market_share REAL,                     -- fraction of the mean that came from market data (0..1)
+    PRIMARY KEY (run_id, player_id, scoring)
+);
+"""
+
+
+def connect(path: Path | str | None = None) -> sqlite3.Connection:
+    p = Path(path or DB_PATH)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(p)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=WAL")
+    con.executescript(SCHEMA)
+    return con
+
+
+def latest_run_id(con: sqlite3.Connection, season: int, week: int) -> int | None:
+    r = con.execute(
+        "SELECT MAX(run_id) FROM projection_runs WHERE season=? AND week=?", (season, week)
+    ).fetchone()
+    return r[0] if r else None

@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+httpx
+requests
+beautifulsoup4
+pandas
+numpy
+scipy
+pytest
