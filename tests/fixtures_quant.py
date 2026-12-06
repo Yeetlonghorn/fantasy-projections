@@ -136,8 +136,8 @@ def make_fixture_db(path) -> "db.sqlite3.Connection":
         con.executemany("INSERT INTO dk_salaries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         [(157000, 9000 + 2 * i + j, t, f"{t} DST", "DST", "DST", 3000, t, o, g, f"{a}@{h}", ko, None, TS)
                          for i, (g, a, h, _, _, ko) in enumerate(GAMES) for j, (t, o) in enumerate(((a, h), (h, a)))])
-        con.executemany("INSERT INTO player_week_stats VALUES (" + ",".join("?" * 27) + ")", hist)
-        con.executemany("INSERT INTO team_week_stats VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", team_hist)
+        con.executemany("INSERT INTO player_week_stats (season,week,gsis_id,player_id,name,position,team,opp,pass_att,pass_cmp,pass_yds,pass_tds,pass_int,rush_att,rush_yds,rush_tds,targets,rec,rec_yds,rec_tds,fumbles_lost,two_pt,target_share,air_yards_share,offense_snaps,offense_pct,dk_pts) VALUES (" + ",".join("?" * 27) + ")", hist)
+        con.executemany("INSERT INTO team_week_stats (season,week,team,opp,points_for,points_against,pass_att,rush_att,plays,sacks,def_int,fumbles_rec,def_tds) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", team_hist)
         con.executemany("INSERT INTO props VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", props)
         con.executemany("INSERT INTO injuries VALUES (?,?,?,?,?,?,?)", inj)
         con.executemany("INSERT INTO game_lines VALUES (?,?,?,?,?,?,?,?,?,?,?)", lines)

@@ -107,14 +107,14 @@ def fetch_weekly(con, seasons: list[int]) -> int:
         rows = player_rows(pdf)
         with con:
             con.execute("DELETE FROM player_week_stats WHERE season=?", (s,))
-            con.executemany("INSERT OR REPLACE INTO player_week_stats VALUES(" + ",".join("?" * 27) + ")", rows)
+            con.executemany("INSERT OR REPLACE INTO player_week_stats (season,week,gsis_id,player_id,name,position,team,opp,pass_att,pass_cmp,pass_yds,pass_tds,pass_int,rush_att,rush_yds,rush_tds,targets,rec,rec_yds,rec_tds,fumbles_lost,two_pt,target_share,air_yards_share,offense_snaps,offense_pct,dk_pts) VALUES(" + ",".join("?" * 27) + ")", rows)
         total += len(rows)
         tdf = _csv(f"{BASE}/stats_team/stats_team_week_{s}.csv", f"stats_team_week_{s}.csv")
         if tdf is not None:
             trows = team_rows(tdf, games)
             with con:
                 con.execute("DELETE FROM team_week_stats WHERE season=?", (s,))
-                con.executemany("INSERT OR REPLACE INTO team_week_stats VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", trows)
+                con.executemany("INSERT OR REPLACE INTO team_week_stats (season,week,team,opp,points_for,points_against,pass_att,rush_att,plays,sacks,def_int,fumbles_rec,def_tds) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", trows)
         try:
             sdf = _csv(f"{BASE}/snap_counts/snap_counts_{s}.csv", f"snap_counts_{s}.csv")
             if sdf is not None:

@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS players (
     player_id    TEXT PRIMARY KEY,          -- Sleeper id
     full_name    TEXT NOT NULL,
     search_name  TEXT NOT NULL,             -- fp.names.search_name(full_name)
-    position     TEXT,                      -- QB RB WR TE K DEF
+    position     TEXT,                      -- QB RB WR TE K DEF, plus IDP: LB DB (DL later)
     team         TEXT,                      -- canonical, NULL if free agent
     gsis_id      TEXT,                      -- nflverse id, e.g. 00-0033873
     espn_id      TEXT,
@@ -135,6 +135,10 @@ CREATE TABLE IF NOT EXISTS player_week_stats (
     target_share REAL, air_yards_share REAL,
     offense_snaps REAL, offense_pct REAL,
     dk_pts REAL,
+    fg_att REAL, fg_made REAL, fg_made_0_39 REAL, fg_made_40_49 REAL, fg_made_50p REAL, fg_missed REAL,
+    xp_att REAL, xp_made REAL, xp_missed REAL,
+    tackles_solo REAL, tackle_assists REAL, tackles REAL,   -- tackles = solo + assists
+    defense_snaps REAL, defense_pct REAL,
     PRIMARY KEY (season, week, gsis_id)
 );
 
@@ -144,6 +148,8 @@ CREATE TABLE IF NOT EXISTS team_week_stats (
     points_for REAL, points_against REAL,
     pass_att REAL, rush_att REAL, plays REAL,
     sacks REAL, def_int REAL, fumbles_rec REAL, def_tds REAL,
+    fg_att REAL, fg_made REAL, xp_att REAL, xp_made REAL,
+    def_tackles REAL,                       -- team defensive tackles (solo + assists)
     PRIMARY KEY (season, week, team)
 );
 
@@ -181,7 +187,28 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
+    _migrate(con)
     return con
+
+
+# Columns added after v1. connect() adds any that an older database is missing.
+_ADDED_COLUMNS = {
+    "player_week_stats": [
+        "fg_att", "fg_made", "fg_made_0_39", "fg_made_40_49", "fg_made_50p", "fg_missed",
+        "xp_att", "xp_made", "xp_missed", "tackles_solo", "tackle_assists", "tackles",
+        "defense_snaps", "defense_pct",
+    ],
+    "team_week_stats": ["fg_att", "fg_made", "xp_att", "xp_made", "def_tackles"],
+}
+
+
+def _migrate(con: sqlite3.Connection) -> None:
+    for table, cols in _ADDED_COLUMNS.items():
+        have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+        for c in cols:
+            if c not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {c} REAL")
+    con.commit()
 
 
 def latest_run_id(con: sqlite3.Connection, season: int, week: int) -> int | None:
