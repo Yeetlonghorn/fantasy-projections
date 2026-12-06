@@ -1,0 +1,107 @@
+"""Monte Carlo per player: stat means -> joint draws -> fantasy distribution per scoring system.
+
+Structure (keeps volume and yards correlated, which drives sd and the DK 100/300-yard bonuses):
+  passing:   att ~ NB(r=60); cmp ~ Bin(att, cmp%); yds ~ Gamma(1.2*cmp, ypc/1.2) (per-completion CV ~.9)
+             TDs ~ Poisson(lam * (0.4 + 0.6*yds/E[yds])); INT ~ Poisson(lam * att/E[att])
+  rushing:   att ~ NB(r=15); yds ~ Gamma(0.7*att, ypc/0.7) (per-carry CV ~1.2)
+             TDs ~ Poisson(lam * (0.3 + 0.7*att/E[att]))
+  receiving: tgt ~ NB(r=10); rec ~ Bin(tgt, catch%); yds ~ Gamma(1.2*rec, ypr/1.2)
+             TDs ~ Poisson(lam * (0.3 + 0.7*rec/E[rec]))
+  fumbles_lost, two_pt ~ Poisson.
+TD multipliers have expectation 1, so stat means are preserved. Reported fantasy mean = exact linear
+mean of the stat means (+ simulated expected bonus for dk); sd/quantiles come from the draws, shifted
+by the small Monte Carlo error in the linear part.
+"""
+from __future__ import annotations
+
+import zlib
+
+import numpy as np
+
+from fp.markets import SCORING, SCORING_SYSTEMS
+from fp.model.scoring import points, points_draws
+
+N_SIMS = 5000
+
+
+def _seed(key: str) -> int:
+    return zlib.crc32(key.encode())
+
+
+def _nb(rng, mean, r, n):
+    if mean <= 0:
+        return np.zeros(n)
+    return rng.negative_binomial(r, r / (r + mean), n).astype(float)
+
+
+def _gamma_sum(rng, count, mean_per, k):
+    """Sum of `count` iid gammas with mean mean_per and shape k each."""
+    shape = np.maximum(count * k, 1e-12)
+    y = rng.gamma(shape, mean_per / k)
+    return np.where(count > 0, y, 0.0)
+
+
+def _poisson(rng, lam):
+    return rng.poisson(np.maximum(lam, 0.0)).astype(float)
+
+
+def simulate_stats(means: dict, n: int = N_SIMS, seed: int | str = 0) -> dict[str, np.ndarray]:
+    rng = np.random.default_rng(_seed(seed) if isinstance(seed, str) else seed)
+    g = lambda k: float(means.get(k) or 0.0)  # noqa: E731
+    d = {}
+    # passing
+    ma, mc, my = g("pass_att"), g("pass_cmp"), g("pass_yds")
+    if ma > 0.5 and my > 0:
+        mc = mc if 0 < mc < ma else 0.65 * ma
+        att = _nb(rng, ma, 60, n)
+        cmp_ = rng.binomial(att.astype(int), min(mc / ma, 0.95)).astype(float)
+        yds = _gamma_sum(rng, cmp_, my / mc, 1.2)
+        d.update(pass_att=att, pass_cmp=cmp_, pass_yds=yds,
+                 pass_tds=_poisson(rng, g("pass_tds") * (0.4 + 0.6 * yds / my)),
+                 pass_int=_poisson(rng, g("pass_int") * att / ma))
+    else:
+        d.update(pass_att=np.full(n, ma), pass_cmp=np.full(n, mc), pass_yds=np.full(n, my),
+                 pass_tds=_poisson(rng, np.full(n, g("pass_tds"))), pass_int=_poisson(rng, np.full(n, g("pass_int"))))
+    # rushing
+    mra, mry = g("rush_att"), g("rush_yds")
+    if mra > 0.05 and mry > 0:
+        att = _nb(rng, mra, 15, n)
+        yds = _gamma_sum(rng, att, mry / mra, 0.7)
+        d.update(rush_att=att, rush_yds=yds, rush_tds=_poisson(rng, g("rush_tds") * (0.3 + 0.7 * att / mra)))
+    else:
+        d.update(rush_att=np.full(n, mra), rush_yds=np.full(n, mry), rush_tds=_poisson(rng, np.full(n, g("rush_tds"))))
+    # receiving
+    mt, mr, mry2 = g("targets"), g("rec"), g("rec_yds")
+    if mr > 0.05 and mry2 > 0:
+        if mt < mr:
+            mt = mr / 0.7
+        tgt = _nb(rng, mt, 10, n)
+        rec = rng.binomial(tgt.astype(int), min(mr / mt, 0.98)).astype(float)
+        yds = _gamma_sum(rng, rec, mry2 / mr, 1.2)
+        d.update(targets=tgt, rec=rec, rec_yds=yds, rec_tds=_poisson(rng, g("rec_tds") * (0.3 + 0.7 * rec / mr)))
+    else:
+        d.update(targets=np.full(n, mt), rec=np.full(n, mr), rec_yds=np.full(n, mry2),
+                 rec_tds=_poisson(rng, np.full(n, g("rec_tds"))))
+    d["fumbles_lost"] = _poisson(rng, np.full(n, g("fumbles_lost")))
+    d["two_pt"] = _poisson(rng, np.full(n, g("two_pt")))
+    return d
+
+
+def summarize(values: np.ndarray, exact_mean: float | None = None) -> dict:
+    shift = 0.0 if exact_mean is None else exact_mean - float(values.mean())
+    q10, q50, q90 = np.percentile(values, [10, 50, 90]) + shift
+    return {"mean": float(values.mean()) + shift, "sd": float(values.std()), "p10": float(q10),
+            "p50": float(q50), "p90": float(q90)}
+
+
+def fantasy_distribution(means: dict, n: int = N_SIMS, seed: int | str = 0) -> tuple[dict, dict]:
+    """-> ({scoring: {mean, sd, p10, p50, p90}}, {stat: sd})."""
+    draws = simulate_stats(means, n, seed)
+    out = {}
+    for sc in SCORING_SYSTEMS:
+        pts = points_draws(draws, sc)
+        exact = points(means, sc)
+        if sc == "dk":  # add the simulated expected yardage bonus to the exact linear mean
+            exact += float((pts - sum(w * draws[k] for k, w in SCORING["dk"].items() if k in draws)).mean())
+        out[sc] = summarize(pts, exact)
+    return out, {k: float(v.std()) for k, v in draws.items()}

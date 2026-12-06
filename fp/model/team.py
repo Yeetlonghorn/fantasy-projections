@@ -1,6 +1,8 @@
 """Game lines -> implied team points and expected team volume.
 
-Implied points: home = total/2 - spread_home/2, away = total/2 + spread_home/2 (consensus = mean of
+Implied points: preferred source is the de-vigged team-total market (table team_totals): per book's latest
+quote, mean = line + sd * Phi^-1(P_fair(over)) (team points ~ normal, sd = 4 + 0.22*line, ~9 at 22.5), consensus = weighted book mean.
+Fallback: home = total/2 - spread_home/2, away = total/2 + spread_home/2 (consensus = mean of
 each book's latest line; moneyline -> spread via normal margin sd 13.5 when no spread is posted).
 No lines -> recent points for/against blended with league average (22.5, +1.5 home).
 
@@ -40,7 +42,8 @@ def parse_game_id(gid: str | None):
 
 
 def week_games(con: sqlite3.Connection, season: int, week: int) -> dict[str, dict]:
-    """game_id -> {game_id, away, home, kickoff}. Union of games, dk_salaries, game_lines, props."""
+    """game_id -> {game_id, away, home, kickoff}. Union of games, dk_salaries, game_lines, props.
+    Games marked final in `games` are skipped."""
     games: dict[str, dict] = {}
 
     def add(gid, away, home, ko=None):
@@ -48,11 +51,17 @@ def week_games(con: sqlite3.Connection, season: int, week: int) -> dict[str, dic
         if not away or not home or away == home:
             return
         gid = f"{season}_{week:02d}_{away}_{home}"
+        if gid in final:
+            return
         g = games.setdefault(gid, {"game_id": gid, "away": away, "home": home, "kickoff": ko})
         g["kickoff"] = g["kickoff"] or ko
 
-    for r in con.execute("SELECT game_id, away_team, home_team, kickoff_utc FROM games WHERE season=? AND week=?",
+    final = set()
+    for r in con.execute("SELECT game_id, away_team, home_team, kickoff_utc, status FROM games WHERE season=? AND week=?",
                          (season, week)):
+        if (r["status"] or "").lower() == "final":  # already played (e.g. Thursday): nothing to project
+            final.add(f"{season}_{week:02d}_{norm_team(r['away_team'])}_{norm_team(r['home_team'])}")
+            continue
         add(r["game_id"], r["away_team"], r["home_team"], r["kickoff_utc"])
     prefix = f"{season}_{week:02d}_%"
     for tbl in ("dk_salaries", "game_lines", "props"):
@@ -97,6 +106,43 @@ def consensus_line(con: sqlite3.Connection, game_id: str) -> dict | None:
             "total": sum(totals) / len(totals) if totals else None, "n_books": len(latest)}
 
 
+def team_pts_sd(line: float) -> float:
+    """sd of a team's points: ~9 at a 22.5 total, narrower for low totals."""
+    return 4.0 + 0.22 * max(line, 0.0)
+
+
+def consensus_team_total(con: sqlite3.Connection, game_id: str, team: str) -> tuple[float, int] | None:
+    """De-vigged consensus team implied points from team_totals, or None."""
+    from fp.model.props import book_weight
+    try:
+        rows = con.execute("SELECT * FROM team_totals WHERE game_id=? AND team=? ORDER BY fetched_at",
+                           (game_id, team)).fetchall()
+    except sqlite3.Error:
+        return None
+    latest = {}
+    for r in rows:
+        if r["fetched_at"] != latest.get(r["book"], [None])[0]:
+            latest[r["book"]] = [r["fetched_at"]]
+        latest[r["book"]].append(r)
+    vals = []
+    for book, (_, *rs) in latest.items():
+        best = None
+        for r in rs:  # alt lines: closest to even
+            if r["line"] is None or r["line"] <= 0:
+                continue
+            p = two_way_novig(r["over_price"], r["under_price"])
+            p = 0.5 if p is None else p
+            if best is None or abs(p - 0.5) < abs(best[1] - 0.5):
+                best = (float(r["line"]), p)
+        if best:
+            p = min(max(best[1], 0.05), 0.95)
+            vals.append((book, best[0] + team_pts_sd(best[0]) * float(stats.norm.ppf(p))))
+    if not vals:
+        return None
+    w = sum(book_weight(b) for b, _ in vals)
+    return sum(book_weight(b) * v for b, v in vals) / w, len(vals)
+
+
 def team_history(con: sqlite3.Connection, season: int, week: int, n: int = 6) -> dict[str, dict]:
     """Recent per-team averages: plays, dropback rate, points for/against, defensive stats."""
     out = {}
@@ -116,11 +162,11 @@ def team_history(con: sqlite3.Connection, season: int, week: int, n: int = 6) ->
             v = [x[k] for x in rs if x[k] is not None]
             return sum(v) / len(v) if v else None
         pa, ra, pl = avg("pass_att"), avg("rush_att"), avg("plays")
-        db_rate = None
+        db_rate = sacks_taken = None
         if pa and ra and pl:
             sacks_taken = max(pl - pa - ra, 0)
             db_rate = (pa + sacks_taken) / pl
-        out[t] = {"n": len(rs), "plays": pl, "db_rate": db_rate, "pf": avg("points_for"), "pa": avg("points_against"),
+        out[t] = {"n": len(rs), "plays": pl, "db_rate": db_rate, "sacks_taken": sacks_taken, "pf": avg("points_for"), "pa": avg("points_against"),
                   "sacks": avg("sacks"), "def_int": avg("def_int"), "fumbles_rec": avg("fumbles_rec"),
                   "def_tds": avg("def_tds")}
     return out
@@ -186,11 +232,23 @@ def build_team_contexts(con: sqlite3.Connection, season: int, week: int, games: 
                 notes.append(f"{gid}: no/partial game lines, used history (total {total:.1f}, spread {spread:+.1f})")
         imp_home = total / 2 - spread / 2
         imp_away = total / 2 + spread / 2
+        tt_home, tt_away = consensus_team_total(con, gid, home), consensus_team_total(con, gid, away)
+        if tt_home:
+            imp_home = tt_home[0]
+        if tt_away:
+            imp_away = tt_away[0]
+        if bool(tt_home) != bool(tt_away) and line and line["total"] is not None:
+            # one side only: keep the game total from the full-game market
+            if tt_home:
+                imp_away = max(3.0, total - imp_home)
+            else:
+                imp_home = max(3.0, total - imp_away)
+        total = imp_home + imp_away
         for team, opp, imp, oimp, is_home in ((home, away, imp_home, imp_away, True),
                                                (away, home, imp_away, imp_home, False)):
             v = team_volume(imp, imp - oimp, hist.get(team))
             ctx[team] = {"team": team, "opp": opp, "game_id": gid, "home": is_home, "implied": imp,
                          "opp_implied": oimp, "spread": -(imp - oimp), "total": total,
-                         "has_lines": line is not None, "n_books": line["n_books"] if line else 0,
+                         "has_lines": line is not None, "has_team_totals": bool(tt_home or tt_away), "n_books": line["n_books"] if line else 0,
                          "hist": hist.get(team, {}), "opp_hist": hist.get(opp, {}), **v}
     return ctx

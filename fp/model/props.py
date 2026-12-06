@@ -14,8 +14,9 @@ Distribution choices (documented assumptions):
                            mean a few % above the line. CVs are deliberately moderate because public
                            books also shade popular overs:
                              pass_yds .28, pass_rush_yds .27, rush_rec_yds .45,
-                             rush_yds .50 (.80 when line < 25, QB/backup lines),
-                             rec_yds  .55 (.75 when line < 25).
+                             rec_yds  clip(.35 + 10/line, .45, .75)   (60.5 line -> .52)
+                             rush_yds clip(.32 + 10/line, .42, .80)   (QB 20.5 line -> .80)
+                           i.e. sd grows slower than the mean, so big lines get a smaller mean-over-line gap.
 Consensus = weighted mean of book means; sharp books weigh more. Books > 35% from the weighted
 median are dropped when >= 3 books quote (stale/bad lines).
 """
@@ -32,16 +33,18 @@ from fp.model.devig import novig_over
 
 POISSON = {"pass_tds", "pass_int", "rush_tds", "rec_tds", "anytime_td"}
 NB_SIZE = {"rec": 12.0, "rush_att": 20.0, "pass_att": 60.0, "pass_cmp": 100.0, "targets": 10.0}
-BOOK_WEIGHTS = {"pinnacle": 3.0, "circa": 3.0, "bookmaker": 2.0, "betcris": 2.0, "betonline": 1.5}
+BOOK_WEIGHTS = {"pinnacle": 3.0, "circa": 3.0, "circasports": 3.0, "bookmaker": 2.0, "betcris": 2.0, "betonline": 1.5}
 
 
 def yards_cv(market: str, line: float | None = None) -> float:
-    small = line is not None and line < 25
-    return {
-        "pass_yds": 0.28, "pass_rush_yds": 0.27, "rush_rec_yds": 0.45,
-        "rush_yds": 0.80 if small else 0.50,
-        "rec_yds": 0.75 if small else 0.55,
-    }.get(market, 0.5)
+    """Coefficient of variation for yardage markets. Yardage sd grows slower than the mean, so CV falls
+    with the line (receiving: 0.75 at a 20.5 line, ~0.52 at 60, 0.45 floor for 100+)."""
+    ln = max(line or 0.0, 1.0)
+    if market == "rec_yds":
+        return min(max(0.35 + 10.0 / ln, 0.45), 0.75)
+    if market == "rush_yds":
+        return min(max(0.32 + 10.0 / ln, 0.42), 0.80)
+    return {"pass_yds": 0.28, "pass_rush_yds": 0.27, "rush_rec_yds": 0.45}.get(market, 0.5)
 
 
 def is_count(market: str) -> bool:
