@@ -124,14 +124,17 @@ def projections(
                 sal[r["player_id"]] = r["salary"]
 
         rows = []
+        pos_count: dict[str, int] = {}
         for i, r in enumerate(base, 1):
             pid = r["player_id"]
+            pos = "DST" if r["position"] in ("DEF", "DST") else r["position"]
+            pos_count[pos] = pos_count.get(pos, 0) + 1
             salary = sal.get(pid)
             i_ = inj.get(pid)
             if i_ and (i_["status"] or "").strip().lower() in ("", "active", "healthy"):
                 i_ = None
             rows.append({
-                "rank": i, "player_id": pid, "name": r["name"], "position": r["position"],
+                "rank": i, "pos_rank": f"{pos}{pos_count[pos]}", "player_id": pid, "name": r["name"], "position": r["position"],
                 "team": r["team"], "opp": r["opp"], "game_id": r["game_id"],
                 "proj": r["mean"], "sd": r["sd"], "p10": r["p10"], "p50": r["p50"], "p90": r["p90"],
                 "market_share": r["market_share"],
