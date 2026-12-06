@@ -1,0 +1,240 @@
+"""FastAPI app: projections, DK slates, optimizer. Run: uvicorn fp.api.app:app"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from fp import db
+
+WEB_DIR = Path(__file__).resolve().parent.parent.parent / "web"
+KEY_STATS = ["pass_yds", "pass_tds", "pass_int", "rush_att", "rush_yds", "rush_tds",
+             "rec", "rec_yds", "rec_tds"]
+SCORINGS = ("std", "half", "ppr", "dk")
+POSITIONS = {"QB": ("QB",), "RB": ("RB",), "WR": ("WR",), "TE": ("TE",),
+             "FLEX": ("RB", "WR", "TE"), "DST": ("DST", "DEF")}
+
+app = FastAPI(title="Fantasy Projections")
+
+
+def _con():
+    return db.connect()
+
+
+def _prefix(season: int, week: int) -> str:
+    return f"{season}_{week:02d}_"
+
+
+# --------------------------------------------------------------------------- weeks
+@app.get("/api/weeks")
+def weeks():
+    con = _con()
+    try:
+        rows = con.execute(
+            """SELECT r.season, r.week, r.run_id, r.created_at FROM projection_runs r
+               WHERE r.run_id = (SELECT MAX(run_id) FROM projection_runs
+                                 WHERE season=r.season AND week=r.week)
+               ORDER BY r.season DESC, r.week DESC"""
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        con.close()
+
+
+# --------------------------------------------------------------------------- slates
+def _slates(con, season: int, week: int) -> list[dict]:
+    rows = con.execute(
+        """SELECT draft_group_id, COUNT(DISTINCT game_id) AS games, MIN(kickoff_utc) AS first_kickoff,
+                  COUNT(*) AS players, MAX(fetched_at) AS fetched_at
+           FROM dk_salaries WHERE game_id LIKE ? GROUP BY draft_group_id
+           ORDER BY MAX(fetched_at) DESC, draft_group_id DESC""",
+        (_prefix(season, week) + "%",),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/slates")
+def slates(season: int, week: int):
+    con = _con()
+    try:
+        return _slates(con, season, week)
+    finally:
+        con.close()
+
+
+# --------------------------------------------------------------------------- projections
+@app.get("/api/projections")
+def projections(
+    season: int,
+    week: int,
+    scoring: str = "ppr",
+    position: str = "ALL",
+    run_id: int | None = None,
+    draft_group_id: int | None = None,
+):
+    scoring = scoring.lower()
+    position = position.upper()
+    if scoring not in SCORINGS:
+        raise HTTPException(400, f"scoring must be one of {SCORINGS}")
+    if position != "ALL" and position not in POSITIONS:
+        raise HTTPException(400, "bad position")
+    con = _con()
+    try:
+        if run_id is None:
+            run_id = db.latest_run_id(con, season, week)
+        if run_id is None:
+            return {"run_id": None, "draft_group_id": None, "rows": []}
+
+        sql = "SELECT * FROM fp_projections WHERE run_id=? AND scoring=?"
+        args: list = [run_id, scoring]
+        if position != "ALL":
+            ps = POSITIONS[position]
+            sql += f" AND position IN ({','.join('?' * len(ps))})"
+            args += ps
+        sql += " ORDER BY mean DESC, name"
+        base = con.execute(sql, args).fetchall()
+
+        stats: dict[str, dict] = {}
+        for r in con.execute(
+            f"SELECT player_id, stat, mean FROM stat_projections WHERE run_id=? AND stat IN ({','.join('?' * len(KEY_STATS))})",
+            [run_id, *KEY_STATS],
+        ):
+            stats.setdefault(r["player_id"], {})[r["stat"]] = r["mean"]
+
+        inj: dict[str, dict] = {}
+        for r in con.execute(
+            "SELECT player_id, status, detail, updated_at FROM injuries "
+            "WHERE player_id IS NOT NULL ORDER BY updated_at ASC"
+        ):
+            inj[r["player_id"]] = {"status": r["status"], "detail": r["detail"]}
+
+        if draft_group_id is None:
+            sl = _slates(con, season, week)
+            draft_group_id = sl[0]["draft_group_id"] if sl else None
+        sal: dict[str, int] = {}
+        if draft_group_id is not None:
+            for r in con.execute(
+                "SELECT player_id, salary FROM dk_salaries WHERE draft_group_id=? AND player_id IS NOT NULL",
+                (draft_group_id,),
+            ):
+                sal[r["player_id"]] = r["salary"]
+
+        rows = []
+        for i, r in enumerate(base, 1):
+            pid = r["player_id"]
+            salary = sal.get(pid)
+            i_ = inj.get(pid)
+            if i_ and (i_["status"] or "").strip().lower() in ("", "active", "healthy"):
+                i_ = None
+            rows.append({
+                "rank": i, "player_id": pid, "name": r["name"], "position": r["position"],
+                "team": r["team"], "opp": r["opp"], "game_id": r["game_id"],
+                "proj": r["mean"], "sd": r["sd"], "p10": r["p10"], "p50": r["p50"], "p90": r["p90"],
+                "market_share": r["market_share"],
+                "stats": stats.get(pid, {}),
+                "injury": i_,
+                "salary": salary,
+                "value": round(r["mean"] / (salary / 1000), 3) if salary else None,
+            })
+        return {"run_id": run_id, "draft_group_id": draft_group_id, "rows": rows}
+    finally:
+        con.close()
+
+
+# --------------------------------------------------------------------------- optimizer
+class OptimizeRequest(BaseModel):
+    run_id: int
+    draft_group_id: int
+    n: int = Field(10, ge=1, le=150)
+    locks: list[str] = []          # player_id (DST: team abbr)
+    excludes: list[str] = []
+    exposures: dict[str, float] = {}   # player_id -> max exposure 0..1
+    max_exposure: float = Field(1.0, gt=0, le=1)
+    min_unique: int = Field(1, ge=1, le=9)
+    qb_stack: int = Field(1, ge=0, le=4)
+    bring_back: int = Field(0, ge=0, le=3)
+    no_opp_dst: bool = True
+    randomness: float = Field(0.0, ge=0, le=1)
+    max_per_team: int = Field(4, ge=1, le=8)
+    min_salary: int = Field(0, ge=0)
+    seed: int | None = None
+
+
+def _dk():
+    try:
+        from fp.optimizer import dk  # lazy: written by another team
+    except ImportError as e:
+        raise HTTPException(503, f"optimizer not available: {e}")
+    return dk
+
+
+def _run_optimize(req: OptimizeRequest):
+    dk = _dk()
+    con = _con()
+    try:
+        pool = dk.load_pool(con, req.run_id, req.draft_group_id)
+    finally:
+        con.close()
+    if not pool:
+        raise HTTPException(404, "empty player pool for that run / draft group")
+    try:
+        lineups = dk.optimize(
+            pool, n=req.n, locks=tuple(req.locks), excludes=tuple(req.excludes),
+            max_exposure=req.max_exposure, min_unique=req.min_unique, qb_stack=req.qb_stack,
+            bring_back=req.bring_back, no_opp_dst=req.no_opp_dst, max_per_team=req.max_per_team,
+            min_salary=req.min_salary, randomness=req.randomness, seed=req.seed,
+            exposures=req.exposures or None,
+        )
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(422, f"optimizer failed: {e}")
+    if not lineups:
+        raise HTTPException(422, "no feasible lineups with those settings")
+    return dk, lineups
+
+
+def _exposure(lineups: list[dict]) -> list[dict]:
+    agg: dict = {}
+    for lu in lineups:
+        for p in lu["players"]:
+            key = p.get("player_id") or p.get("dk_player_id")
+            e = agg.setdefault(key, {"player_id": key, "name": p.get("name"), "position": p.get("position"),
+                                     "team": p.get("team"), "salary": p.get("salary"), "proj": p.get("proj"), "count": 0})
+            e["count"] += 1
+    n = len(lineups)
+    out = sorted(agg.values(), key=lambda e: (-e["count"], -(e["proj"] or 0)))
+    for e in out:
+        e["pct"] = round(100 * e["count"] / n, 1)
+    return out
+
+
+@app.get("/api/pool")
+def pool(run_id: int, draft_group_id: int):
+    dk = _dk()
+    con = _con()
+    try:
+        return dk.load_pool(con, run_id, draft_group_id)
+    finally:
+        con.close()
+
+
+@app.post("/api/optimize")
+def optimize(req: OptimizeRequest):
+    _, lineups = _run_optimize(req)
+    return {"n": len(lineups), "lineups": lineups, "exposure": _exposure(lineups)}
+
+
+@app.post("/api/optimize/csv")
+def optimize_csv(req: OptimizeRequest):
+    dk, lineups = _run_optimize(req)
+    return Response(
+        dk.to_dk_csv(lineups), media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="dk_lineups_{req.draft_group_id}.csv"'},
+    )
+
+
+# --------------------------------------------------------------------------- static (must be last)
+if WEB_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
