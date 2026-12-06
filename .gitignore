@@ -5,3 +5,4 @@ data/raw/
 data/exports/
 .venv/
 .pytest_cache/
+data/*.db-*
