@@ -264,7 +264,15 @@ def _refresh(odds_only: bool = True):
 def status():
     from fp import pipeline
     import os
-    return {**pipeline.STATUS, "refresh_minutes": int(os.environ.get("FP_REFRESH_MIN", "0") or 0)}
+    st = dict(pipeline.STATUS)
+    if not st.get("last_ok"):  # site started without a refresh: use the latest saved run
+        con = _con()
+        try:
+            r = con.execute("SELECT created_at FROM projection_runs ORDER BY run_id DESC LIMIT 1").fetchone()
+            st["last_ok"] = r[0] if r else None
+        finally:
+            con.close()
+    return {**st, "refresh_minutes": int(os.environ.get("FP_REFRESH_MIN", "0") or 0)}
 
 
 @app.post("/api/refresh")
