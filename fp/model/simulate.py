@@ -10,7 +10,7 @@ Structure (keeps volume and yards correlated, which drives sd and the DK 100/300
   fumbles_lost, two_pt ~ Poisson.
 TD multipliers have expectation 1, so stat means are preserved. Reported fantasy mean = exact linear
 mean of the stat means (+ simulated expected bonus for dk); sd/quantiles come from the draws, shifted
-by the small Monte Carlo error in the linear part.
+by the small Monte Carlo error in the linear part. The band is widened if needed so p10 <= mean <= p90.
 """
 from __future__ import annotations
 
@@ -90,8 +90,10 @@ def simulate_stats(means: dict, n: int = N_SIMS, seed: int | str = 0) -> dict[st
 def summarize(values: np.ndarray, exact_mean: float | None = None) -> dict:
     shift = 0.0 if exact_mean is None else exact_mean - float(values.mean())
     q10, q50, q90 = np.percentile(values, [10, 50, 90]) + shift
-    return {"mean": float(values.mean()) + shift, "sd": float(values.std()), "p10": float(q10),
-            "p50": float(q50), "p90": float(q90)}
+    mean = float(values.mean()) + shift
+    # very skewed tiny projections (mostly-zero draws) can put the mean outside [p10, p90]; widen the band
+    return {"mean": mean, "sd": float(values.std()), "p10": float(min(q10, mean)),
+            "p50": float(q50), "p90": float(max(q90, mean))}
 
 
 def fantasy_distribution(means: dict, n: int = N_SIMS, seed: int | str = 0) -> tuple[dict, dict]:

@@ -18,7 +18,9 @@ Per team:
      anytime_td lambda is split into rush/rec TDs by volume x TD-rate. Finally each team's rush-TD and
      rec-TD groups are re-leveled halfway toward the team expectation (QB pass_tds market / implied
      points), keeping the props' relative split (on real week-13 data props summed ~15-20% high).
-  5. Small base rates: fumbles_lost per touch, two_pt (QB 0.04, others 0.07 x TD share).
+  5. Passing reconciliation: receivers' rec_yds / rec / rec_tds and the QB's pass_yds / pass_cmp /
+     pass_tds meet at a 50/50 blend; receivers scaled proportionally, QB set to the team number.
+  6. Small base rates: fumbles_lost per touch, two_pt (QB 0.04, others 0.07 x TD share).
 Every output value carries source 'market' (driven by the player's own props) or 'model'.
 """
 from __future__ import annotations
@@ -39,6 +41,7 @@ VOL_CLIP = (0.5, 1.6)    # targets, carries
 EFF_CLIP = (0.75, 1.33)  # receptions, yards (efficiency-level disagreements, keep tight)
 TD_CLIP = (0.6, 1.6)     # touchdowns
 TD_LEVEL_TEAM_W = 0.5    # weight of the team expectation when re-leveling a team's player TDs
+RECONCILE_QB_W = 0.5     # QB vs pass-catchers weight when reconciling team passing (reconcile_passing)
 
 # replacement shares when there is no history
 REP_TGT = {"WR": 0.06, "TE": 0.05, "RB": 0.04, "QB": 0.0}
@@ -348,5 +351,28 @@ def allocate_team(ctx: dict, roster: list[dict], market: dict) -> tuple[dict, di
         for k, v in vals.items():
             stats[k] = {"mean": max(0.0, float(v)), "source": "market" if k in src[pid] else "model",
                         "n_books": src[pid].get(k, 0) or 0}
+    if starter in out:
+        reconcile_passing(out, starter)
     T["starter_qb"] = starter
     return out, T
+
+
+def reconcile_passing(out: dict, qb: str, qb_weight: float = RECONCILE_QB_W) -> None:
+    """Make the passing game add up: sum(rec_yds) == QB pass_yds, sum(rec) == pass_cmp,
+    sum(rec_tds) == pass_tds. Receiver props run high relative to the QB's (gamma uplift on receiving
+    yards, over-shaded overs, catch rates vs completion %), so both sides meet at a fixed blend
+    qb_weight*QB + (1-qb_weight)*receivers (default 50/50). Every pass-catcher is scaled by the same factor
+    (shares kept) and the QB is set to the team number. Sources / n_books are unchanged."""
+    for rk, pk in (("rec_yds", "pass_yds"), ("rec", "pass_cmp"), ("rec_tds", "pass_tds")):
+        qb_v = out[qb][pk]["mean"]
+        rec_sum = sum(st[rk]["mean"] for st in out.values())
+        if qb_v <= 0 or rec_sum <= 0:
+            continue
+        team_v = qb_weight * qb_v + (1 - qb_weight) * rec_sum
+        f = team_v / rec_sum
+        for st in out.values():
+            st[rk]["mean"] *= f
+        out[qb][pk]["mean"] = team_v
+    for st in out.values():  # keep catches physically below targets after scaling
+        if st["targets"]["mean"] > 0:
+            st["rec"]["mean"] = min(st["rec"]["mean"], 0.98 * st["targets"]["mean"])

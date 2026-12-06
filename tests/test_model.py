@@ -199,12 +199,42 @@ def test_team_volume_adds_up(fx):
         # total rises (market wins over the league-average volume model) -- never falls short
         assert T["rush_att"] * 0.97 <= tot("rush_att") <= T["rush_att"] * 1.1
         assert tot("pass_att") == pytest.approx(T["pass_att"], rel=1e-6)
-        assert tot("rec_yds") == pytest.approx(T["pass_yds"], rel=0.08)
-        assert tot("rec") <= T["pass_cmp"] * 1.08
+        # passing game reconciled: receivers == QB exactly
+        qb = out[T["starter_qb"]]
+        assert tot("rec_yds") == pytest.approx(qb["pass_yds"]["mean"], rel=1e-9)
+        assert tot("rec") == pytest.approx(qb["pass_cmp"]["mean"], rel=1e-9)
+        assert tot("rec_tds") == pytest.approx(qb["pass_tds"]["mean"], rel=1e-9)
+        assert qb["pass_yds"]["mean"] == pytest.approx(T["pass_yds"], rel=0.1)
         # team TDs consistent with implied points
         tds = tot("rush_tds") + tot("rec_tds")
         assert tds == pytest.approx(ctx[t]["off_td"], rel=0.2)
-        assert tot("rec_tds") == pytest.approx(T["pass_tds"], rel=0.15)  # anytime props vs QB pass_tds prop
+
+
+def test_reconcile_passing_meets_in_between():
+    def st(**kw):
+        d = {k: {"mean": 0.0, "source": "model", "n_books": 0} for k in PROJECTED_STATS}
+        for k, v in kw.items():
+            d[k] = {"mean": v, "source": "market", "n_books": 5}
+        return d
+    out = {"qb": st(pass_yds=250.0, pass_cmp=22.0, pass_tds=1.6),
+           "a": st(targets=10, rec=7.0, rec_yds=90.0, rec_tds=0.8),
+           "b": st(targets=6, rec=5.0, rec_yds=60.0, rec_tds=0.5),
+           "c": st(targets=15, rec=12.0, rec_yds=150.0, rec_tds=0.7)}   # receivers: 300 yds, 24 rec, 2.0 TD
+    usage.reconcile_passing(out, "qb")
+    yds = [out[p]["rec_yds"]["mean"] for p in "abc"]
+    assert sum(yds) == pytest.approx(275.0) and out["qb"]["pass_yds"]["mean"] == pytest.approx(275.0)
+    assert yds[0] / yds[1] == pytest.approx(1.5)                       # shares preserved
+    assert out["qb"]["pass_cmp"]["mean"] == pytest.approx(23.0)
+    assert sum(out[p]["rec"]["mean"] for p in "abc") == pytest.approx(23.0)
+    assert out["qb"]["pass_tds"]["mean"] == pytest.approx(1.8)
+    assert sum(out[p]["rec_tds"]["mean"] for p in "abc") == pytest.approx(1.8)
+    assert out["a"]["rec_yds"]["source"] == "market" and out["a"]["rec_yds"]["n_books"] == 5
+
+
+def test_band_contains_mean_for_tiny_projection():
+    dist, _ = fantasy_distribution(dict(rush_att=0.2, rush_yds=0.8, rush_tds=0.01, fumbles_lost=0.001), seed=3)
+    for d in dist.values():
+        assert d["p10"] <= d["mean"] <= d["p90"]
 
 
 def test_out_player_volume_redistributed():
