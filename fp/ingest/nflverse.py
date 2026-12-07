@@ -1,4 +1,5 @@
 """nflverse weekly player/team stats + snap counts. CLI: python -m fp.ingest.nflverse --seasons 2025 2026"""
+from __future__ import annotations
 import argparse
 import io
 from pathlib import Path

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from fp.db import connect
 from fp.ingest.draftkings import parse_game_info, pick_main
 from fp.ingest.nflverse import dk_points

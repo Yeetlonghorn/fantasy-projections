@@ -7,6 +7,7 @@ Game lines come from /betting/nfl/tables/nfl-games-by-market.php?week=N (2 rows 
 
 CLI: python -m fp.ingest.rotowire --season 2026 --week 13
 """
+from __future__ import annotations
 import argparse
 import json
 import re

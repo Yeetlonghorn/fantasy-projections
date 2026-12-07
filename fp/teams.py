@@ -1,5 +1,6 @@
 """Canonical NFL team abbreviations (nflverse style) and alias normalization."""
 
+from __future__ import annotations
 TEAMS = [
     "ARI", "ATL", "BAL", "BUF", "CAR", "CHI", "CIN", "CLE", "DAL", "DEN", "DET", "GB",
     "HOU", "IND", "JAX", "KC", "LAC", "LAR", "LV", "MIA", "MIN", "NE", "NO", "NYG",

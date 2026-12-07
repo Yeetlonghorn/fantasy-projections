@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Dict, List, Optional, Union
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import Response
@@ -77,8 +78,8 @@ def projections(
     week: int,
     scoring: str = "ppr",
     position: str = "ALL",
-    run_id: int | None = None,
-    draft_group_id: int | None = None,
+    run_id: Optional[int] = None,
+    draft_group_id: Optional[int] = None,
 ):
     scoring = scoring.lower()
     position = position.upper()
@@ -156,8 +157,8 @@ class OptimizeRequest(BaseModel):
     run_id: int
     draft_group_id: int
     n: int = Field(10, ge=1, le=150)
-    locks: list[int | str] = []          # dk_player_id (player_id / DST team abbr also accepted)
-    excludes: list[int | str] = []
+    locks: List[Union[int, str]] = []          # dk_player_id (player_id / DST team abbr also accepted)
+    excludes: List[Union[int, str]] = []
     exposures: dict[str, float] = {}   # dk_player_id -> max exposure 0..1
     max_exposure: float = Field(1.0, gt=0, le=1)
     min_unique: int = Field(1, ge=1, le=9)
@@ -167,7 +168,7 @@ class OptimizeRequest(BaseModel):
     randomness: float = Field(0.0, ge=0, le=1)
     max_per_team: int = Field(4, ge=1, le=8)
     min_salary: int = Field(0, ge=0)
-    seed: int | None = None
+    seed: Optional[int] = None
 
 
 def _dk():

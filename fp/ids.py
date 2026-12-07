@@ -3,6 +3,7 @@
 resolve(con, source, name, team, position, source_id) -> player_id | None
 resolve_all(con) -> {table: {total, matched, rate, unmatched: [...]}}
 """
+from __future__ import annotations
 import re
 import unicodedata
 

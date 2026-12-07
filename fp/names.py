@@ -1,4 +1,5 @@
 """Player-name normalization used for cross-source matching."""
+from __future__ import annotations
 import re
 import unicodedata
 

@@ -6,6 +6,7 @@
                                                     #   and auto-refresh odds every 30 minutes
     python scripts/run_week.py --season 2026 --week 13   # a specific week
 """
+from __future__ import annotations
 import argparse
 import os
 import sys

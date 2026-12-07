@@ -8,6 +8,7 @@ Conventions:
   * timestamps = ISO-8601 UTC strings.
   * American odds stored as integers (-115, +240).
 """
+from __future__ import annotations
 import os
 import sqlite3
 from pathlib import Path

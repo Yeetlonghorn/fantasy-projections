@@ -1,4 +1,5 @@
 """DraftKings slates + salaries. CLI: python -m fp.ingest.draftkings [--slates] [--draft-group ID]"""
+from __future__ import annotations
 import argparse
 import csv
 import io

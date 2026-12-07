@@ -1,4 +1,5 @@
 """Sleeper player universe + injury statuses. CLI: python -m fp.ingest.sleeper"""
+from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -92,4 +93,5 @@ def fetch_players(con) -> int:
 if __name__ == "__main__":
     c = connect()
     n = fetch_players(c)
-    print(f"players upserted: {n}; sleeper injuries: {c.execute('SELECT COUNT(*) FROM injuries WHERE source=\"sleeper\"').fetchone()[0]}")
+    n_inj = c.execute("SELECT COUNT(*) FROM injuries WHERE source='sleeper'").fetchone()[0]
+    print(f"players upserted: {n}; sleeper injuries: {n_inj}")

@@ -1,6 +1,7 @@
 """Fill FP_DB with fake-but-realistic data for UI development.
 Usage: FP_DB=data/app.db python scripts/seed_demo.py [--season 2026 --week 14]
 """
+from __future__ import annotations
 import argparse
 import random
 import sys

@@ -1,4 +1,5 @@
 """CLI: python -m fp.optimizer --run-id X --draft-group 157298 -n 20 --out data/exports/lineups.csv"""
+from __future__ import annotations
 import argparse
 from pathlib import Path
 

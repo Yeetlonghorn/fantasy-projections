@@ -1,5 +1,6 @@
 """Canonical stat / prop market names and fantasy scoring rules (shared contract)."""
 
+from __future__ import annotations
 # Canonical stat keys. Props markets use the same keys.
 MARKETS = [
     "pass_yds", "pass_tds", "pass_att", "pass_cmp", "pass_int",
