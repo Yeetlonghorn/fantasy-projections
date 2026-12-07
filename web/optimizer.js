@@ -54,7 +54,7 @@ function show(j){
 }
 async function loadPool(){
   S.lock.clear();S.excl.clear();S.exp={};$("cards").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;
-  if(!S.run||!S.dg){S.pool=[];render();$("err").textContent="No run / slate for this week.";return}
+  if(!S.run||!S.dg){S.pool=[];render();$("err").textContent=S.dg?"No run for this week.":"";return}
   $("err").textContent="";
   const dg=S.dg,run=S.run;
   const pool=await (await fetch(`/api/pool?run_id=${run}&draft_group_id=${dg}`)).json();
@@ -65,6 +65,8 @@ async function loadWeek(){
   const [s,w]=$("week").value.split("-");
   S.run=WEEKS.find(x=>x.season==s&&x.week==w)?.run_id;
   const sl=await (await fetch(`/api/slates?season=${s}&week=${w}`)).json();
+  $("notice").hidden=sl.length>0;
+  if(!sl.length)$("notice").textContent="No DraftKings slates loaded. DraftKings may be blocking automatic downloads — open your contest on draftkings.com, click 'Export to CSV' (salary file), then use Import DK salaries.";
   $("slate").innerHTML=sl.map(x=>`<option value="${x.draft_group_id}">${esc(x.label||x.games+" games")} · ${x.games} games · ${x.players} players${x.finished?" · started":""}</option>`).join("");
   const key=`slate-${s}-${w}`,saved=+localStorage.getItem(key);
   const pick=sl.find(x=>x.draft_group_id===saved)||sl.find(x=>x.default)||sl[0];
@@ -72,6 +74,26 @@ async function loadWeek(){
   S.dg=pick?pick.draft_group_id:null;loadPool();
 }
 let WEEKS=[];
+$("imp").onclick=()=>$("impfile").click();
+$("impfile").onchange=async()=>{
+  const f=$("impfile").files[0];if(!f)return;
+  $("err").textContent="";$("imp").disabled=true;$("imp").textContent="Importing…";
+  try{
+    const [s,w]=$("week").value.split("-");
+    const r=await fetch(`/api/slates/import?season=${s}&week=${w}&label=${encodeURIComponent(f.name.replace(/\.csv$/i,""))}`,
+      {method:"POST",headers:{"Content-Type":"text/csv"},body:await f.text()});
+    if(!r.ok){$("err").textContent="Import failed: "+await errText(r);return}
+    const j=await r.json();
+    try{localStorage.setItem(`slate-${s}-${w}`,j.draft_group_id);
+      sessionStorage.setItem("impmsg",`Imported ${j.label||f.name} — ${j.rows} players`)}catch(e){}
+    if(j.reprojecting){ // refresh.js reloads the page when the projection run finishes
+      $("err").textContent="";$("status").textContent=`Imported ${j.label||f.name} — ${j.rows} players. Projecting…`;
+      if(window.fpPoll)window.fpPoll();
+    }else location.reload();
+  }catch(e){$("err").textContent="Import failed: "+e}
+  finally{$("imp").disabled=false;$("imp").textContent="Import DK salaries (CSV)";$("impfile").value=""}
+};
+{const m=sessionStorage.getItem("impmsg");if(m){sessionStorage.removeItem("impmsg");$("status").textContent=m}}
 (async()=>{
   WEEKS=await (await fetch("/api/weeks")).json();
   $("week").innerHTML=WEEKS.map(w=>`<option value="${w.season}-${w.week}">${w.season} Week ${w.week}</option>`).join("");

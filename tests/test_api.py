@@ -218,3 +218,39 @@ def test_slate_selection_changes_pool_and_optimize(client):
     for lu in r.json()["lineups"]:
         assert len(lu["players"]) == 9
         assert {p["team"] for p in lu["players"]} <= {p["team"] for p in p_small}
+
+
+def test_slates_empty_shape(client):
+    # a week with no DK rows returns an empty list (the page shows the empty state)
+    r = client.get("/api/slates", params={"season": 2026, "week": 1})
+    assert r.status_code == 200 and r.json() == []
+
+
+def test_import_slate_endpoint(client, monkeypatch):
+    import sys
+    import types
+    from fp import pipeline
+    seen = {}
+
+    def fake_import(con, csv_text, label=None):
+        seen.update(text=csv_text, label=label)
+        return {"draft_group_id": -7, "rows": 3, "games": 1, "label": label or "x"}
+
+    mod = types.ModuleType("fp.ingest.draftkings")
+    mod.import_salary_csv = fake_import
+    monkeypatch.setitem(sys.modules, "fp.ingest.draftkings", mod)
+    calls = []
+    monkeypatch.setattr("fp.model.project.run_projections", lambda con, s, w, *a, **k: calls.append((s, w)) or 1)
+    r = client.post("/api/slates/import", params={"season": 2026, "week": 14, "label": "Sun main"},
+                    content="Position,Name\nQB,A\n", headers={"Content-Type": "text/csv"})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["draft_group_id"] == -7 and j["rows"] == 3 and j["label"] == "Sun main" and j["reprojecting"] is True
+    assert seen["text"].startswith("Position") and seen["label"] == "Sun main"
+    import time
+    for _ in range(50):
+        if not pipeline.STATUS["running"]:
+            break
+        time.sleep(0.05)
+    assert calls == [(2026, 14)] and not pipeline.STATUS["running"]
+    assert client.post("/api/slates/import", content="  ", headers={"Content-Type": "text/csv"}).status_code == 400
