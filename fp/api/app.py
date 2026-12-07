@@ -60,12 +60,25 @@ def weeks():
 def _slates(con, season: int, week: int) -> list[dict]:
     rows = con.execute(
         """SELECT draft_group_id, COUNT(DISTINCT game_id) AS games, MIN(kickoff_utc) AS earliest_kickoff,
-                  COUNT(*) AS players, MAX(fetched_at) AS fetched_at
+                  MAX(kickoff_utc) AS latest_kickoff, COUNT(*) AS players, MAX(fetched_at) AS fetched_at
            FROM dk_salaries WHERE game_id LIKE ? GROUP BY draft_group_id
            ORDER BY COUNT(DISTINCT game_id) DESC, MAX(fetched_at) DESC, draft_group_id DESC""",
         (_prefix(season, week) + "%",),
     ).fetchall()
-    return [dict(r) for r in rows]
+    out = [dict(r) for r in rows]
+    now = datetime.now(timezone.utc)
+    for s in out:
+        last = _parse_utc(s.get("latest_kickoff"))
+        s["finished"] = bool(last and last <= now)  # every game on the slate has kicked off
+    return out
+
+
+def _default_slate(sl: list[dict]) -> Optional[int]:
+    """Biggest slate that still has a game to kick off; else the biggest slate."""
+    for s in sl:
+        if not s["finished"]:
+            return s["draft_group_id"]
+    return sl[0]["draft_group_id"] if sl else None
 
 
 def _slate_label(dg: int, games: int) -> str:
@@ -84,8 +97,10 @@ def slates(season: int, week: int):
     con = _con()
     try:
         out = _slates(con, season, week)
+        dflt = _default_slate(out)
         for s in out:
             s["label"] = _slate_label(s["draft_group_id"], s["games"])
+            s["default"] = s["draft_group_id"] == dflt
         return out
     finally:
         con.close()
@@ -210,7 +225,7 @@ def projections(
 
         if draft_group_id is None:
             sl = _slates(con, season, week)
-            draft_group_id = sl[0]["draft_group_id"] if sl else None
+            draft_group_id = _default_slate(sl)
         sal: dict[str, int] = {}
         if draft_group_id is not None:
             for r in con.execute(

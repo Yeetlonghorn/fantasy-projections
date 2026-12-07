@@ -193,3 +193,28 @@ def test_frozen_run_id_passthrough(client):
     runs = client.get("/api/weeks").json()[0]["run_id"]
     assert all(r["frozen_run_id"] < runs for r in frozen)
     assert all(r["frozen_run_id"] is None for r in rows if r["game_id"] not in {x["game_id"] for x in frozen})
+
+
+def test_default_slate_prefers_unfinished():
+    from fp.api.app import _default_slate
+    sl = [{"draft_group_id": 1, "finished": True}, {"draft_group_id": 2, "finished": False}]
+    assert _default_slate(sl) == 2
+    assert _default_slate([{"draft_group_id": 1, "finished": True}]) == 1
+    assert _default_slate([]) is None
+
+
+def test_slate_selection_changes_pool_and_optimize(client):
+    s = client.get("/api/slates", params={"season": 2026, "week": 14}).json()
+    assert sum(1 for x in s if x["default"]) == 1
+    run = client.get("/api/weeks").json()[0]["run_id"]
+    small = next(x for x in s if x["games"] == 3)
+    big = next(x for x in s if x["games"] == 12)
+    p_small = client.get("/api/pool", params={"run_id": run, "draft_group_id": small["draft_group_id"]}).json()
+    p_big = client.get("/api/pool", params={"run_id": run, "draft_group_id": big["draft_group_id"]}).json()
+    assert len(p_small) == small["players"] < len(p_big)
+    ids_small = {p["dk_player_id"] for p in p_small}
+    r = client.post("/api/optimize", json={"run_id": run, "draft_group_id": small["draft_group_id"], "n": 2})
+    assert r.status_code == 200, r.text
+    for lu in r.json()["lineups"]:
+        assert len(lu["players"]) == 9
+        assert {p["team"] for p in lu["players"]} <= {p["team"] for p in p_small}

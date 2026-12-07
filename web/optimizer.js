@@ -56,20 +56,27 @@ async function loadPool(){
   S.lock.clear();S.excl.clear();S.exp={};$("cards").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;
   if(!S.run||!S.dg){S.pool=[];render();$("err").textContent="No run / slate for this week.";return}
   $("err").textContent="";
-  S.pool=await (await fetch(`/api/pool?run_id=${S.run}&draft_group_id=${S.dg}`)).json();render();
+  const dg=S.dg,run=S.run;
+  const pool=await (await fetch(`/api/pool?run_id=${run}&draft_group_id=${dg}`)).json();
+  if(dg!==S.dg||run!==S.run)return; // a newer slate/week was chosen meanwhile
+  S.pool=pool;render();
 }
 async function loadWeek(){
   const [s,w]=$("week").value.split("-");
   S.run=WEEKS.find(x=>x.season==s&&x.week==w)?.run_id;
   const sl=await (await fetch(`/api/slates?season=${s}&week=${w}`)).json();
-  $("slate").innerHTML=sl.map(x=>`<option value="${x.draft_group_id}">${esc(x.label||x.games+" games")} · ${x.games} games · ${x.players} players</option>`).join("");
-  S.dg=sl.length?+$("slate").value:null;loadPool();
+  $("slate").innerHTML=sl.map(x=>`<option value="${x.draft_group_id}">${esc(x.label||x.games+" games")} · ${x.games} games · ${x.players} players${x.finished?" · started":""}</option>`).join("");
+  const key=`slate-${s}-${w}`,saved=+localStorage.getItem(key);
+  const pick=sl.find(x=>x.draft_group_id===saved)||sl.find(x=>x.default)||sl[0];
+  if(pick)$("slate").value=String(pick.draft_group_id);
+  S.dg=pick?pick.draft_group_id:null;loadPool();
 }
 let WEEKS=[];
 (async()=>{
   WEEKS=await (await fetch("/api/weeks")).json();
   $("week").innerHTML=WEEKS.map(w=>`<option value="${w.season}-${w.week}">${w.season} Week ${w.week}</option>`).join("");
-  $("week").onchange=loadWeek;$("slate").onchange=()=>{S.dg=+$("slate").value;loadPool()};
+  $("week").onchange=loadWeek;$("slate").onchange=()=>{S.dg=+$("slate").value;
+    try{localStorage.setItem("slate-"+$("week").value,S.dg)}catch(e){}loadPool()};
   $("q").oninput=e=>{S.q=e.target.value;render()};
   $("clear").onclick=()=>{S.lock.clear();S.excl.clear();S.exp={};render()};
   pillUi();if(WEEKS.length)loadWeek();else $("err").textContent="No projection runs yet.";
