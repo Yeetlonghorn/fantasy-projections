@@ -62,7 +62,7 @@ async function loadWeek(){
   const [s,w]=$("week").value.split("-");
   S.run=WEEKS.find(x=>x.season==s&&x.week==w)?.run_id;
   const sl=await (await fetch(`/api/slates?season=${s}&week=${w}`)).json();
-  $("slate").innerHTML=sl.map(x=>`<option value="${x.draft_group_id}">${x.draft_group_id} · ${x.games} games · ${x.players} players</option>`).join("");
+  $("slate").innerHTML=sl.map(x=>`<option value="${x.draft_group_id}">${esc(x.label||x.games+" games")} · ${x.games} games · ${x.players} players</option>`).join("");
   S.dg=sl.length?+$("slate").value:null;loadPool();
 }
 let WEEKS=[];

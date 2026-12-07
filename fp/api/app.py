@@ -1,8 +1,14 @@
 """FastAPI app: projections, DK slates, optimizer. Run: uvicorn fp.api.app:app"""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Union
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover
+    ZoneInfo = None  # type: ignore
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import Response
@@ -62,11 +68,90 @@ def _slates(con, season: int, week: int) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def _slate_label(dg: int, games: int) -> str:
+    try:
+        from fp.ingest.draftkings import slate_label  # added by the Feeds engineer
+        lbl = slate_label(dg)
+        if lbl:
+            return str(lbl)
+    except Exception:
+        pass
+    return f"{games} games"
+
+
 @app.get("/api/slates")
 def slates(season: int, week: int):
     con = _con()
     try:
-        return _slates(con, season, week)
+        out = _slates(con, season, week)
+        for s in out:
+            s["label"] = _slate_label(s["draft_group_id"], s["games"])
+        return out
+    finally:
+        con.close()
+
+
+# --------------------------------------------------------------------------- games / windows
+def _parse_utc(s: Optional[str]) -> Optional[datetime]:
+    if not s:
+        return None
+    try:
+        d = datetime.fromisoformat(str(s).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d.astimezone(timezone.utc)
+
+
+def kickoff_window(ko: datetime) -> str:
+    """Label a UTC kickoff by its America/New_York day/time."""
+    et = ko.astimezone(ZoneInfo("America/New_York"))
+    wd, hm = et.weekday(), et.hour * 60 + et.minute
+    if wd == 3:
+        return "TNF"
+    if wd == 4:
+        return "Fri"
+    if wd == 5:
+        return "Sat"
+    if wd == 0:
+        return "MNF"
+    if wd == 6:
+        if hm < 11 * 60:
+            return "Sun morning"
+        if hm < 15 * 60:
+            return "Sun early"
+        if hm < 20 * 60:
+            return "Sun late"
+        return "SNF"
+    return et.strftime("%a")  # Tue / Wed: rare, label by weekday
+
+
+def _games(con, season: int, week: int) -> list[dict]:
+    rows = con.execute(
+        "SELECT game_id, kickoff_utc, away_team, home_team, status FROM games WHERE season=? AND week=?",
+        (season, week)).fetchall()
+    if not rows:
+        rows = con.execute(
+            "SELECT game_id, MIN(kickoff_utc) AS kickoff_utc, NULL AS away_team, NULL AS home_team, NULL AS status "
+            "FROM dk_salaries WHERE game_id LIKE ? GROUP BY game_id", (_prefix(season, week) + "%",)).fetchall()
+    now = datetime.now(timezone.utc)
+    out = []
+    for r in rows:
+        away, home, gid = r["away_team"], r["home_team"], r["game_id"]
+        if (not away or not home) and gid and len(gid.split("_")) >= 4:
+            away, home = gid.split("_")[2:4]
+        ko = _parse_utc(r["kickoff_utc"])
+        out.append({"game_id": gid, "kickoff_utc": ko.isoformat() if ko else None, "away": away, "home": home,
+                    "status": r["status"] or "scheduled", "started": bool(ko and ko <= now),
+                    "window": kickoff_window(ko) if ko else None})
+    out.sort(key=lambda g: (g["kickoff_utc"] is None, g["kickoff_utc"] or "", g["game_id"] or ""))
+    return out
+
+
+@app.get("/api/games")
+def games(season: int, week: int):
+    con = _con()
+    try:
+        return _games(con, season, week)
     finally:
         con.close()
 
@@ -80,6 +165,7 @@ def projections(
     position: str = "ALL",
     run_id: Optional[int] = None,
     draft_group_id: Optional[int] = None,
+    from_kickoff: Optional[str] = None,
 ):
     scoring = scoring.lower()
     position = position.upper()
@@ -101,6 +187,12 @@ def projections(
         args += ps
         sql += " ORDER BY mean DESC, name"
         base = con.execute(sql, args).fetchall()
+        if from_kickoff:
+            cutoff = _parse_utc(from_kickoff)
+            if cutoff is None:
+                raise HTTPException(400, "from_kickoff must be an ISO UTC timestamp")
+            ko_of = {g["game_id"]: _parse_utc(g["kickoff_utc"]) for g in _games(con, season, week)}
+            base = [r for r in base if ko_of.get(r["game_id"]) and ko_of[r["game_id"]] >= cutoff]
 
         stats: dict[str, dict] = {}
         for r in con.execute(
@@ -142,6 +234,7 @@ def projections(
                 "team": r["team"], "opp": r["opp"], "game_id": r["game_id"],
                 "proj": r["mean"], "sd": r["sd"], "p10": r["p10"], "p50": r["p50"], "p90": r["p90"],
                 "market_share": r["market_share"],
+                "frozen_run_id": r["frozen_run_id"],
                 "stats": stats.get(pid, {}),
                 "injury": i_,
                 "salary": salary,

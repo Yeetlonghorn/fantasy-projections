@@ -38,7 +38,7 @@ def _step(log, name, fn, *a, **k):
     t = time.time()
     try:
         out = fn(*a, **k)
-        log(f"[ok]   {name}: {out if not isinstance(out, dict) else ''} ({time.time() - t:.1f}s)")
+        log(f"[ok]   {name}: {out if not isinstance(out, dict) or name == 'draftkings salaries' else ''} ({time.time() - t:.1f}s)")
         return out
     except Exception as e:  # one broken source shouldn't kill the run
         log(f"[FAIL] {name}: {e!r}")
@@ -75,7 +75,10 @@ def run(season: int | None = None, week: int | None = None, *, odds_only: bool =
             if not odds_only:
                 _step(log, "nflverse history", nflverse.fetch_weekly, con, [season - 1, season])
             _step(log, "espn schedule", espn.fetch_schedule, con, season, week)
-            _step(log, "draftkings salaries", draftkings.fetch_salaries, con, draft_group)
+            if draft_group:
+                _step(log, "draftkings salaries", draftkings.fetch_salaries, con, draft_group)
+            else:
+                _step(log, "draftkings salaries", draftkings.fetch_week_slates, con, season, week)
             _step(log, "rotowire props", rotowire.fetch_props, con, season, week)
             _step(log, "rotowire game lines", rotowire.fetch_game_lines, con, season, week)
             res = _step(log, "id matching", ids.resolve_all, con)

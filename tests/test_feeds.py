@@ -111,3 +111,87 @@ def test_team_tackles_in_db(tmp_path):
     c = connect(tmp_path / "t.db")
     c.execute("INSERT INTO team_week_stats(season,week,team,fg_att,fg_made,xp_att,xp_made,def_tackles) VALUES(2025,1,'HOU',3,2,4,4,13)")
     assert c.execute("SELECT def_tackles FROM team_week_stats").fetchone()[0] == 13
+
+
+# --- DraftKings week slates ---
+import json
+
+from fp.ingest import draftkings as dk
+
+CSV_HDR = "Position,Name + ID,Name,ID,Roster Position,Salary,Game Info,TeamAbbrev,AvgPointsPerGame,Status\n"
+
+
+def _csv(*games):
+    lines, i = [], 1
+    for info, team in games:
+        lines.append(f"QB,P{i} ({i}),P{i},{i},QB,6000,{info},{team},10.0,\n")
+        i += 1
+    return CSV_HDR + "".join(lines)
+
+
+LOBBY = {"DraftGroups": [
+    {"DraftGroupId": 1, "ContestTypeId": 21, "StartDateEst": "2026-12-06T13:00:00", "DraftGroupTag": "Featured",
+     "ContestStartTimeSuffix": None, "GameCount": 11},
+    {"DraftGroupId": 2, "ContestTypeId": 21, "StartDateEst": "2026-12-06T20:20:00", "DraftGroupTag": "",
+     "ContestStartTimeSuffix": " (Primetime)", "GameCount": 2},
+    {"DraftGroupId": 3, "ContestTypeId": 21, "StartDateEst": "2026-12-07T20:15:00", "DraftGroupTag": "",
+     "ContestStartTimeSuffix": " (Mon-Thu)", "GameCount": 2},
+    {"DraftGroupId": 4, "ContestTypeId": 21, "StartDateEst": "2027-01-03T12:00:00", "DraftGroupTag": "Featured",
+     "ContestStartTimeSuffix": None, "GameCount": 13},
+    {"DraftGroupId": 5, "ContestTypeId": 21, "StartDateEst": "2026-12-06T13:00:00", "DraftGroupTag": "",
+     "ContestStartTimeSuffix": " (Early Only)", "GameCount": 7},
+    {"DraftGroupId": 6, "ContestTypeId": 99, "StartDateEst": "2026-12-06T13:00:00", "GameCount": 3},
+]}
+CSVS = {
+    1: _csv(("DET@ATL 12/06/2026 01:00PM ET", "DET")),
+    2: _csv(("HOU@PIT 12/06/2026 08:20PM ET", "PIT"), ("DAL@SEA 12/07/2026 08:15PM ET", "SEA")),
+    3: _csv(("DAL@SEA 12/07/2026 08:15PM ET", "SEA"), ("KC@LAC 12/10/2026 08:15PM ET", "LAC")),
+    4: CSV_HDR,
+    5: CSV_HDR,  # empty -> skipped
+}
+
+
+def _patch(monkeypatch, tmp_path):
+    class R:
+        def __init__(s, c): s.content = c.encode() if isinstance(c, str) else c
+        def json(s): return LOBBY
+    monkeypatch.setattr(dk, "RAW", tmp_path)
+
+    def fake_get(url, name, **params):
+        if "getcontests" in url:
+            return R(json.dumps(LOBBY))
+        return R(CSVS[params["draftGroupId"]])
+    monkeypatch.setattr(dk, "_get", fake_get)
+
+
+def test_fetch_week_slates_filters_week(tmp_path, monkeypatch):
+    _patch(monkeypatch, tmp_path)
+    con = connect(tmp_path / "w.db")
+    # a past slate no longer in the lobby must survive
+    con.execute("INSERT INTO dk_salaries (draft_group_id,dk_player_id,name,position,roster_positions,salary,team,fetched_at)"
+                " VALUES (999,1,'Old','QB','QB',5000,'KC','t')")
+    con.commit()
+    res = dk.fetch_week_slates(con, 2026, 13)
+    assert res == {1: 1, 2: 2, 3: 1}  # 4 other week, 5 empty, 6 not classic; group 3 keeps only the in-week game
+    assert con.execute("SELECT COUNT(*) FROM dk_salaries WHERE draft_group_id=999").fetchone()[0] == 1
+    gids = {r[0] for r in con.execute("SELECT game_id FROM dk_salaries WHERE draft_group_id=2")}
+    assert gids == {"2026_13_HOU_PIT", "2026_13_DAL_SEA"}
+    dk.fetch_week_slates(con, 2026, 13)  # idempotent
+    assert con.execute("SELECT COUNT(*) FROM dk_salaries WHERE draft_group_id=2").fetchone()[0] == 2
+    assert dk.fetch_week_slates(con, 2026, 14) == {}  # lobby has no week-14 slates yet
+
+
+def test_labels(tmp_path, monkeypatch):
+    _patch(monkeypatch, tmp_path)
+    labels = {s["draft_group_id"]: s["label"] for s in dk.list_slates()}
+    assert labels[1] == "Main (11 games)"
+    assert labels[2] == "Primetime (SNF–MNF, 2 games)"
+    assert labels[3] == "Mon–Thu (2 games)"
+    assert labels[5] == "Early Only (7 games)"
+    assert 6 not in labels
+    assert dk.slate_label(2) == labels[2]  # served from cache
+    con = connect(tmp_path / "l.db")
+    dk.fetch_week_slates(con, 2026, 13)
+    monkeypatch.setattr(dk, "RAW", tmp_path / "empty")  # lobby cache gone -> fall back to DB
+    assert dk.slate_label(2, con) == "2 games, starts Sun Dec 06 08:20PM ET"
+    assert dk.slate_label(77, con) == "draft group 77"

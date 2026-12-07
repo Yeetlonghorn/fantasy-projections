@@ -36,15 +36,33 @@ function render(){
     const ms=r.market_share==null?"":`<span class="mkt" title="${Math.round(r.market_share*100)}% from market data"><i style="width:${r.market_share*100}%"></i></span> <span class="mut">${Math.round(r.market_share*100)}</span>`;
     const dk=st.scoring==="dk"?`<td>${r.salary?"$"+r.salary.toLocaleString():""}</td><td>${r.value?r.value.toFixed(2):""}</td>`:"";
     return `<tr><td class="l mut">${r.rank} <small>${r.pos_rank||""}</small></td><td class="l"><span class="pos ${r.position==="DEF"?"DST":r.position}">${esc(r.position)}</span> ${esc(r.name)}${inj}</td>
-    <td class="l">${esc(r.team)}</td><td class="l mut">${esc(r.opp)}</td><td class="proj">${f1(r.proj)}</td><td class="mut">${f1(r.p10)}</td><td class="mut">${f1(r.p90)}</td>${stats}${NO_MKT.includes(st.pos)?"":`<td>${ms}</td>`}${dk}</tr>`}).join("");
+    <td class="l">${esc(r.team)}</td><td class="l mut">${esc(r.opp)}</td><td class="proj">${f1(r.proj)}${r.frozen_run_id!=null?' <span class="lock" title="Frozen at kickoff">🔒</span>':""}</td><td class="mut">${f1(r.p10)}</td><td class="mut">${f1(r.p90)}</td>${stats}${NO_MKT.includes(st.pos)?"":`<td>${ms}</td>`}${dk}</tr>`}).join("");
   $("msg").textContent=st.rows.length?(rows.length?"":"No matches."):"No projections for this week yet.";
   $("info").textContent=st.run?`run #${st.run} · ${rows.length} players`:"";
+}
+const GKEY="fp.gamesWindow";
+async function loadGames(){
+  const [s,w]=st.week.split("-");
+  let gs=[];
+  try{gs=await (await fetch(`/api/games?season=${s}&week=${w}`)).json()}catch(e){}
+  const seen=new Map();  // window -> earliest kickoff, in kickoff order
+  gs.filter(g=>g.kickoff_utc&&g.window).forEach(g=>{if(!seen.has(g.window))seen.set(g.window,g.kickoff_utc)});
+  const tm=iso=>new Date(iso).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
+  $("games").innerHTML='<option value="">All games</option>'+[...seen].map(([w,ko])=>`<option value="${esc(w)}" data-ko="${esc(ko)}">${esc(w)} &amp; later (${tm(ko)})</option>`).join("");
+  const saved=localStorage.getItem(GKEY);
+  $("games").value=seen.has(saved)?saved:"";
+  setFrom();
+}
+function setFrom(){
+  const o=$("games").selectedOptions[0];
+  st.from=o&&o.dataset.ko?o.dataset.ko:"";
+  localStorage.setItem(GKEY,$("games").value);
 }
 async function load(){
   if(!st.week)return;
   $("msg").textContent="Loading…";
   const [s,w]=st.week.split("-");
-  const r=await fetch(`/api/projections?season=${s}&week=${w}&scoring=${st.scoring}&position=${st.pos}`);
+  const r=await fetch(`/api/projections?season=${s}&week=${w}&scoring=${st.scoring}&position=${st.pos}${st.from?`&from_kickoff=${encodeURIComponent(st.from)}`:""}`);
   if(!r.ok){$("msg").textContent=(r.status===404||r.status===400)?"This position needs the latest server. Close the start.bat window and run start.bat again.":"Error "+r.status;return}
   const j=await r.json();st.rows=j.rows;st.run=j.run_id;render();
 }
@@ -59,8 +77,9 @@ async function init(){
   const ws=await (await fetch("/api/weeks")).json();
   $("week").innerHTML=ws.map(w=>`<option value="${w.season}-${w.week}">${w.season} Week ${w.week}</option>`).join("");
   st.week=ws.length?$("week").value:null;
-  $("week").onchange=()=>{st.week=$("week").value;load()};
+  $("week").onchange=async()=>{st.week=$("week").value;await loadGames();load()};
+  $("games").onchange=()=>{setFrom();load()};
   $("q").oninput=e=>{st.q=e.target.value;render()};
-  ui();head();if(st.week)load();else $("msg").textContent="No projection runs yet.";
+  ui();head();if(st.week){await loadGames();load()}else $("msg").textContent="No projection runs yet.";
 }
 init();

@@ -3,9 +3,11 @@ from __future__ import annotations
 import argparse
 import csv
 import io
+import json
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 from zoneinfo import ZoneInfo
 
 import requests
@@ -29,24 +31,67 @@ def _get(url, name, **params):
     return r
 
 
-def _classic_groups() -> list[dict]:
+def _lobby_cache() -> Path:
+    return RAW / "draftkings" / "lobby.json"
+
+
+def _read_cache() -> dict:
+    try:
+        return json.loads(_lobby_cache().read_text())
+    except (OSError, ValueError):
+        return {"DraftGroups": []}
+
+
+def _classic_groups() -> list:
+    """Classic groups currently in the lobby. Also merged into data/raw/draftkings/lobby.json
+    (keyed by DraftGroupId) so labels survive after DK drops a finished slate."""
     data = _get(LOBBY, "dk_lobby.json").json()
-    return [g for g in data.get("DraftGroups", []) if g.get("ContestTypeId") == CLASSIC]
+    groups = [g for g in data.get("DraftGroups", []) if g.get("ContestTypeId") == CLASSIC]
+    merged = {g["DraftGroupId"]: g for g in _read_cache().get("DraftGroups", [])}
+    merged.update({g["DraftGroupId"]: g for g in groups})
+    _lobby_cache().parent.mkdir(parents=True, exist_ok=True)
+    _lobby_cache().write_text(json.dumps({"DraftGroups": list(merged.values())}))
+    return groups
 
 
-def list_slates() -> list[dict]:
+def _label_for(g: dict) -> str:
+    suffix = (g.get("ContestStartTimeSuffix") or "").strip().strip("()").strip()
+    n = g.get("GameCount")
+    cnt = f"{n} games" if n != 1 else "1 game"
+    if not suffix:
+        return f"Main ({cnt})"
+    if suffix.lower() == "primetime":
+        return f"Primetime (SNF\u2013MNF, {cnt})" if n == 2 else f"Primetime ({cnt})"
+    return f"{suffix.replace('-', chr(0x2013))} ({cnt})"
+
+
+def list_slates() -> list:
     out = []
     for g in _classic_groups():
         out.append({
             "draft_group_id": g["DraftGroupId"], "games": g.get("GameCount"),
             "start_est": g.get("StartDateEst"), "tag": g.get("DraftGroupTag"),
             "suffix": (g.get("ContestStartTimeSuffix") or "").strip(),
-            "label": f"{(g.get('StartDateEst') or '')[:16]} {(g.get('ContestStartTimeSuffix') or '').strip()} ({g.get('GameCount')} games)".strip(),
+            "label": _label_for(g),
         })
     return sorted(out, key=lambda s: s["start_est"] or "")
 
 
-def pick_main(groups: list[dict]) -> int | None:
+def slate_label(draft_group_id: int, con=None) -> str:
+    """Human label from the cached lobby JSON; falls back to 'N games, starts <time>' from dk_salaries."""
+    for g in _read_cache().get("DraftGroups", []):
+        if g.get("DraftGroupId") == draft_group_id:
+            return _label_for(g)
+    if con is not None:
+        n, ko = con.execute("SELECT COUNT(DISTINCT game_id), MIN(kickoff_utc) FROM dk_salaries WHERE draft_group_id=?",
+                            (draft_group_id,)).fetchone()
+        if n:
+            when = datetime.fromisoformat(ko).astimezone(ET).strftime("%a %b %d %I:%M%p ET") if ko else "?"
+            return f"{n} games, starts {when}"
+    return f"draft group {draft_group_id}"
+
+
+def pick_main(groups: list) -> Optional[int]:
     """Featured classic group with no suffix; among those, the earliest slate with the most games."""
     cands = [g for g in groups if not (g.get("ContestStartTimeSuffix") or "").strip()
              and g.get("DraftGroupTag") == "Featured"]
@@ -78,7 +123,7 @@ def parse_game_info(info: str, team: str, season: int | None = None):
     return opp, away, home, ko.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
-def parse_csv(text: str, week: int, season: int | None = None) -> list[dict]:
+def parse_csv(text: str, week: int, season: Optional[int] = None) -> list:
     rows = []
     for r in csv.DictReader(io.StringIO(text.lstrip("\ufeff"))):
         if not r.get("ID"):
@@ -96,9 +141,8 @@ def parse_csv(text: str, week: int, season: int | None = None) -> list[dict]:
     return rows
 
 
-def _nfl_week(kickoff_utc: str) -> tuple[int, int]:
+def _nfl_week(kickoff_utc: str) -> tuple:
     """Season/week from a kickoff, using 2026 week 1 = Thu Sep 10 2026 (NFL weeks run Tue-Mon)."""
-    from datetime import date
     d = datetime.fromisoformat(kickoff_utc).astimezone(ET).date()
     start = date(2026, 9, 8)  # Tuesday before week 1
     if d >= start:
@@ -107,24 +151,80 @@ def _nfl_week(kickoff_utc: str) -> tuple[int, int]:
     return 2025, (d - start).days // 7 + 1
 
 
-def fetch_salaries(con, draft_group_id: int | None = None) -> int:
-    gid = draft_group_id or find_main_slate()
+def _week_window(season: int, week: int) -> tuple:
+    """(Tuesday, Monday) dates of an NFL week, mirroring _nfl_week."""
+    base = date(2026, 9, 8) if season >= 2026 else date(2025, 9, 2)
+    start = base + timedelta(days=7 * (week - 1))
+    return start, start + timedelta(days=6)
+
+
+def _get_csv(gid: int) -> str:
     text = _get(CSV_URL, f"dk_{gid}.csv", contestTypeId=CLASSIC, draftGroupId=gid).content.decode("utf-8-sig")
-    first = next(csv.DictReader(io.StringIO(text)), None)
-    if not first:
-        raise RuntimeError(f"empty DK salary CSV for draft group {gid}")
-    _, _, _, ko = parse_game_info(first["Game Info"], norm_team(first["TeamAbbrev"]))
-    season, week = _nfl_week(ko)
-    rows = parse_csv(text, week, season)
+    return text
+
+
+def _store(con, gid: int, rows: list) -> int:
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with con:
         con.execute("DELETE FROM dk_salaries WHERE draft_group_id=?", (gid,))
         con.executemany(
-            """INSERT INTO dk_salaries(draft_group_id,dk_player_id,player_id,name,position,roster_positions,salary,
-               team,opp,game_id,game_info,kickoff_utc,dk_avg_pts,fetched_at) VALUES(?,?,NULL,?,?,?,?,?,?,?,?,?,?,?)""",
+            """INSERT INTO dk_salaries (draft_group_id,dk_player_id,player_id,name,position,roster_positions,salary,
+               team,opp,game_id,game_info,kickoff_utc,dk_avg_pts,fetched_at) VALUES (?,?,NULL,?,?,?,?,?,?,?,?,?,?,?)""",
             [(gid, r["dk_player_id"], r["name"], r["position"], r["roster_positions"], r["salary"], r["team"],
               r["opp"], r["game_id"], r["game_info"], r["kickoff_utc"], r["dk_avg_pts"], now) for r in rows])
     return len(rows)
+
+
+def _week_rows(text: str, season: int, week: int) -> list:
+    """Rows of a CSV whose game falls in (season, week); each row's game week comes from its own kickoff."""
+    out = []
+    for r in csv.DictReader(io.StringIO(text.lstrip("\ufeff"))):
+        if not r.get("ID"):
+            continue
+        _, _, _, ko = parse_game_info(r.get("Game Info"), norm_team(r["TeamAbbrev"]))
+        if ko and _nfl_week(ko) == (season, week):
+            out.append(r)
+    if not out:
+        return []
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=list(out[0].keys()))
+    w.writeheader()
+    w.writerows(out)
+    return parse_csv(buf.getvalue(), week, season)
+
+
+def fetch_week_slates(con, season: int, week: int) -> dict:
+    """Load salaries for every classic draft group whose games are in this NFL week (Tue-Mon).
+    Returns {draft_group_id: rows}. Empty CSVs and other-week groups are skipped; groups no longer in
+    the lobby keep their existing rows."""
+    lo, hi = _week_window(season, week)
+    res = {}
+    for g in _classic_groups():
+        gid = g["DraftGroupId"]
+        start = (g.get("StartDateEst") or "")[:10]
+        if start and not (lo.isoformat() <= start <= hi.isoformat()):
+            print(f"[dk] skip {gid}: starts {start}, outside week {week}")
+            continue
+        text = _get_csv(gid)
+        rows = _week_rows(text, season, week)
+        if not rows:
+            print(f"[dk] skip {gid} ({_label_for(g)}): no games in week {week} (empty CSV or other week)")
+            continue
+        res[gid] = _store(con, gid, rows)
+    return res
+
+
+def fetch_salaries(con, draft_group_id: Optional[int] = None) -> int:
+    """One explicit draft group (or the main slate); the week is taken from its first game."""
+    gid = draft_group_id or find_main_slate()
+    text = _get_csv(gid)
+    first = next(csv.DictReader(io.StringIO(text)), None)
+    if not first:
+        print(f"[dk] draft group {gid}: empty salary CSV, skipped")
+        return 0
+    _, _, _, ko = parse_game_info(first["Game Info"], norm_team(first["TeamAbbrev"]))
+    season, week = _nfl_week(ko)
+    return _store(con, gid, parse_csv(text, week, season))
 
 
 if __name__ == "__main__":
@@ -135,6 +235,9 @@ if __name__ == "__main__":
     if a.slates:
         for s in list_slates():
             print(s)
+    elif not a.draft_group:
+        from fp.pipeline import current_week
+        print(fetch_week_slates(connect(), *current_week()))
     else:
         gid = a.draft_group or find_main_slate()
         print(f"draft group {gid}: {fetch_salaries(connect(), gid)} salary rows")

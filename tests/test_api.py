@@ -33,8 +33,8 @@ def test_weeks(client):
 
 def test_slates(client):
     s = client.get("/api/slates", params={"season": 2026, "week": 14}).json()
-    assert {x["games"] for x in s} == {13, 3}
-    assert s[0]["games"] == 13 and s[0]["players"] > 0 and s[0]["earliest_kickoff"]
+    assert {x["games"] for x in s} == {12, 3}
+    assert s[0]["games"] == 12 and s[0]["label"] and s[0]["players"] > 0 and s[0]["earliest_kickoff"]
 
 
 def test_projections_dk(client):
@@ -146,3 +146,50 @@ def test_k_idp_have_no_dk_rows(client):
     for p in ("K", "LB", "DB", "IDP"):
         assert _proj(client, position=p, scoring="dk") == []
     assert not {r["position"] for r in _proj(client, scoring="dk")} & {"K", "LB", "DB"}
+
+
+def test_games_windows(client):
+    g = client.get("/api/games", params={"season": 2026, "week": 14}).json()
+    assert len(g) == 16
+    by_ko = {x["kickoff_utc"][:16]: x["window"] for x in g}
+    assert by_ko["2026-12-04T01:15"] == "TNF"        # Thu 8:15pm ET
+    assert by_ko["2026-12-06T18:00"] == "Sun early"  # Sun 13:00 ET
+    assert by_ko["2026-12-06T21:25"] == "Sun late"   # Sun 16:25 ET
+    assert by_ko["2026-12-07T01:20"] == "SNF"        # Sun 20:20 ET
+    assert by_ko["2026-12-08T01:15"] == "MNF"        # Mon 20:15 ET
+    assert [x["kickoff_utc"] for x in g] == sorted(x["kickoff_utc"] for x in g)
+    assert g[0]["away"] and g[0]["home"] and "started" in g[0] and g[0]["status"]
+
+
+def test_kickoff_window_edges():
+    from datetime import datetime, timezone
+    from fp.api.app import kickoff_window
+    w = lambda *a: kickoff_window(datetime(*a, tzinfo=timezone.utc))
+    assert w(2026, 12, 6, 14, 30) == "Sun morning"  # 9:30 ET (London)
+    assert w(2026, 12, 6, 19, 59) == "Sun early"
+    assert w(2026, 12, 6, 20, 0) == "Sun late"      # 15:00 ET
+    assert w(2026, 12, 7, 0, 59) == "Sun late"
+    assert w(2026, 12, 7, 1, 0) == "SNF"            # 20:00 ET
+    assert w(2026, 9, 6, 17, 0) == "Sun early"      # DST: 13:00 EDT
+
+
+def test_from_kickoff_filter(client):
+    allr = _proj(client)
+    late = _proj(client, from_kickoff="2026-12-06T21:00:00Z")
+    games = {g["game_id"]: g["kickoff_utc"] for g in client.get("/api/games", params={"season": 2026, "week": 14}).json()}
+    assert 0 < len(late) < len(allr)
+    assert all(games[r["game_id"]] >= "2026-12-06T21:00" for r in late)
+    assert [r["rank"] for r in late] == list(range(1, len(late) + 1))
+    mnf = _proj(client, from_kickoff="2026-12-08T01:15:00+00:00")
+    assert mnf and {games[r["game_id"]][:16] for r in mnf} == {"2026-12-08T01:15"}
+    assert _proj(client, from_kickoff="2027-01-01T00:00:00Z") == []
+    assert client.get("/api/projections", params={"season": 2026, "week": 14, "from_kickoff": "junk"}).status_code == 400
+
+
+def test_frozen_run_id_passthrough(client):
+    rows = _proj(client)
+    frozen = [r for r in rows if r["frozen_run_id"] is not None]
+    assert frozen and len(frozen) < len(rows)
+    runs = client.get("/api/weeks").json()[0]["run_id"]
+    assert all(r["frozen_run_id"] < runs for r in frozen)
+    assert all(r["frozen_run_id"] is None for r in rows if r["game_id"] not in {x["game_id"] for x in frozen})

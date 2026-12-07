@@ -74,14 +74,17 @@ def main():
     teams = TEAMS[:]
     rng.shuffle(teams)
     games = []
-    base_ko = datetime(2026, 12, 6, 18, 0, tzinfo=timezone.utc)
-    for i in range(16):
+    # One week across all windows (Dec 2026 = EST, UTC-5): TNF, Sun 1pm x7, Sun 4:05 x2, Sun 4:25 x3, SNF, MNF x2.
+    kickoffs = ([datetime(2026, 12, 4, 1, 15)] + [datetime(2026, 12, 6, 18, 0)] * 7 +
+                [datetime(2026, 12, 6, 21, 5)] * 2 + [datetime(2026, 12, 6, 21, 25)] * 3 +
+                [datetime(2026, 12, 7, 1, 20)] + [datetime(2026, 12, 8, 1, 15)] * 2)
+    for i, ko in enumerate(kickoffs):
         away, home = teams[2 * i], teams[2 * i + 1]
-        ko = base_ko + timedelta(hours=[0, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 7, 7, 7][i] * 1) if i < 13 else base_ko
+        ko = ko.replace(tzinfo=timezone.utc)
         gid = f"{a.season}_{a.week:02d}_{away}_{home}"
         games.append((gid, away, home, ko.isoformat()))
-        con.execute("INSERT INTO games VALUES (?,?,?,?,?,?,?,?,?,?)",
-                    (gid, a.season, a.week, ko.isoformat(), away, home, None, "scheduled", None, None))
+        con.execute("INSERT INTO games (game_id, season, week, kickoff_utc, away_team, home_team, status) VALUES (?,?,?,?,?,?,?)",
+                    (gid, a.season, a.week, ko.isoformat(), away, home, "scheduled"))
     opp_of, gid_of, ko_of = {}, {}, {}
     for gid, away, home, ko in games:
         opp_of[away], opp_of[home] = home, away
@@ -157,7 +160,7 @@ def main():
     con.execute("INSERT INTO injuries VALUES (?,?,?,?,?,?,?)",
                 (p0[0], p0[1], p0[3], "Questionable", "Calf", "rotowire", (now - timedelta(days=3)).isoformat()))
 
-    # DK salaries: main slate (first 13 games), plus a small late slate (last 3)
+    # DK salaries: Main slate (Sunday games), plus Primetime (SNF-MNF)
     def salary(pos, mean_dk):
         base = {"QB": 4300 + mean_dk * 120, "RB": 3000 + mean_dk * 280, "WR": 3000 + mean_dk * 300,
                 "TE": 2500 + mean_dk * 330, "DST": 2000 + mean_dk * 90}[pos]
@@ -167,7 +170,7 @@ def main():
     for pid, name, pos, team, tier, stats in players:
         dk_mean[pid] = points(stats, "dk") if pos != "DST" else rng.uniform(3, 9)
     dk_id = 20000
-    for dg, glist, fetched in [(120001, games[:13], now - timedelta(hours=2)), (120002, games[13:], now - timedelta(hours=1))]:
+    for dg, glist, fetched in [(120001, games[1:13], now - timedelta(hours=2)), (120002, games[13:], now - timedelta(hours=1))]:
         gset = {g[0] for g in glist}
         for pid, name, pos, team, tier, stats in players:
             if gid_of[team] not in gset or dk_mean[pid] < 3.0 or (pos != "DST" and tier > 2):
@@ -178,6 +181,9 @@ def main():
             con.execute("INSERT INTO dk_salaries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (dg, dk_id, pid, name, pos, rp, salary(pos, dk_mean[pid]), team, opp_of[team], gid_of[team],
                          f"{away}@{home}", ko_of[team], round(dk_mean[pid] * 0.9, 1), fetched.isoformat()))
+    # Frozen rows: TNF game (already kicked off) copied unchanged from the older run of the week.
+    tnf = games[0][0]
+    con.execute("UPDATE fp_projections SET frozen_run_id=? WHERE run_id=? AND game_id=?", (run_ids[1], run_ids[2], tnf))
     con.commit()
     print(f"seeded {len(players)} players, runs {run_ids}, db={db.DB_PATH}")
 
