@@ -422,3 +422,72 @@ def test_kickers_idp_without_history_or_props(tmp_path):
         "SELECT * FROM fp_projections WHERE run_id=? AND scoring='std'", (run_id,))}
     assert 5 < rows["k"]["mean"] < 10 and rows["k"]["opp"] == "NYG"
     assert rows["c"]["position"] == "DB" and 0 < rows["l"]["mean"] < 1.5
+
+
+# ---------------- freeze rule ----------------
+def test_freeze_started_games(fx):
+    from datetime import datetime, timezone
+    ko_a = datetime(2026, 12, 6, 21, 25, tzinfo=timezone.utc)   # BUF@KC (game A)
+    # NYG@PHI (game B) kicks off 18:00, i.e. earlier; push B's kickoff later so only A has started
+    fx.execute("UPDATE dk_salaries SET kickoff_utc='2026-12-07T01:20:00+00:00' WHERE game_id='2026_13_NYG_PHI'")
+    fx.execute("UPDATE games SET kickoff_utc='2026-12-06T21:25:00+00:00'")
+    fx.commit()
+    t1 = datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc)
+    r1 = run_projections(fx, 2026, 13, now=t1)
+    assert fx.execute("SELECT COUNT(*) FROM fp_projections WHERE run_id=? AND frozen_run_id IS NOT NULL", (r1,)).fetchone()[0] == 0
+
+    def snap(run, gid):
+        fp = fx.execute("""SELECT player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share
+                           FROM fp_projections WHERE run_id=? AND game_id=? ORDER BY 1,2""", (run, gid)).fetchall()
+        st = fx.execute("""SELECT player_id,stat,mean,sd,source,n_books FROM stat_projections WHERE run_id=?
+                           AND player_id IN (SELECT player_id FROM fp_projections WHERE run_id=? AND game_id=?)
+                           ORDER BY 1,2""", (run, run, gid)).fetchall()
+        return [tuple(r) for r in fp], [tuple(r) for r in st]
+
+    # change props: remove game A's, shift game B's
+    fx.execute("DELETE FROM props WHERE game_id='2026_13_BUF_KC'")
+    fx.execute("UPDATE props SET line=line+10 WHERE game_id='2026_13_NYG_PHI' AND market='rec_yds'")
+    fx.commit()
+    t2 = datetime(2026, 12, 6, 22, 0, tzinfo=timezone.utc)
+    r2 = run_projections(fx, 2026, 13, now=t2)
+    a1, a2 = snap(r1, "2026_13_BUF_KC"), snap(r2, "2026_13_BUF_KC")
+    assert a1[0] and a1 == a2
+    frz = lambda run, gid: {r[0] for r in fx.execute(  # noqa: E731
+        "SELECT frozen_run_id FROM fp_projections WHERE run_id=? AND game_id=?", (run, gid))}
+    assert frz(r2, "2026_13_BUF_KC") == {r1}
+    assert frz(r2, "2026_13_NYG_PHI") == {None}
+    assert snap(r1, "2026_13_NYG_PHI") != snap(r2, "2026_13_NYG_PHI")
+    assert "2026_13_BUF_KC" in fx.execute("SELECT notes FROM projection_runs WHERE run_id=?", (r2,)).fetchone()[0]
+    # run 3 later: A stays frozen at run 1
+    r3 = run_projections(fx, 2026, 13, now=datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc))
+    assert snap(r3, "2026_13_BUF_KC") == a1
+    assert frz(r3, "2026_13_BUF_KC") == {r1}
+    assert frz(r3, "2026_13_NYG_PHI") == {None}
+
+
+def test_started_game_without_prekickoff_run_is_live(fx):
+    from datetime import datetime, timezone
+    r = run_projections(fx, 2026, 13, now=datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc))
+    assert fx.execute("SELECT COUNT(*) FROM fp_projections WHERE run_id=? AND frozen_run_id IS NOT NULL", (r,)).fetchone()[0] == 0
+    assert fx.execute("SELECT COUNT(*) FROM fp_projections WHERE run_id=?", (r,)).fetchone()[0] > 100
+
+
+def test_final_game_copied_from_prekickoff_run(fx):
+    from datetime import datetime, timezone
+    r1 = run_projections(fx, 2026, 13, now=datetime(2026, 12, 6, 15, 0, tzinfo=timezone.utc))
+    n1 = fx.execute("SELECT COUNT(*) FROM fp_projections WHERE run_id=? AND game_id='2026_13_BUF_KC'", (r1,)).fetchone()[0]
+    assert n1 > 0
+    fx.execute("UPDATE games SET status='final' WHERE game_id='2026_13_BUF_KC'")
+    fx.commit()
+    r2 = run_projections(fx, 2026, 13, now=datetime(2026, 12, 7, 6, 0, tzinfo=timezone.utc))
+    rows = fx.execute("SELECT frozen_run_id, mean FROM fp_projections WHERE run_id=? AND game_id='2026_13_BUF_KC'", (r2,)).fetchall()
+    assert len(rows) == n1 and {r[0] for r in rows} == {r1}
+    assert "2026_13_BUF_KC" in fx.execute("SELECT notes FROM projection_runs WHERE run_id=?", (r2,)).fetchone()[0]
+
+
+def test_final_game_without_prekickoff_run_is_skipped(fx):
+    from datetime import datetime, timezone
+    fx.execute("UPDATE games SET status='final' WHERE game_id='2026_13_BUF_KC'")
+    fx.commit()
+    r = run_projections(fx, 2026, 13, now=datetime(2026, 12, 7, 6, 0, tzinfo=timezone.utc))
+    assert fx.execute("SELECT COUNT(*) FROM fp_projections WHERE run_id=? AND game_id='2026_13_BUF_KC'", (r,)).fetchone()[0] == 0

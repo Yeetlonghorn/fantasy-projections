@@ -17,6 +17,7 @@ import sys
 import traceback
 from collections import defaultdict
 from datetime import datetime, timezone
+from typing import Optional
 
 from fp import db
 from fp.markets import IDP_POSITIONS, SCORING, SCORING_SYSTEMS
@@ -198,11 +199,58 @@ def project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes):
     return stat_rows, fp_rows, counts
 
 
-def run_projections(con: sqlite3.Connection, season: int, week: int, notes_extra: str = "") -> int:
+def _parse_ts(v) -> Optional[datetime]:
+    """ISO string / datetime -> aware UTC datetime (naive treated as UTC); None if unparseable."""
+    if v is None or v == "":
+        return None
+    if not isinstance(v, datetime):
+        try:
+            v = datetime.fromisoformat(str(v).strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return v.replace(tzinfo=timezone.utc) if v.tzinfo is None else v.astimezone(timezone.utc)
+
+
+def find_freeze_sources(con, season: int, week: int, games: dict, now: datetime) -> tuple[dict, list]:
+    """For games with kickoff <= now: {game_id: source run_id} (latest run created before kickoff) and the
+    list of started game_ids that have no pre-kickoff run (projected live)."""
+    runs = []
+    for r in _q(con, "SELECT run_id, created_at FROM projection_runs WHERE season=? AND week=?", (season, week)):
+        t = _parse_ts(r["created_at"])
+        if t is not None:
+            runs.append((t, r["run_id"]))
+    runs.sort()
+    frozen, live_started = {}, []
+    for gid, g in games.items():
+        ko = _parse_ts(g.get("kickoff"))
+        if ko is None or ko > now:
+            continue
+        src = [rid for t, rid in runs if t < ko]
+        if src:
+            frozen[gid] = src[-1]
+        else:
+            live_started.append(gid)
+    return frozen, live_started
+
+
+def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, notes_extra: str = "") -> int:
     notes: list[str] = []
-    games = week_games(con, season, week)
-    if not games:
+    now_dt = _parse_ts(now) or datetime.now(timezone.utc)
+    all_games = week_games(con, season, week)
+    if not all_games:
         notes.append("no games found for this week")
+    # freeze rule: started games with a pre-kickoff run are copied, not re-modeled
+    frozen, live_started = find_freeze_sources(con, season, week, all_games, now_dt)
+    games = {gid: g for gid, g in all_games.items() if gid not in frozen}
+    # final games are not in week_games: copy them from their last pre-kickoff run too (never project live)
+    finals = {}
+    for r in _q(con, "SELECT away_team, home_team, kickoff_utc FROM games WHERE season=? AND week=? AND lower(status)='final'",
+                (season, week)):
+        gid = f"{season}_{week:02d}_{norm_team(r['away_team'])}_{norm_team(r['home_team'])}"
+        finals[gid] = {"game_id": gid, "kickoff": r["kickoff_utc"]}
+    if finals:
+        fin_frozen, _ = find_freeze_sources(con, season, week, finals, datetime.max.replace(tzinfo=timezone.utc))
+        frozen.update(fin_frozen)
     ctx = build_team_contexts(con, season, week, games, notes)
     try:
         market = market_consensus(con, season, week)
@@ -215,7 +263,7 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, notes_extra
     hist = load_history(con, season, week, gsis_map)
     rosters = build_rosters(con, set(ctx), market, notes)
 
-    created = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    created = now_dt.replace(microsecond=0).isoformat()
     stat_rows, fp_rows = [], []
     n_players = 0
     for team, roster in sorted(rosters.items()):
@@ -267,15 +315,32 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, notes_extra
     head = (f"games={len(games)} teams={len(ctx)} teams_with_team_totals={n_tt} players={n_players} "
             f"market_player_stats={len(market)} hist_players={len(hist)} "
             + " ".join(f"{k}={v}" for k, v in kd_counts.items())).strip()
-    note = "; ".join([head] + ([notes_extra] if notes_extra else []) + notes[:40])
+    freeze_note = ""
+    if frozen or live_started:
+        freeze_note = "frozen games: " + (", ".join(f"{g} (from run {r})" for g, r in sorted(frozen.items())) or "none")
+        if live_started:
+            freeze_note += "; started without pre-kickoff run (projected live): " + ", ".join(sorted(live_started))
+    note = "; ".join([head] + ([freeze_note] if freeze_note else []) + ([notes_extra] if notes_extra else [])
+                     + notes[:40])
     with con:
         cur = con.execute("INSERT INTO projection_runs(season, week, created_at, notes) VALUES (?,?,?,?)",
                           (season, week, created, note))
         run_id = cur.lastrowid
-        con.executemany("INSERT OR REPLACE INTO stat_projections VALUES (?,?,?,?,?,?,?)",
+        con.executemany("INSERT OR REPLACE INTO stat_projections (run_id,player_id,stat,mean,sd,source,n_books) VALUES (?,?,?,?,?,?,?)",
                         [(run_id, *r) for r in stat_rows])
         con.executemany("INSERT OR REPLACE INTO fp_projections (run_id,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         [(run_id, *r) for r in fp_rows])
+        for gid, src in frozen.items():
+            con.execute("""INSERT OR REPLACE INTO fp_projections
+                           (run_id,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share,frozen_run_id)
+                           SELECT ?,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share,
+                                  COALESCE(frozen_run_id, run_id)
+                           FROM fp_projections WHERE run_id=? AND game_id=?""", (run_id, src, gid))
+            con.execute("""INSERT OR REPLACE INTO stat_projections (run_id,player_id,stat,mean,sd,source,n_books)
+                           SELECT ?,player_id,stat,mean,sd,source,n_books FROM stat_projections
+                           WHERE run_id=? AND player_id IN
+                                 (SELECT player_id FROM fp_projections WHERE run_id=? AND game_id=?)""",
+                        (run_id, src, src, gid))
     log.info("run %s: %s", run_id, head)
     return run_id
 
