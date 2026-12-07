@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from fp.db import connect
 from fp.ingest.draftkings import parse_game_info, pick_main
 from fp.ingest.nflverse import dk_points
@@ -195,3 +197,63 @@ def test_labels(tmp_path, monkeypatch):
     monkeypatch.setattr(dk, "RAW", tmp_path / "empty")  # lobby cache gone -> fall back to DB
     assert dk.slate_label(2, con) == "2 games, starts Sun Dec 06 08:20PM ET"
     assert dk.slate_label(77, con) == "draft group 77"
+
+
+# ---- DraftKings salary CSV import / blocked download ----
+import json
+
+import requests
+
+from fp.ingest import draftkings as dk
+
+_HDR = "Position,Name + ID,Name,ID,Roster Position,Salary,Game Info,TeamAbbrev,AvgPointsPerGame"
+_PLAYERS = [
+    "QB,Jared Goff (1001),Jared Goff,1001,QB/UTIL,6000,DET@ATL 12/06/2026 01:00PM ET,DET,18.5",
+    "WR,Drake London (1002),Drake London,1002,WR/FLEX/UTIL,7000,DET@ATL 12/06/2026 01:00PM ET,ATL,15.2",
+    "RB,Some Back (1003),Some Back,1003,RB/FLEX/UTIL,5000,KC@LV 12/06/2026 04:25PM ET,KC,10.0",
+]
+PLAIN = _HDR + "\n" + "\n".join(_PLAYERS) + "\n"
+TEMPLATE = ("Entry ID,Contest Name,Contest ID,Entry Fee,QB,RB,,Instructions\n"
+            "1,,,,,,,Fill in IDs\n"
+            ",,,,,,,\n"
+            ",,,,,,," + _HDR + "\n" +
+            "\n".join(",,,,,,," + p for p in _PLAYERS) + "\n")
+
+
+def _con(tmp_path, monkeypatch):
+    monkeypatch.setattr(dk, "RAW", tmp_path)
+    monkeypatch.setattr("fp.ids.resolve_all", lambda con: {})
+    return connect(tmp_path / "t.db")
+
+
+def test_import_plain(tmp_path, monkeypatch):
+    con = _con(tmp_path, monkeypatch)
+    res = dk.import_salary_csv(con, PLAIN)
+    assert res["rows"] == 3 and res["games"] == 2 and res["draft_group_id"] < 0
+    assert res["label"].startswith("Imported: 2 games, starts Sun Dec 06 01:00PM ET")
+    assert dk.slate_label(res["draft_group_id"]) == res["label"]
+    r = con.execute("SELECT opp, game_id FROM dk_salaries WHERE dk_player_id=1001 AND draft_group_id=?",
+                    (res["draft_group_id"],)).fetchone()
+    assert r[0] == "ATL" and r[1].endswith("_DET_ATL")
+
+
+def test_import_template_bom_and_stable_id(tmp_path, monkeypatch):
+    con = _con(tmp_path, monkeypatch)
+    a = dk.import_salary_csv(con, PLAIN)
+    b = dk.import_salary_csv(con, "﻿" + TEMPLATE, label="My slate")
+    assert b["rows"] == 3 and b["draft_group_id"] == a["draft_group_id"]
+    assert dk.slate_label(b["draft_group_id"]) == "My slate"
+    n = con.execute("SELECT COUNT(*) FROM dk_salaries WHERE draft_group_id=?", (a["draft_group_id"],)).fetchone()[0]
+    assert n == 3
+    other = dk.import_salary_csv(con, PLAIN.replace("1003", "1004"))
+    assert other["draft_group_id"] != a["draft_group_id"]
+
+
+def test_fetch_week_slates_403_does_not_raise(monkeypatch, capsys):
+    def boom(*a, **k):
+        resp = requests.Response()
+        resp.status_code = 403
+        raise requests.HTTPError("403 Forbidden", response=resp)
+    monkeypatch.setattr(dk.requests, "get", boom)
+    assert dk.fetch_week_slates(None, 2026, 13) == {}
+    assert "DraftKings blocked the automatic salary download" in capsys.readouterr().out

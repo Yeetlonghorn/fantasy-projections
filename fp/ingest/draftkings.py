@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import csv
+import hashlib
 import io
 import json
 import re
@@ -29,6 +30,14 @@ def _get(url, name, **params):
     RAW.mkdir(parents=True, exist_ok=True)
     (RAW / name).write_bytes(r.content)
     return r
+
+
+BLOCKED_MSG = ("DraftKings blocked the automatic salary download. Export the salary CSV from your "
+               "DraftKings contest and use 'Import DK salaries' on the Optimizer page.")
+
+
+def _is_403(e: Exception) -> bool:
+    return getattr(getattr(e, "response", None), "status_code", None) == 403
 
 
 def _lobby_cache() -> Path:
@@ -77,8 +86,22 @@ def list_slates() -> list:
     return sorted(out, key=lambda s: s["start_est"] or "")
 
 
+def _labels_path() -> Path:
+    return RAW / "draftkings" / "imported_labels.json"
+
+
+def _read_labels() -> dict:
+    try:
+        return json.loads(_labels_path().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
 def slate_label(draft_group_id: int, con=None) -> str:
-    """Human label from the cached lobby JSON; falls back to 'N games, starts <time>' from dk_salaries."""
+    """Human label: imported label, else cached lobby JSON; falls back to 'N games, starts <time>' from dk_salaries."""
+    imported = _read_labels().get(str(draft_group_id))
+    if imported:
+        return imported
     for g in _read_cache().get("DraftGroups", []):
         if g.get("DraftGroupId") == draft_group_id:
             return _label_for(g)
@@ -199,13 +222,22 @@ def fetch_week_slates(con, season: int, week: int) -> dict:
     the lobby keep their existing rows."""
     lo, hi = _week_window(season, week)
     res = {}
-    for g in _classic_groups():
+    try:
+        groups = _classic_groups()
+    except Exception as e:  # 403 or any other failure: respect the block, do not retry or evade
+        print(BLOCKED_MSG + f" ({type(e).__name__}: {e})" if not _is_403(e) else BLOCKED_MSG)
+        return {}
+    for g in groups:
         gid = g["DraftGroupId"]
         start = (g.get("StartDateEst") or "")[:10]
         if start and not (lo.isoformat() <= start <= hi.isoformat()):
             print(f"[dk] skip {gid}: starts {start}, outside week {week}")
             continue
-        text = _get_csv(gid)
+        try:
+            text = _get_csv(gid)
+        except Exception as e:
+            print(BLOCKED_MSG + f" ({type(e).__name__}: {e})" if not _is_403(e) else BLOCKED_MSG)
+            return {}
         rows = _week_rows(text, season, week)
         if not rows:
             print(f"[dk] skip {gid} ({_label_for(g)}): no games in week {week} (empty CSV or other week)")
@@ -225,6 +257,66 @@ def fetch_salaries(con, draft_group_id: Optional[int] = None) -> int:
     _, _, _, ko = parse_game_info(first["Game Info"], norm_team(first["TeamAbbrev"]))
     season, week = _nfl_week(ko)
     return _store(con, gid, parse_csv(text, week, season))
+
+
+def _parse_export(csv_text: str) -> list:
+    """Rows (dicts keyed by header) of the player table. Finds the header row containing 'Name + ID'
+    and its column offset, so the DK lineup-template layout (table to the right) works too."""
+    rows = list(csv.reader(io.StringIO(csv_text.lstrip("\ufeff"))))
+    for i, row in enumerate(rows):
+        cells = [c.strip().lstrip("\ufeff") for c in row]
+        if "Name + ID" in cells:
+            off = cells.index("Name + ID")
+            if off and cells[off - 1] == "Position":  # Position is the first table column
+                off -= 1
+            header = cells[off:]
+            while header and not header[-1]:
+                header.pop()
+            out = []
+            for r in rows[i + 1:]:
+                vals = [c.strip() for c in r[off:off + len(header)]]
+                d = dict(zip(header, vals))
+                if d.get("ID", "").isdigit() and d.get("Salary"):
+                    out.append(d)
+            return out
+    raise ValueError("not a DraftKings salary CSV: no 'Name + ID' header row found")
+
+
+def import_salary_csv(con, csv_text: str, label: Optional[str] = None) -> dict:
+    """Load a DKSalaries.csv exported from DraftKings. The draft group id is synthetic (negative, hashed
+    from the sorted player ids) so re-importing the same file replaces the same slate."""
+    parsed = _parse_export(csv_text)
+    if not parsed:
+        raise ValueError("no player rows found in the salary CSV")
+    ids = sorted(int(r["ID"]) for r in parsed)
+    gid = -(int(hashlib.sha1(",".join(map(str, ids)).encode()).hexdigest()[:8], 16) % (2 ** 31 - 1) + 1)
+    first = next((r for r in parsed if _INFO.search(r.get("Game Info") or "")), None)
+    if first:
+        _, _, _, ko = parse_game_info(first["Game Info"], norm_team(first["TeamAbbrev"]))
+        season, week = _nfl_week(ko)
+    else:
+        season, week = 2026, 1
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=list(parsed[0].keys()), extrasaction="ignore")
+    w.writeheader()
+    w.writerows(parsed)
+    rows = parse_csv(buf.getvalue(), week, season)
+    _store(con, gid, rows)
+    games = len({r["game_id"] for r in rows if r["game_id"]})
+    if not label:
+        kos = [r["kickoff_utc"] for r in rows if r["kickoff_utc"]]
+        when = datetime.fromisoformat(min(kos)).astimezone(ET).strftime("%a %b %d %I:%M%p ET") if kos else "?"
+        label = f"Imported: {games} games, starts {when}"
+    labels = _read_labels()
+    labels[str(gid)] = label
+    _labels_path().parent.mkdir(parents=True, exist_ok=True)
+    _labels_path().write_text(json.dumps(labels))
+    try:
+        from fp.ids import resolve_all
+        resolve_all(con)
+    except Exception as e:
+        print(f"[dk] id resolution after import failed: {e}")
+    return {"draft_group_id": gid, "rows": len(rows), "games": games, "label": label}
 
 
 if __name__ == "__main__":
