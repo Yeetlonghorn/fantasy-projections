@@ -10,7 +10,7 @@ try:
 except ImportError:  # pragma: no cover
     ZoneInfo = None  # type: ignore
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -90,6 +90,68 @@ def _slate_label(dg: int, games: int) -> str:
     except Exception:
         pass
     return f"{games} games"
+
+
+def _reproject(season: int, week: int):
+    """Re-run projections on a background thread so newly imported players get a run (shows in /api/status)."""
+    from datetime import datetime, timezone
+    from fp import pipeline
+    from fp.model import project
+    if not pipeline._lock.acquire(blocking=False):
+        return False
+    pipeline.STATUS.update(running=True, started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                           progress=10, step="projections", season=season, week=week)
+
+    def work():
+        try:
+            con = db.connect()
+            try:
+                run_id = project.run_projections(con, season, week)
+            finally:
+                con.close()
+            if run_id:
+                pipeline.STATUS.update(last_ok=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                       last_run_id=run_id, last_error=None)
+            else:
+                pipeline.STATUS.update(last_error="projections failed, see console")
+        except Exception as e:
+            pipeline.STATUS.update(last_error=repr(e))
+        finally:
+            pipeline.STATUS.update(running=False, step=None, progress=100)
+            pipeline._lock.release()
+
+    import threading
+    threading.Thread(target=work, daemon=True).start()
+    return True
+
+
+@app.post("/api/slates/import")
+async def import_slate(request: Request, season: Optional[int] = None, week: Optional[int] = None,
+                       label: Optional[str] = None):
+    """Body = the raw DKSalaries.csv text (Content-Type text/csv). No multipart dependency needed."""
+    raw = await request.body()
+    if not raw.strip():
+        raise HTTPException(400, "empty CSV")
+    text = raw.decode("utf-8-sig", errors="replace")
+    try:
+        from fp.ingest.draftkings import import_salary_csv
+    except ImportError:
+        raise HTTPException(501, "CSV import is not available in this build")
+    con = _con()
+    try:
+        try:
+            res = import_salary_csv(con, text, label)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    finally:
+        con.close()
+    if season is None or week is None:
+        from fp import pipeline
+        season, week = pipeline.current_week()
+    res = dict(res)
+    res["reprojecting"] = _reproject(season, week)
+    res["season"], res["week"] = season, week
+    return res
 
 
 @app.get("/api/slates")

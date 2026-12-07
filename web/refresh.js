@@ -47,5 +47,6 @@
     wasRunning = true; $("prog").hidden = false; $("bar").style.width = "0%"; $("pct").textContent = "0% · starting";
     $("refresh").disabled = true; setTimeout(poll, 500);
   };
+  window.fpPoll = poll;
   poll();
 })();

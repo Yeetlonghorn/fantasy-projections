@@ -2,7 +2,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css"></head><body>
 <header><h1>FANTASY PROJECTIONS</h1><a href="/">Rankings</a><a href="optimizer.html" class="on">DK Optimizer</a><span class="sp"></span>
 <label class="mut">Week <select id="week"></select></label>
-<label class="mut">Slate <select id="slate"></select></label></header>
+<label class="mut">Slate <select id="slate"></select></label>
+<button id="imp" title="Upload the salary CSV exported from draftkings.com">Import DK salaries (CSV)</button>
+<input type="file" id="impfile" accept=".csv,text/csv" hidden></header>
+<div class="notice" id="notice" hidden></div>
 <main><div class="grid">
  <div class="panel"><h2>Player pool <span class="mut" id="pinfo"></span></h2>
   <div class="bar"><div class="pills" id="pills"></div><input id="q" placeholder="Search" size="16">
