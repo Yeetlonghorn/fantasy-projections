@@ -50,3 +50,67 @@ def test_parse_kicker_idp_props():
     assert {r[5] for r in by["tackles"]} and all(isinstance(r[10], int) for r in by["tackles"] if r[10] is not None)
     fg = by["fg_made"]
     assert {r[8] for r in fg} == {"draftkings", "fanduel"} and fg[0][9] == 1.5
+
+
+# --- freeze rule: started games keep their rows ---
+import sqlite3
+from datetime import datetime, timezone
+
+from fp.db import SCHEMA
+from fp.ingest.rotowire import store_game_lines, store_props
+
+NOW = datetime(2026, 12, 6, 18, 0, tzinfo=timezone.utc)
+
+
+def _con():
+    con = sqlite3.connect(":memory:")
+    con.executescript(SCHEMA)
+    for gid, ko, a, h in (("2026_13_DET_ATL", "2026-12-06T18:00:00+00:00", "DET", "ATL"),
+                          ("2026_13_SF_NYG", "2026-12-07T01:20:00+00:00", "SF", "NYG")):
+        con.execute("INSERT INTO games (game_id, season, week, kickoff_utc, away_team, home_team)"
+                    " VALUES (?,?,?,?,?,?)", (gid, 2026, 13, ko, a, h))
+    return con
+
+
+def _prop(gid, t, price):
+    return (t, 2026, 13, gid, None, "P " + gid, "X", "rec_yds", "dk", 50.5, price, -110)
+
+
+def _counts(con, table="props"):
+    return dict(con.execute(f"SELECT game_id, COUNT(*) FROM {table} GROUP BY game_id"))
+
+
+def test_store_props_freezes_started_game():
+    con = _con()
+    store_props(con, [_prop("2026_13_DET_ATL", "old", -100), _prop("2026_13_DET_ATL", "old", -101),
+                      _prop("2026_13_SF_NYG", "old", -100)], 2026, 13, now=datetime(2026, 12, 6, 12, tzinfo=timezone.utc))
+    new = [_prop("2026_13_DET_ATL", "new", 999), _prop("2026_13_SF_NYG", "new", 111),
+           _prop("2026_13_SF_NYG", "new", 112)]
+    assert store_props(con, new, 2026, 13, now=NOW) == 2  # started game's new rows ignored
+    assert _counts(con) == {"2026_13_DET_ATL": 2, "2026_13_SF_NYG": 2}
+    assert {r[0] for r in con.execute("SELECT fetched_at FROM props WHERE game_id='2026_13_DET_ATL'")} == {"old"}
+    assert {r[0] for r in con.execute("SELECT fetched_at FROM props WHERE game_id='2026_13_SF_NYG'")} == {"new"}
+
+
+def test_store_props_absent_game_not_in_games_is_started():
+    con = _con()
+    store_props(con, [_prop("2026_13_AAA_BBB", "old", -100), _prop("2026_13_SF_NYG", "old", -100)],
+                2026, 13, now=datetime(2026, 12, 6, 12, tzinfo=timezone.utc))
+    store_props(con, [_prop("2026_13_SF_NYG", "new", 1)], 2026, 13, now=NOW)
+    assert _counts(con) == {"2026_13_AAA_BBB": 1, "2026_13_SF_NYG": 1}
+
+
+def test_store_game_lines_and_totals_freeze():
+    con = _con()
+    def gl(gid, t):
+        return (gid, "dk", t, -3.0, -110, -110, 45.0, -110, -110, -150, 130)
+    def tt(gid, t):
+        return (gid, "ATL", "dk", t, 21.5, -110, -110)
+    ids = ("2026_13_DET_ATL", "2026_13_SF_NYG")
+    early = datetime(2026, 12, 6, 12, tzinfo=timezone.utc)
+    store_game_lines(con, [gl(g, "old") for g in ids], [tt(g, "old") for g in ids], 2026, 13, early)
+    store_game_lines(con, [gl(g, "new") for g in ids], [tt(g, "new") for g in ids], 2026, 13, NOW)
+    for table in ("game_lines", "team_totals"):
+        assert _counts(con, table) == {g: 1 for g in ids}
+        got = dict(con.execute(f"SELECT game_id, fetched_at FROM {table}"))
+        assert got == {"2026_13_DET_ATL": "old", "2026_13_SF_NYG": "new"}

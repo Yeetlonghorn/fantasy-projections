@@ -13,6 +13,7 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 import requests
 
@@ -165,30 +166,100 @@ def parse_team_totals(rows: list[dict], season: int, week: int, fetched_at: str)
     return out
 
 
-def fetch_props(con, season: int, week: int) -> int:
+def _utc(v) -> Optional[datetime]:
+    """Parse an ISO-8601 string to an aware UTC datetime (naive = UTC); None if empty/unparseable."""
+    if not v:
+        return None
+    try:
+        d = datetime.fromisoformat(str(v).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d.astimezone(timezone.utc)
+
+
+def _started_games(con, old_ids, new_ids, now: Optional[datetime]) -> set:
+    """Game ids whose rows must be kept. Started = games.kickoff_utc <= now; if the game has no
+    kickoff in `games`, started = it had rows before but is absent from the new RotoWire data."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    started = set()
+    for gid in old_ids:
+        if gid is None:
+            continue
+        r = con.execute("SELECT kickoff_utc FROM games WHERE game_id=?", (gid,)).fetchone()
+        ko = _utc(r[0]) if r else None
+        if ko is not None:
+            if ko <= now:
+                started.add(gid)
+        elif gid not in new_ids:
+            started.add(gid)
+    return started
+
+
+def _delete_unstarted(con, table: str, where: str, args: tuple, started: set) -> None:
+    keep = sorted(started)
+    sql = f"DELETE FROM {table} WHERE {where}"
+    if keep:
+        sql += " AND (game_id IS NULL OR game_id NOT IN (%s))" % ",".join("?" * len(keep))
+    con.execute(sql, args + tuple(keep))
+
+
+def store_props(con, rows: list, season: int, week: int, now: Optional[datetime] = None) -> int:
+    """Replace this week's props for games that have not started; started games keep their rows."""
+    where, args = "season=? AND week=?", (season, week)
+    old = {r[0] for r in con.execute(f"SELECT DISTINCT game_id FROM props WHERE {where}", args)}
+    started = _started_games(con, old, {r[3] for r in rows}, now)
+    rows = [r for r in rows if r[3] not in started]
+    with con:
+        _delete_unstarted(con, "props", where, args, started)
+        con.executemany(
+            "INSERT INTO props (fetched_at, season, week, game_id, player_id, raw_name, team, market,"
+            " book, line, over_price, under_price) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    return len(rows)
+
+
+def store_game_lines(con, rows: list, totals: list, season: int, week: int,
+                     now: Optional[datetime] = None) -> int:
+    """Same per-game rule for game_lines and team_totals."""
+    where, args = "game_id LIKE ?", (f"{season}_{week:02d}_%",)
+    new = {r[0] for r in rows}
+    with con:
+        for table, trows in (("game_lines", rows), ("team_totals", totals)):
+            old = {r[0] for r in con.execute(f"SELECT DISTINCT game_id FROM {table} WHERE {where}", args)}
+            started = _started_games(con, old, new, now)
+            _delete_unstarted(con, table, where, args, started)
+            trows = [r for r in trows if r[0] not in started]
+            if table == "game_lines":
+                con.executemany(
+                    "INSERT INTO game_lines (game_id, book, fetched_at, spread_home, spread_home_price,"
+                    " spread_away_price, total, over_price, under_price, home_ml, away_ml)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?)", trows)
+            else:
+                con.executemany(
+                    "INSERT INTO team_totals (game_id, team, book, fetched_at, line, over_price, under_price)"
+                    " VALUES (?,?,?,?,?,?,?)", trows)
+            if table == "game_lines":
+                n = len(trows)
+    return n
+
+
+def fetch_props(con, season: int, week: int, now: Optional[datetime] = None) -> int:
     html = _get(PROPS_URL, f"pp_w{week}.html")
     rows = parse_props(html, season, week, _now())
     if not rows:
         return 0
-    with con:
-        con.execute("DELETE FROM props WHERE season=? AND week=?", (season, week))
-        con.executemany("INSERT INTO props VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-    return len(rows)
+    return store_props(con, rows, season, week, now)
 
 
-def fetch_game_lines(con, season: int, week: int) -> int:
+def fetch_game_lines(con, season: int, week: int, now: Optional[datetime] = None) -> int:
     _get(GAMES_URL, f"games_w{week}.json", week=week)
     data = json.loads((RAW / f"games_w{week}.json").read_text())
     rows = parse_game_lines(data, season, week, _now())
     if not rows:
         return 0
-    with con:
-        con.execute("DELETE FROM game_lines WHERE game_id LIKE ?", (f"{season}_{week:02d}_%",))
-        con.executemany("INSERT INTO game_lines VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
-        tt = parse_team_totals(data, season, week, rows[0][2])
-        con.execute("DELETE FROM team_totals WHERE game_id LIKE ?", (f"{season}_{week:02d}_%",))
-        con.executemany("INSERT INTO team_totals VALUES (?,?,?,?,?,?,?)", tt)
-    return len(rows)
+    tt = parse_team_totals(data, season, week, rows[0][2])
+    return store_game_lines(con, rows, tt, season, week, now)
 
 
 def main():
