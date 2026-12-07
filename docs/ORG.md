@@ -11,3 +11,9 @@
 | QA Analyst | Haiku | `tests/test_e2e_*.py`, `docs/QA_REPORT.md` |
 
 Department heads are added once Phase 1 is stable. Backtesting starts after the first slate is played.
+
+## Hiring policy
+New departments are created whenever a task fits a new specialty better than an existing role
+(owner-approved). Each new role gets: a file-ownership line in the table above, a model (Haiku for
+checks, Sonnet for engineering, Opus only for modeling/reasoning-heavy work), and a role file in
+`.claude/agents/`. Existing roles may run on a cheaper model for mechanical tasks.
