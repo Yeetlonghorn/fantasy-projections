@@ -49,11 +49,26 @@ $("csv").onclick=async()=>{
 };
 function show(j){
   $("expo").innerHTML=j.exposure.map(e=>`<tr><td class="l"><span class="pos ${e.position}">${e.position}</span> ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
-  $("cards").innerHTML=j.lineups.map((lu,i)=>`<div class="card"><div class="h"><span>#${i+1}</span><span>${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()}</span></div><table>`+
-    lu.players.map(p=>`<tr><td class="mut">${p.slot}</td><td class="l">${esc(p.name)}</td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>").join("");
+  S.lus=j.lineups;S.es=j.exposure_sum;
+  const s=S.es;
+  $("esum").innerHTML=s?`<span title="${esc(TIP)}">Exposure sum — avg ${Math.round(s.avg)}% · min ${Math.round(s.min)}% · max ${Math.round(s.max)}%</span> <label style="margin-left:1em">Sort lineups by <select id="lsort"><option value="proj">Projection</option><option value="exp_hi">Exposure sum high→low</option><option value="exp_lo">Exposure sum low→high</option></select></label>`:"";
+  if($("lsort"))$("lsort").onchange=cards;
+  cards();
+}
+const TIP="Sum of each player's exposure % across all generated lineups. Higher = this lineup shares more players with the rest of the set.";
+function cards(){
+  const avg=S.es?S.es.avg:0,m=$("lsort")?$("lsort").value:"proj";
+  const o=S.lus.map((lu,i)=>({lu,i}));
+  if(m==="exp_hi")o.sort((a,b)=>b.lu.exposure_sum-a.lu.exposure_sum||a.i-b.i);
+  else if(m==="exp_lo")o.sort((a,b)=>a.lu.exposure_sum-b.lu.exposure_sum||a.i-b.i);
+  $("cards").innerHTML=o.map(({lu,i})=>{
+    const d=Math.round(lu.exposure_sum-avg),c=d>0?"#b45309":d<0?"#2563eb":"inherit";
+    const dt=d===0?"±0":(d>0?"+":"−")+Math.abs(d);
+    return `<div class="card"><div class="h"><span style="flex:none">#${i+1}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()} · <span title="${esc(TIP)}">Exp ${Math.round(lu.exposure_sum)}%</span> <span style="color:${c};opacity:.85;font-size:.9em" title="${esc(TIP)}">(${dt} vs avg)</span></span></div><table>`+
+    lu.players.map(p=>`<tr><td class="mut">${p.slot}</td><td class="l">${esc(p.name)}</td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>"}).join("");
 }
 async function loadPool(){
-  S.lock.clear();S.excl.clear();S.exp={};$("cards").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;
+  S.lock.clear();S.excl.clear();S.exp={};$("cards").innerHTML="";$("esum").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;
   if(!S.run||!S.dg){S.pool=[];render();$("err").textContent=S.dg?"No run for this week.":"";return}
   $("err").textContent="";
   const dg=S.dg,run=S.run;

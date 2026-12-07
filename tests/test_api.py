@@ -96,6 +96,19 @@ def test_optimize_exposure(client):
     assert max(e["count"] for e in r["exposure"]) <= 2
 
 
+def test_optimize_exposure_sum(client):
+    r = client.post("/api/optimize", json={**_req(client), "n": 5, "qb_stack": 0}).json()
+    pct = {e["dk_player_id"]: e["pct"] for e in r["exposure"]}
+    sums = []
+    for lu in r["lineups"]:
+        exp = round(sum(pct[p["dk_player_id"]] for p in lu["players"]), 1)
+        assert lu["exposure_sum"] == exp
+        sums.append(exp)
+    s = r["exposure_sum"]
+    assert s["min"] == min(sums) and s["max"] == max(sums)
+    assert abs(s["avg"] - sum(sums) / len(sums)) <= 0.05
+
+
 def test_optimize_csv(client):
     r = client.post("/api/optimize/csv", json={**_req(client), "n": 2})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")

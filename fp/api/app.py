@@ -410,7 +410,13 @@ def pool(run_id: int, draft_group_id: int):
 @app.post("/api/optimize")
 def optimize(req: OptimizeRequest):
     _, lineups = _run_optimize(req)
-    return {"n": len(lineups), "lineups": lineups, "exposure": _exposure(lineups)}
+    exposure = _exposure(lineups)
+    pct = {e["dk_player_id"]: e["pct"] for e in exposure}
+    for lu in lineups:
+        lu["exposure_sum"] = round(sum(pct[p["dk_player_id"]] for p in lu["players"]), 1)
+    sums = [lu["exposure_sum"] for lu in lineups]
+    summary = {"avg": round(sum(sums) / len(sums), 1), "min": min(sums), "max": max(sums)} if sums else None
+    return {"n": len(lineups), "lineups": lineups, "exposure": exposure, "exposure_sum": summary}
 
 
 @app.post("/api/optimize/csv")
