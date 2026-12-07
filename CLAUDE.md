@@ -11,6 +11,8 @@ Stack: Python 3.13, SQLite (`fp/db.py`), FastAPI + plain HTML/JS (`web/`), SciPy
 - Team abbreviations go through `fp.teams.norm_team`; names through `fp.names.search_name`.
 - Keep it simple and working. No new frameworks. Finish with a short report: what works, what doesn't, how to run it.
 - Run `python -m pytest -q` before reporting.
+- SQL INSERTs must name their columns (`INSERT INTO t (a,b) VALUES (?,?)`), so adding a column never breaks them.
+- Code must run on Python 3.9+ (Mac system Python): keep `from __future__ import annotations`, use `Optional[...]` in pydantic models, no backslashes inside f-string braces.
 
 ## Run the week
 `python scripts/run_week.py --season 2026 --week 13` (ingest -> project -> serve).

@@ -163,6 +163,10 @@ CREATE TABLE IF NOT EXISTS projection_runs (
     notes        TEXT
 );
 
+-- Freeze rule: once a game kicks off (games.kickoff_utc <= now), every later run copies that game's
+-- stat_projections and fp_projections rows unchanged from the last run created before kickoff,
+-- and sets fp_projections.frozen_run_id to that run. Ingest keeps started games' props/lines too.
+
 -- Per-stat projections. source = 'market' (from props) or 'model' (usage fill-in).
 CREATE TABLE IF NOT EXISTS stat_projections (
     run_id INTEGER NOT NULL, player_id TEXT NOT NULL, stat TEXT NOT NULL,
@@ -176,6 +180,7 @@ CREATE TABLE IF NOT EXISTS fp_projections (
     name TEXT, position TEXT, team TEXT, opp TEXT, game_id TEXT,
     mean REAL NOT NULL, sd REAL, p10 REAL, p50 REAL, p90 REAL,
     market_share REAL,                     -- fraction of the mean that came from market data (0..1)
+    frozen_run_id INTEGER,                 -- NULL = live; else the pre-kickoff run these numbers were copied from
     PRIMARY KEY (run_id, player_id, scoring)
 );
 """
@@ -200,6 +205,7 @@ _ADDED_COLUMNS = {
         "defense_snaps", "defense_pct",
     ],
     "team_week_stats": ["fg_att", "fg_made", "xp_att", "xp_made", "def_tackles"],
+    "fp_projections": ["frozen_run_id"],
 }
 
 

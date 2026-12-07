@@ -141,7 +141,7 @@ def main():
                 if mean < 0.4:
                     continue
                 share = 0.0 if pos == "DST" else (rng.uniform(0.6, 0.95) if tier < 2 else rng.uniform(0.0, 0.4))
-                con.execute("INSERT INTO fp_projections VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                con.execute("INSERT INTO fp_projections (run_id,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             (run_id, pid, sc, name, pos, team, opp_of[team], gid_of[team], round(mean, 2), round(sd, 2),
                              round(max(0, mean - 1.28 * sd), 2), round(mean - 0.1 * sd, 2), round(mean + 1.4 * sd, 2),
                              round(share, 2)))

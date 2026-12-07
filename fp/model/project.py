@@ -274,7 +274,7 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, notes_extra
         run_id = cur.lastrowid
         con.executemany("INSERT OR REPLACE INTO stat_projections VALUES (?,?,?,?,?,?,?)",
                         [(run_id, *r) for r in stat_rows])
-        con.executemany("INSERT OR REPLACE INTO fp_projections VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        con.executemany("INSERT OR REPLACE INTO fp_projections (run_id,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         [(run_id, *r) for r in fp_rows])
     log.info("run %s: %s", run_id, head)
     return run_id
