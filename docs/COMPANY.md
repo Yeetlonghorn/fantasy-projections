@@ -66,7 +66,7 @@ agents do not remember past sessions, so anything that must last is written down
 
 ## Company-wide standards
 - **Evidence first** (Projections, DFS, League): claims come with numbers, ranges and sample sizes; predictions are saved before kickoff and scored after; results from fewer than ~8–10 slates are labeled "not proven yet".
-- **Respect data sources**: no bypassing blocks, logins or paywalls. When a site blocks automation, the Owner downloads the file and we import it.
+- **Respect data sources**: see ADR 0006.
 - Code rules live in `CLAUDE.md`.
 
 ## Budget rules (Penny)
@@ -76,18 +76,5 @@ agents do not remember past sessions, so anything that must last is written down
 - One session per big project, worked in continuous stretches; new session for unrelated work.
 - Log each subagent's tokens in `docs/TOKEN_LOG.md`.
 
-## Roadmap (Owner sets order)
-Approved for the Thursday build kickoff:
-- Product: saved settings (browser local storage) + "Reset to original" button.
-- League: ESPN + Sleeper sync, start/sit, waivers, trades, matchup win probability.
-- DFS: field-simulation ownership, ownership CSV import, weekly accuracy tracking, cash/GPP win rate and EV.
-- NBA: data, projections, DK optimizer.
-Later list: season-long and ROS projections, DL IDP, Showdown, correlation in sims.
-
-## Decision log
-- 2026-12: DraftKings blocks automated salary downloads (403). Decision: no workaround; Owner imports DK salary CSV.
-- 2026-12: Directors are CEO hats, workers are subagents (token savings).
-- 2026-12: DFS team is evidence-first; no strategy (stacking, fades) is on by default without a backtest.
-- 2026-12: Settings saved in browser local storage, not cookies (same result, nothing sent to the server).
-- 2026-12: League team does league sync; site login is an optional simple password (site is already private via Tailscale).
-- 2026-12: Ownership calibration uses free actual-ownership sources (own DK contests, STAT-API free tiers); trust settings after ~8–10 main slates.
+## Roadmap and decisions
+What's built and next: `docs/backlog.md`. Why: `docs/adr/`.

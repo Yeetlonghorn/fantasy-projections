@@ -1,19 +1,23 @@
 # fantasy-projections
 
-Personal NFL fantasy projections site. Market-based: betting odds are the foundation, a usage model fills gaps.
-Stack: Python 3.13, SQLite (`fp/db.py`), FastAPI + plain HTML/JS (`web/`), SciPy `milp` (HiGHS) for optimization.
+Personal fantasy site for one Owner: market-based NFL projections (NBA next) and a DraftKings optimizer.
+Terms: `GLOSSARY.md`. Why things are the way they are: `docs/adr/`. What's built and next: `docs/backlog.md`.
+How the agent company works (roles, teams, budget): `docs/COMPANY.md`; your team's playbook and status: `docs/depts/`.
 
-## Company rules (all agents)
-- `fp/db.py`, `fp/markets.py`, `fp/teams.py`, `fp/names.py` are shared contracts. Do not change them; ask the CEO.
-- Read `docs/COMPANY.md` and your team file in `docs/depts/`. Only edit the files your team owns. Add tests under `tests/` named after your module.
-- Every network fetch: timeout 30s, `User-Agent: Mozilla/5.0`, save raw responses under `data/raw/` for debugging.
-- Ingest functions are idempotent: re-running for the same week replaces that week's rows, never duplicates.
-- Team abbreviations go through `fp.teams.norm_team`; names through `fp.names.search_name`.
-- Keep it simple and working. No new frameworks. Finish with a short report: what works, what doesn't, how to run it.
-- Before finishing, update the Status section of your team file in `docs/depts/`.
-- Run `python -m pytest -q` before reporting.
-- SQL INSERTs must name their columns (`INSERT INTO t (a,b) VALUES (?,?)`), so adding a column never breaks them.
-- Code must run on Python 3.9+ (Mac system Python): keep `from __future__ import annotations`, use `Optional[...]` in pydantic models, no backslashes inside f-string braces.
+## Run and test
+- Serve with live data: `python scripts/run_week.py --serve` (week auto-detected from Sleeper).
+- Offline demo data: `python scripts/seed_demo.py`.
+- Tests: `python -m pytest -q`, and again on Python 3.9 (`uv venv -p 3.9 <dir>` then install `requirements.txt`). The Owner's Mac runs system Python 3.9.
+- UI changes: screenshot the page with Playwright before reporting.
 
-## Run the week
-`python scripts/run_week.py --season 2026 --week 13` (ingest -> project -> serve).
+## Always-true rules
+- `main` is what the Owner's launchers (`start.command`, `start.bat`) pull on every start: push only tested code there. Unreviewed work goes to the `wip` branch.
+- Python 3.9+: `from __future__ import annotations` in every module, `Optional[...]`/`List[...]` in pydantic models, no backslashes inside f-string braces.
+- SQL INSERTs name their columns; new columns go in `fp/db.py` `_ADDED_COLUMNS` so old databases migrate.
+- Shared contracts (`fp/db.py`, `fp/markets.py`, `fp/teams.py`, `fp/names.py`) change only through the CEO.
+- Network fetches: 30s timeout, `User-Agent: Mozilla/5.0`, raw response saved under `data/raw/`. Ingest is idempotent per week.
+- Teams through `fp.teams.norm_team`, names through `fp.names.search_name`.
+- When a site blocks automated access, respect the block and offer a manual file import instead (ADR 0006).
+- API change: bump `fp/pipeline.py` `VERSION` and `PAGE_VERSION` in `web/refresh.js` together; the page warns when the server is older.
+- Plain HTML/JS front end, no new frameworks. Keep it simple and working.
+- Before finishing: run the tests, update your team file's Status in `docs/depts/`, and report what works, what doesn't, how to run it.

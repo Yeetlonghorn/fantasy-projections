@@ -1,0 +1,97 @@
+# Glossary
+
+Fantasy projections and DFS for one Owner, built and run by an AI agent company.
+
+## Projections
+
+**Market-based projection**:
+A player's expected stats derived first from betting prices; a model fills only what the markets don't price.
+_Avoid_: odds projection, Vegas projection
+
+**De-vig**:
+Removing the bookmaker's margin from a pair of prices to get fair probabilities.
+_Avoid_: no-vig, juice removal
+
+**Sharp book**:
+A sportsbook whose prices are most accurate (Circa); weighted higher in the consensus.
+
+**Consensus**:
+The weighted average of all books' de-vigged estimates for one player stat.
+
+**Team total**:
+A book's line on one team's points; the source of a team's implied points and volume.
+_Avoid_: implied total (use "implied points" for the derived number)
+
+**Usage fill**:
+Model-projected stats for players or stats with no props, scaled so a team's totals add up.
+
+**Market share**:
+The fraction of a player's projected points that came from market data (0–1).
+
+**Run**:
+One execution of the projection engine for a season-week; every projection belongs to a run.
+
+**Freeze**:
+Once a game kicks off, its players' projections stop changing; later runs copy them from the last run before kickoff (the *frozen run*).
+
+**Game window**:
+A kickoff group used to filter views: TNF, Fri, Sat, Sun morning, Sun early, Sun late, SNF, MNF.
+
+## DFS
+
+**Slate**:
+A set of games DraftKings offers contests on (Main, Primetime SNF–MNF, etc.); identified by a *draft group*.
+_Avoid_: contest (a contest is one tournament on a slate)
+
+**Cash / GPP**:
+Cash: ~half the field wins a flat prize. GPP: a large tournament with top-heavy payouts.
+_Avoid_: tournament (say GPP), 50/50 (a kind of cash)
+
+**Rake**:
+DraftKings' fee taken from every contest; an edge must beat it to be +EV.
+
+**Exposure**:
+The share of the Owner's generated lineups that contain a player.
+
+**Exposure sum**:
+For one lineup, the sum of its players' exposures within the generated set: how much it overlaps the rest of the set.
+_Avoid_: lineup ownership (that's cumulative ownership)
+
+**Ownership**:
+The share of the whole contest field that drafts a player. *Projected* comes from the field simulation; *actual* is DraftKings' "% Drafted" after lock.
+_Avoid_: exposure (that's our own lineups)
+
+**Cumulative ownership**:
+The sum of a lineup's players' ownership; measures how chalky the lineup is.
+
+**Field simulation**:
+Generating many lineups with player projections redrawn from their ranges to imitate the contest field; the source of projected ownership.
+
+**Chalk / Leverage**:
+Chalk: heavily owned players. Leverage: being underweight chalk or overweight low-owned players where the math says it pays.
+
+**Stack / Bring-back**:
+Stack: a QB with his own receivers. Bring-back: a player from the opposing team in the same lineup. Both are optional settings.
+
+**Not proven yet**:
+Label for any edge or calibration measured on fewer than ~8–10 slates.
+
+**Out-of-sample**:
+Judging a strategy on slates it was not tuned on.
+
+## Company
+
+**Owner**:
+The user: approves features, priorities, releases and hires.
+
+**CEO**:
+Claude in the main conversation; plans, specs, assigns and reports.
+
+**Director**:
+A team lead role the CEO plays itself (a *hat*), not a separate agent.
+
+**Worker**:
+A subagent started for one task from a written brief; it has no memory of the conversation and ends when done.
+
+**Team file**:
+`docs/depts/<team>.md`: a team's playbook and current Status, the memory that outlives sessions.

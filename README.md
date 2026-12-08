@@ -36,4 +36,4 @@ DraftKings: Lineups → Upload Lineups (CSV) for your contest.
    fills players and stats without props, so each team's totals add up.
 4. 5,000 simulations per player give floor / median / ceiling and DK bonuses.
 
-See `docs/ORG.md` for the agent team structure and `docs/QA_REPORT.md` for the latest audit.
+See `docs/COMPANY.md` for the agent company, `docs/backlog.md` for what's next, and `docs/QA_REPORT.md` for the latest audit.
