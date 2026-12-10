@@ -44,9 +44,11 @@ POINTS_CLIP = (0.85, 1.15)
 
 
 def implied_minutes(means: Dict[str, float], rates: Optional[Dict[str, float]],
-                    recent: Optional[float]) -> Tuple[Optional[float], float]:
+                    recent: Optional[float],
+                    base_weight: Optional[Dict[str, float]] = None) -> Tuple[Optional[float], float]:
     """(implied minutes, total weight W) from single-stat market means; (None, 0) when no propped stat has a
-    positive rate."""
+    positive rate. base_weight: per-stat weights replacing BASE_WEIGHT (None = BASE_WEIGHT)."""
+    bw = BASE_WEIGHT if base_weight is None else base_weight
     if not rates:
         return None, 0.0
     num = den = 0.0
@@ -56,7 +58,7 @@ def implied_minutes(means: Dict[str, float], rates: Optional[Dict[str, float]],
             continue
         im = min(max(mean / r, 0.0), MAX_MINUTES)
         e = r * (recent if recent is not None else DEFAULT_RECENT)
-        w = BASE_WEIGHT.get(stat, 0.0) * e / (e + 1.0)
+        w = bw.get(stat, 0.0) * e / (e + 1.0)
         num += w * im
         den += w
     if den <= 0:

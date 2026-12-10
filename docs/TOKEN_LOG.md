@@ -64,3 +64,10 @@
 | 2026-12-10 | Lint (QA) | #13 diff vs CLAUDE.md | Haiku | 40k |
 | 2026-12-10 | Probe (QA) | #13 tests 3.13/3.9, real-backend screenshots, live-copy CLI | Haiku | 51k |
 | 2026-12-10 | /code-review | #13 diff review | (skill) | 71k |
+| 2026-12-10 | Euler (Projections) | #14 independent review of the re-run and tuning method (before build) | Opus | 47k |
+| 2026-12-10 | Dime (Projections) | #14 compute_run refactor, re-run variants, compare(), API tests, review fixes | Sonnet | 115k |
+| 2026-12-10 | Dime (Projections) | #14 rates-only season-weight tuning module + API tests, review fix | Sonnet | 73k |
+| 2026-12-10 | Pixel (Product) | #14 Backtest page: re-run and tuning sections, screenshots, review fixes (cut off once by the usage limit, resumed) | Sonnet | 69k |
+| 2026-12-10 | Lint (QA) | #14 diff vs CLAUDE.md (first run cut off by the usage limit, re-run) | Haiku | 44k |
+| 2026-12-10 | /code-review | #14 diff review (first run cut off by the usage limit, re-run) | (skill) | 108k |
+| 2026-12-10 | Probe (QA) | #14 tests 3.13/3.9, real-backend screenshot, data sanity | Haiku | ~40k |

@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover
 from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
-VERSION = 14  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 15  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}
@@ -138,7 +138,7 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
 # Rough share of NBA refresh time per step (progress percentage).
 _NBA_WEIGHTS = {"sleeper nba players": 3, "espn nba schedule": 7, "espn nba box scores": 10,
                 "dk nba salaries": 4, "rotowire nba odds": 6, "rotowire nba lineups": 2,
-                "nba projections": 4, "nba backtest": 2}
+                "nba projections": 4, "nba backtest": 2, "nba re-runs": 3, "nba tuning": 2}
 
 # Daily box-score ingest looks this many days back for final games without a box score; older history
 # comes from the backfill (python -m fp.ingest.nba_backfill).
@@ -152,6 +152,21 @@ def _nba_box_scores(con, game_day: str) -> int:
         return nba_espn.fetch_box_scores(con, since)
     finally:
         nba_espn.match_espn_players(con)  # players loaded this refresh may match older unmatched rows
+
+
+NBA_TUNING_EVERY_H = 20  # rates-only season-weight tuning on box-score history (#14): at most once a day
+
+
+def _nba_tuning(con) -> str:
+    """Re-run the rates-only tuning when the latest is older than NBA_TUNING_EVERY_H hours (evidence only)."""
+    from fp.model import nba_tuning
+    last = nba_tuning.latest(con).get("tuned_at")
+    if last:
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(last.replace("Z", "+00:00"))
+        if age < timedelta(hours=NBA_TUNING_EVERY_H):
+            return "fresh (" + last + ")"
+    nba_tuning.tune(con)
+    return "tuned"
 
 
 def run_nba(game_day: str | None = None, *, log=print) -> int | None:
@@ -208,6 +223,9 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
                 log(f"[note] RotoWire's odds are for {', '.join(slate)}, not game day {game_day}")
             step("rotowire nba lineups", nba_lineups.fetch, con, game_day)
             run_id = step("nba projections", nba_project.build_market_run, con, game_day)
+            # after the live run so it never waits: re-runs of newly scored days (~30 s a day, once)
+            step("nba re-runs", nba_backtest.rerun_recent, con, today_et())
+            step("nba tuning", _nba_tuning, con)
         finally:
             con.close()
         log(f"NBA game day {game_day}: " + (f"run {run_id}" if run_id else "no players with props yet"))

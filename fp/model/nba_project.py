@@ -123,14 +123,28 @@ def _freeze_sources(con: sqlite3.Connection, game_day: str, now: dt.datetime):
     return frozen, live
 
 
-def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetime] = None) -> Optional[int]:
-    """Write one projection run for the game day (props + implied minutes + team fill, simulated, started games
-    frozen); returns run_id, or None (nothing written) when no player on a playing team gets a projection."""
+def _aware(now: Optional[dt.datetime]) -> dt.datetime:
     now = now or dt.datetime.now(dt.timezone.utc)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=dt.timezone.utc)
-    frozen, live_started = _freeze_sources(con, game_day, now)
-    cons = nba_props.consensus(con, game_day)
+    return now if now.tzinfo else now.replace(tzinfo=dt.timezone.utc)
+
+
+def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetime] = None,
+                settings: Optional[dict] = None, options: Optional[dict] = None, snapshot: Optional[dict] = None,
+                cons: Optional[dict] = None, freeze: bool = True) -> Optional[dict]:
+    """Everything build_market_run does except the writes -> {fp_rows, stat_rows, team_rows, frozen, notes,
+    settings} (rows are the tuples build_market_run inserts), or None when nothing would be written.
+    settings: None = the stored NBA settings. options: {"implied_weights": {stat: weight}} replaces
+    nba_minutes.BASE_WEIGHT. cons: a precomputed nba_props.consensus (re-runs reuse it). freeze False: no frozen
+    copies, every game is computed fresh. snapshot {player_id: {team, status, status_source, starter}} replaces
+    the day's status lookup and (for those players) the team: a re-run of an earlier run's inputs."""
+    now = _aware(now)
+    options = options or {}
+    if freeze:
+        frozen, live_started = _freeze_sources(con, game_day, now)
+    else:
+        frozen, live_started = {}, []
+    if cons is None:
+        cons = nba_props.consensus(con, game_day)
     single: Dict[str, dict] = {}   # player_id -> {stat: consensus}
     combos: Dict[str, dict] = {}   # player_id -> {combo: consensus}
     for (pid, market), c in cons.items():
@@ -149,13 +163,23 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
 
     info = {}
     for r in con.execute("SELECT player_id, full_name, position, team FROM players"):
+        r = dict(r)
+        if snapshot is not None and r["player_id"] in snapshot:
+            r["team"] = snapshot[r["player_id"]].get("team")
+            if snapshot[r["player_id"]].get("position") is not None:
+                r["position"] = snapshot[r["player_id"]]["position"]
         if r["team"] in team_game:
             info[r["player_id"]] = r
-    st = nba_status.day_status(con, game_day)
+    if snapshot is None:
+        st = nba_status.day_status(con, game_day)
+    else:
+        st = {pid: {"status": s.get("status"), "source": s.get("status_source"), "starter": s.get("starter")}
+              for pid, s in snapshot.items()}
     pulled = nba_status.pulled_props(con, game_day)
     out_set = {pid for pid in info if nba_status.is_out(st.get(pid))}
     prop_ids = sorted(p for p in single if p in info and p not in out_set)
-    settings = nba_db.get_settings(con)
+    if settings is None:
+        settings = nba_db.get_settings(con)
 
     # Team-recent minutes of everyone on a playing team (prop, fill and OUT players alike), per playing team.
     team_recent: Dict[str, Dict[str, float]] = {}   # team -> {player_id: R_team}
@@ -215,7 +239,8 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
         hist = (rates.get(pid) or {}).get("history_minutes") or 0.0
         r_recent = recent.get(pid)
         means = {s: c["mean"] for s, c in single[pid].items()}
-        implied, weight = nba_minutes.implied_minutes(means, rate, r_recent)
+        implied, weight = nba_minutes.implied_minutes(means, rate, r_recent,
+                                                       options.get("implied_weights"))
         minutes = nba_minutes.projected_minutes(implied, weight, r_recent, hist)
         if implied is None:
             source = "recent" if minutes is not None else None
@@ -328,6 +353,19 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
         notes += "; frozen: " + ", ".join("%s (from run %d)" % (g, r) for g, r in sorted(frozen.items()))
     if live_started:
         notes += "; started without a pre-tip run (projected live): " + ", ".join(sorted(live_started))
+    return {"fp_rows": fp_rows, "stat_rows": stat_rows, "team_rows": team_rows, "frozen": frozen, "notes": notes,
+            "settings": settings}
+
+
+def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetime] = None) -> Optional[int]:
+    """Write one projection run for the game day (props + implied minutes + team fill, simulated, started games
+    frozen); returns run_id, or None (nothing written) when no player on a playing team gets a projection."""
+    now = _aware(now)
+    res = compute_run(con, game_day, now)
+    if res is None:
+        return None
+    fp_rows, stat_rows, team_rows = res["fp_rows"], res["stat_rows"], res["team_rows"]
+    frozen, notes, settings = res["frozen"], res["notes"], res["settings"]
     from fp import pipeline  # here: pipeline imports this module
     created = now.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with con:

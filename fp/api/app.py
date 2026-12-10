@@ -485,9 +485,35 @@ def nba_backtest(variant: str = "live", game_day: Optional[str] = None):
     Read-only (scoring runs in the NBA refresh). With game_day, also that day's per-player rows.
     Shape: fp.model.nba_backtest.summary."""
     from fp.model import nba_backtest
+    if variant not in nba_backtest.VARIANTS:
+        raise HTTPException(400, "unknown backtest variant: %s" % variant)
     con = nba_db.connect()
     try:
         return nba_backtest.summary(con, variant, game_day)
+    finally:
+        con.close()
+
+
+@app.get("/api/nba/backtest/compare")
+def nba_backtest_compare():
+    """Re-run variants (#14) vs 'live', paired on the same game days and players. Read-only (re-runs happen in
+    the NBA refresh). Shape: fp.model.nba_backtest.compare."""
+    from fp.model import nba_backtest
+    con = nba_db.connect()
+    try:
+        return nba_backtest.compare(con)
+    finally:
+        con.close()
+
+
+@app.get("/api/nba/backtest/tuning")
+def nba_backtest_tuning():
+    """Latest rates-only season-weight tuning on box-score history (#14), or {"tuned_at": null} before the first.
+    Read-only. Shape: fp.model.nba_tuning.latest."""
+    from fp.model import nba_tuning
+    con = nba_db.connect()
+    try:
+        return nba_tuning.latest(con)
     finally:
         con.close()
 

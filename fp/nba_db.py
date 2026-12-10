@@ -257,8 +257,9 @@ CREATE TABLE IF NOT EXISTS fp_projections (
 );
 
 -- Daily backtest (#13): finished game days scored against box scores. variant 'live' = the frozen pre-tip
--- projections (for each final game, the latest run of the day created before its tip with rows for it); #14 adds
--- re-run variants. One row per player: projected rows of the source run plus players who played without a
+-- projections (for each final game, the latest run of the day created before its tip with rows for it); other
+-- variants (#14) are re-runs of the same source runs under other settings (fp.model.nba_backtest.VARIANTS), never
+-- written as projection runs; their run_id = the source run. One row per player: projected rows of the source run plus players who played without a
 -- projection (proj_* NULL). act_minutes/act_dk = 0 for a projected player who did not play or has no box row.
 -- p10/p50/p90 = Floor/Median/Ceiling of the scored projection (NULL in runs before the #8 simulation).
 -- resolved: 'id' (box row matched by player_id) | 'name' (unmatched box row found by search_name + team) |
@@ -297,6 +298,16 @@ CREATE TABLE IF NOT EXISTS backtest_days (
     games_pending INTEGER NOT NULL,         -- games not final yet / box score not stored
     metrics      TEXT NOT NULL,             -- JSON, see fp/model/nba_backtest.py
     PRIMARY KEY (game_day, variant)
+);
+
+-- Rates-only tuning on box-score history (#14): one row per tuning run and kind ('season_weights'). Evidence only:
+-- the live settings never change from it. params/results: JSON, see fp/model/nba_tuning.py.
+CREATE TABLE IF NOT EXISTS backtest_tuning (
+    kind         TEXT NOT NULL,
+    tuned_at     TEXT NOT NULL,             -- UTC 'YYYY-MM-DDTHH:MM:SSZ'
+    params       TEXT NOT NULL,
+    results      TEXT NOT NULL,
+    PRIMARY KEY (kind, tuned_at)
 );
 """
 

@@ -243,7 +243,7 @@ def test_unknown_variant_is_an_error_to_score_and_empty_to_read(nba, client):
     from fp.model import nba_backtest
     with pytest.raises(ValueError):
         nba_backtest.score_day(nba, DAY, "nope", now=NOW)
-    assert get(client, variant="nope")["days_scored"] == 0
+    assert client.get("/api/nba/backtest", params={"variant": "nope"}).status_code == 400   # #14: unknown -> 400
 
 
 def test_score_recent_scores_new_days_and_the_last_three(nba):
@@ -322,7 +322,7 @@ def test_the_nba_refresh_scores_past_days(nba, client, monkeypatch):
     _no_nba_network(monkeypatch)
     monkeypatch.setattr(pipeline, "today_et", lambda: "2026-12-10")
     assert pipeline.run_nba(log=lambda *a: None) == 7
-    assert [r["game_day"] for r in nba.execute("SELECT game_day FROM backtest_days")] == [DAY]
+    assert [r["game_day"] for r in nba.execute("SELECT game_day FROM backtest_days WHERE variant='live'")] == [DAY]
     assert get(client)["days_scored"] == 1
 
 

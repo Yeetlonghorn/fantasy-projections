@@ -121,7 +121,7 @@
       (d.proven ? "" : " Fewer than " + (d.proven_days || 10) + " game days is too few to judge the projections: treat these numbers as not proven yet.") + '</p>';
     if (!d.days_scored) {
       h += '<div class="msg">No game day scored yet. A game day is scored after its games are final and the next refresh loads the box scores. Market data (and so frozen projections) only exists from 2026-12-10 on, so the first scored day is 2026-12-10.</div>';
-      root.innerHTML = h; return;
+      root.innerHTML = h; extras(); return;
     }
     h += '<h3 style="margin-top:0">Overall, all ' + d.days_scored + ' scored days pooled</h3>';
     h += overall(d);
@@ -130,6 +130,108 @@
     h += daysTable(d.days || []);
     root.innerHTML = h;
     root.querySelectorAll("#days tbody tr").forEach(tr => tr.onclick = () => openDay(tr.dataset.day, tr));
+    extras();
+  }
+
+  // ---- other settings re-run (compare) and season weights (tuning) ----
+  const sgz = v => num(v) && Math.abs(v) < 0.05 ? "0.0" : sg(v);
+  const sgb = v => num(v) && Math.abs(v) < 0.05 ? "0.0" : sg(v);
+  const sg2 = v => num(v) ? (v > 0 ? "+" : v < 0 ? "-" : "") + Math.abs(v).toFixed(2) : "-";
+  const f2 = v => num(v) ? Number(v).toFixed(2) : "-";
+  const dash = v => v == null || v === "" ? "-" : esc(v);
+  const arrow = (a, b, fmt) => fmt(a) + " &rarr; " + fmt(b);
+  const dcls = v => num(v) ? (v < 0 ? "good" : v > 0 ? "bad" : "") : "";
+  function section(id, title) {
+    const d = document.createElement("div");
+    d.id = id; d.className = "bsec";
+    d.innerHTML = '<h2>' + title + '</h2><div class="mut">Loading...</div>';
+    root.appendChild(d);
+    return d;
+  }
+  function extras() {
+    const c = section("compare", "Other settings, re-run");
+    get("/api/nba/backtest/compare").then(d => renderCompare(c, d)).catch(() => {
+      c.innerHTML = '<h2>Other settings, re-run</h2><div class="msg">Could not load the re-runs (server older or offline).</div>';
+    });
+    const t = section("tuning", "Season weights on past box scores");
+    get("/api/nba/backtest/tuning").then(d => renderTuning(t, d)).catch(() => {
+      t.innerHTML = '<h2>Season weights on past box scores</h2><div class="msg">Could not load the season weights (server older or offline).</div>';
+    });
+  }
+  function renderCompare(el, d) {
+    const vs = (d.variants || []);
+    let h = '<h2>Other settings, re-run</h2>';
+    if (!vs.some(v => v.days_scored > 0)) {
+      el.innerHTML = h + '<div class="msg">No re-runs yet. They start the morning after the first scored game day.</div>'; return;
+    }
+    h += '<p class="explain">Past game days re-run with the same stored props and injury news but one setting changed, compared player by player with a re-run under the site\'s own settings. Lower error is better. The site\'s settings never change on their own.</p>';
+    const rep = d.reproduction || {}, days = rep.days || [];
+    const bad = days.filter(x => x.mismatch_vs_live > 0).map(x => x.game_day);
+    const lost = days.reduce((a, x) => a + (x.not_reproducible_games || 0), 0);
+    let line;
+    if (!rep.total_mismatch && days.length) line = "Check: the re-run matches what the site showed on every scored day.";
+    else line = "Check: " + (rep.total_mismatch || 0) + " player rows differ from what the site showed (days: " + (bad.join(", ") || "-") + ").";
+    if (lost > 0) line += " " + lost + " games left out: what the site had before tip changed later (odds updated, or box scores stored after the run).";
+    h += '<p class="mut small">' + esc(line) + '</p>';
+    h += '<div class="scroll"><table id="cmp"><thead><tr><th class="l">Variant</th><th>Days</th><th>Players</th><th>DK error (same settings &rarr; this)</th><th>Difference</th><th>Days better</th><th>Minutes error</th><th>Floor-Ceiling</th><th class="l">Proven?</th></tr></thead><tbody>';
+    vs.forEach((v, i) => {
+      const p = v.paired || {};
+      const band = p.diff_band ? " (range " + sgb(p.diff_band[0]) + " to " + sgb(p.diff_band[1]) + ")" : "";
+      h += '<tr data-i="' + i + '" class="clk"><td class="l">' + esc(v.label || v.variant) + '</td><td>' + (v.days_scored == null ? "-" : v.days_scored) + '</td><td>' + (p.n == null ? "-" : p.n) +
+        '</td><td>' + arrow(p.dk_mae_base, p.dk_mae_variant, f1) + '</td><td class="' + dcls(p.dk_mae_diff) + '">' + sgz(p.dk_mae_diff) + esc(band) +
+        '</td><td>' + (p.days_better == null ? "-" : p.days_better) + ' of ' + (v.days_scored == null ? "-" : v.days_scored) +
+        '</td><td>' + arrow(p.minutes_mae_base, p.minutes_mae_variant, f1) + '</td><td>' + arrow(p.coverage_base, p.coverage_variant, pc) +
+        '</td><td class="l">' + (v.label_proven ? '<span class="banner small-banner">' + esc(v.label_proven) + '</span>' : "proven") + '</td></tr>';
+    });
+    el.innerHTML = h + '</tbody></table></div>';
+    el.querySelectorAll("#cmp tbody tr.clk").forEach(tr => tr.onclick = () => {
+      const nx = tr.nextElementSibling;
+      if (nx && nx.classList.contains("sub")) { nx.remove(); return; }
+      const v = vs[+tr.dataset.i];
+      let s = '<tr class="sub"><td colspan="9"><table class="subt"><thead><tr><th class="l">Game day</th><th>Players</th><th>DK error (same &rarr; this)</th><th>Difference</th></tr></thead><tbody>';
+      (v.days || []).forEach(x => {
+        s += '<tr><td class="l">' + esc(x.game_day) + '</td><td>' + (x.n == null ? "-" : x.n) + '</td><td>' + arrow(x.dk_mae_base, x.dk_mae_variant, f1) +
+          '</td><td class="' + dcls(x.dk_mae_diff) + '">' + sgz(x.dk_mae_diff) + '</td></tr>';
+      });
+      tr.insertAdjacentHTML("afterend", s + '</tbody></table></td></tr>');
+    });
+  }
+  function renderTuning(el, d) {
+    let h = '<h2>Season weights on past box scores</h2>';
+    const r = d && d.results;
+    if (!d || !d.tuned_at || !r) { el.innerHTML = h + '<div class="msg">Not run yet. It runs once a day with the NBA refresh.</div>'; return; }
+    let when = d.tuned_at;
+    const dt = new Date(String(d.tuned_at).indexOf("T") < 0 && String(d.tuned_at).indexOf("Z") < 0 ? String(d.tuned_at).replace(" ", "T") + "Z" : d.tuned_at);
+    if (!isNaN(dt)) when = dt.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    h += '<p class="mut">Updated ' + esc(when) + ' &middot; ' + dash(r.rows) + ' player-games over ' + dash(r.days) + ' game days</p>';
+    if (r.recommendation) h += '<p><b>' + esc(r.recommendation) + '</b></p>';
+    const cands = (r.candidates || []).slice().sort((a, b) => (num(a.dk_mae) ? a.dk_mae : 1e9) - (num(b.dk_mae) ? b.dk_mae : 1e9));
+    const wt = w => Array.isArray(w) ? w.map(x => num(x) ? String(+Number(x).toFixed(2)).replace(/^0\./, ".") : "-").join(" / ") : "-";
+    const dv = (c, k) => c.deviance && num(c.deviance[k]) ? f2(c.deviance[k]) : "-";
+    const body = (showAll) => cands.map((c, i) => {
+      if (!showAll && i >= 8 && !c.current) return "";
+      const p = c.paired || {};
+      const dd = num(p.diff) && Math.abs(p.diff) < 0.1 ? 3 : 2;
+      const sgd = v => (v > 0 ? "+" : v < 0 ? "-" : "") + Math.abs(v).toFixed(dd);
+      const vsc = c.current ? "-" : (num(p.diff) ? sgd(p.diff) + (num(p.se) ? " &plusmn; " + Number(p.se).toFixed(dd) : "") : "-");
+      return '<tr' + (c.name === r.best_mae ? ' class="best"' : "") + '><td class="l">' + wt(c.weights) + (c.current ? " (current)" : "") + '</td><td>' + f2(c.dk_mae) +
+        '</td><td class="' + (c.current ? "" : dcls(p.diff)) + '">' + vsc + '</td><td>' + dv(c, "pts") + '</td><td>' + dv(c, "reb") + '</td><td>' + dv(c, "ast") + '</td></tr>';
+    }).join("");
+    h += '<div class="scroll"><table id="tune"><thead><tr><th class="l">Weights</th><th>DK error</th><th>vs current</th><th>Points deviance</th><th>Rebounds deviance</th><th>Assists deviance</th></tr></thead><tbody id="tunebody"></tbody></table></div>';
+    if (cands.length > 9) h += '<p><a href="#" id="tuneall" class="small">Show all ' + cands.length + '</a></p>';
+    const rn = r.recent_n || [];
+    if (rn.length) {
+      h += '<table id="recent" class="subt"><caption>' + esc(r.recent_label || "Minutes by recent games averaged") + '</caption><thead><tr><th>Games averaged</th><th>Minutes error</th><th>Rows</th></tr></thead><tbody>';
+      rn.forEach(x => { h += '<tr><td>' + dash(x.n) + '</td><td>' + f2(x.minutes_mae) + '</td><td>' + dash(x.rows) + '</td></tr>'; });
+      h += '</tbody></table>';
+    }
+    if ((r.caveats || []).length) h += '<ul class="mut small">' + r.caveats.map(x => '<li>' + esc(x) + '</li>').join("") + '</ul>';
+    el.innerHTML = h;
+    let all = false;
+    const draw = () => { document.getElementById("tunebody").innerHTML = body(all); };
+    draw();
+    const a = document.getElementById("tuneall");
+    if (a) a.onclick = e => { e.preventDefault(); all = !all; a.textContent = all ? "Show fewer" : "Show all " + cands.length; draw(); };
   }
   init();
 })();

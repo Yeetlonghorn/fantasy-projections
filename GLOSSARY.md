@@ -128,7 +128,13 @@ _Avoid_: lock time (DraftKings' term for the slate's first tip-off)
 Label for any edge or calibration measured on fewer than ~8–10 slates. NBA daily backtest: under 10 scored game days.
 
 **Daily backtest (NBA)**:
-Each finished game day scored against its box scores, using only the projections frozen before each game's tip: minutes and DK points error and bias, and how often the actual DK points fell between Floor and Ceiling (coverage, target 80%). Stored per game day and *variant* ('live' = what the site showed; re-runs under other settings come later).
+Each finished game day scored against its box scores, using only the projections frozen before each game's tip: minutes and DK points error and bias, and how often the actual DK points fell between Floor and Ceiling (coverage, target 80%). Stored per game day and *variant* ('live' = what the site showed; other variants are *re-runs*).
+
+**Re-run (NBA backtest variant)**:
+A past game day projected again from what the site had before each tip (kept props and lines, each player's team, status and position as the run saw them, the run's settings) with one setting changed, never shown on the Rankings page. 'rerun' = the same settings: it must equal 'live' (the reproduction check). Other variants are compared player by player with 'rerun', not with 'live'. A game whose odds were updated after the last run before tip, or a run that lacked box scores stored later, is *not reproducible* and left out.
+
+**Season-weight tuning (NBA)**:
+Season weights tried on past box scores alone: each player-game's stats predicted as per-minute rate × the minutes he actually played, rates from games before that day only. Evidence for the Owner; it never changes the settings.
 
 **Skill (vs DK average)**:
 1 − our DK-points error ÷ the error of DraftKings' own average points on the same players. Above 0 = better than that naive baseline.
