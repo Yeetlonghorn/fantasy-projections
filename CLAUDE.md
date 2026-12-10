@@ -22,3 +22,17 @@ How the agent company works (roles, teams, budget): `docs/COMPANY.md`; your team
 - API change: bump `fp/pipeline.py` `VERSION` and `PAGE_VERSION` in `web/refresh.js` together; the page warns when the server is older.
 - Plain HTML/JS front end, no new frameworks. Keep it simple and working.
 - Before finishing: run the tests, update your team file's Status in `docs/depts/`, and report what works, what doesn't, how to run it.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on this repo, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` plus `docs/adr/`. See `docs/agents/domain.md`.
