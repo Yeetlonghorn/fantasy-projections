@@ -32,3 +32,9 @@
 | 2026-12-10 | Pixel (Product) | #9 slates/salaries/import API, slate selector, Salary + Value columns, import button, screenshots, review fixes | Sonnet | 82k |
 | 2026-12-10 | Lint (QA) | #9 diff vs CLAUDE.md | Haiku | 72k |
 | 2026-12-10 | /code-review | #9 diff review | (skill) | 71k |
+| 2026-12-10 | Euler (Projections) | #6 independent review of implied-minutes weighting, blend, 240 fill | Opus | 36k |
+| 2026-12-10 | Dime (Projections) | #6 implied minutes, blend, 240 fill, points scale, API teams, tests | Sonnet | 73k |
+| 2026-12-10 | Pixel (Product) | #6 Minutes = projected, implied-minutes tooltip, team flags, notes, screenshots | Sonnet | 48k |
+| 2026-12-10 | Lint (QA) | #6 diff vs CLAUDE.md | Haiku | 57k |
+| 2026-12-10 | Probe (QA) | #6 tests 3.13/3.9, real-data minutes sanity | Haiku | 41k |
+| 2026-12-10 | /code-review | #6 diff review | (skill) | 66k |

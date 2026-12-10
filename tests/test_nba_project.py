@@ -58,7 +58,9 @@ def test_all_seven_props_is_pure_market(con):
     assert fp["market_share"] == 1.0
     assert fp["scoring"] == "dk" and fp["name"] == "Eps Full" and fp["team"] == "BOS" and fp["opp"] == "NYK"
     assert fp["game_id"] == "2026-12-10_BOS_NYK" and fp["sd"] is None and fp["frozen_run_id"] is None
-    assert fp["minutes"] is None
+    # #6: no history -> league rates; minutes = implied minutes only (no recent minutes to blend)
+    assert fp["minutes"] is not None and fp["minutes"] == pytest.approx(fp["implied_minutes"])
+    assert fp["minutes_source"] == "props-position"
 
 
 def test_pts_only_fills_other_stats(con):
@@ -67,25 +69,30 @@ def test_pts_only_fills_other_stats(con):
     run = nba_project.build_market_run(con, DAY)
     st = stats(con, run, "A")
     assert st["pts"]["source"] == "market"
-    # recent minutes = (30+20)/2 = 25; reb rate = 4/50 per minute -> 2.0; ast = 6/50*25 = 3.0
-    assert st["reb"]["source"] == "fill" and st["reb"]["n_books"] is None
-    assert st["reb"]["mean"] == pytest.approx(2.0)
-    assert st["ast"]["mean"] == pytest.approx(3.0)
-    assert st["stl"]["mean"] == pytest.approx(0.0)
+    # #6: fill stats = per-minute rate x PROJECTED minutes (implied blended with recent 25), not recent minutes.
+    # rates: reb 4/50, ast 6/50 per minute. Implied minutes = 18.5-ish pts / 0.4 per minute, above recent 25.
     fp = con.execute("SELECT * FROM fp_projections WHERE run_id=? AND player_id='A'", (run,)).fetchone()
-    assert fp["minutes"] == pytest.approx(25.0)
-    assert fp["mean"] == pytest.approx(pts_mean + 1.25 * 2.0 + 1.5 * 3.0)
-    want_share = pts_mean / (pts_mean + 1.25 * 2.0 + 1.5 * 3.0)
+    assert fp["recent_minutes"] == pytest.approx(25.0) and fp["minutes_source"] == "props"
+    assert 25.0 < fp["minutes"] <= 48.0
+    assert st["reb"]["source"] == "fill" and st["reb"]["n_books"] is None
+    assert st["reb"]["mean"] == pytest.approx(4 / 50 * fp["minutes"])
+    assert st["ast"]["mean"] == pytest.approx(6 / 50 * fp["minutes"])
+    assert st["stl"]["mean"] == pytest.approx(0.0)
+    assert fp["mean"] == pytest.approx(pts_mean + 1.25 * st["reb"]["mean"] + 1.5 * st["ast"]["mean"])
+    want_share = pts_mean / (pts_mean + 1.25 * st["reb"]["mean"] + 1.5 * st["ast"]["mean"])
     assert fp["market_share"] == pytest.approx(round(want_share, 3))
     assert fp["market_share"] < 1.0
 
 
-def test_props_without_history_only_market_stats(con):
+def test_props_without_history_gets_position_rate_fill(con):
+    # #6: no history -> pooled rates (no SG history here, so the league pool); only pts is market.
     prop(con, "B", "pts", line=10.5)
     run = nba_project.build_market_run(con, DAY)
-    assert set(stats(con, run, "B")) == {"pts"}
+    st = stats(con, run, "B")
+    assert set(st) == set(nba_db.STATS)
+    assert st["pts"]["source"] == "market" and all(st[s]["source"] == "fill" for s in st if s != "pts")
     fp = con.execute("SELECT * FROM fp_projections WHERE run_id=? AND player_id='B'", (run,)).fetchone()
-    assert fp["minutes"] is None and fp["market_share"] == 1.0
+    assert fp["minutes"] > 0 and fp["minutes_source"] == "props-position" and 0 < fp["market_share"] < 1
 
 
 def test_combo_only_unmatched_and_no_game_ignored(con):
@@ -96,16 +103,18 @@ def test_combo_only_unmatched_and_no_game_ignored(con):
     prop(con, "B", "pts_reb", line=15.5)
     run = nba_project.build_market_run(con, DAY)
     ids = {r[0] for r in con.execute("SELECT player_id FROM fp_projections WHERE run_id=?", (run,))}
-    assert ids == {"B"}
+    assert ids == {"B", "A"}  # A has no props but played for NYK recently: a fill player (#6)
     assert "pts_reb" in stats(con, run, "B")
     assert stats(con, run, "B")["pts_reb"]["source"] == "market"
     notes = con.execute("SELECT notes FROM projection_runs WHERE run_id=?", (run,)).fetchone()[0]
-    assert notes.startswith("market-only (#4): 1 players with props, 1 combo-only skipped")
+    assert notes.startswith("implied minutes + 240 fill (#6): 1 with props, 1 filled")
     assert not stats(con, run, "C")
 
 
 def test_no_props_returns_none_and_writes_nothing(con):
     prop(con, None, "pts")
+    con.execute("DELETE FROM box_scores")  # no history -> no fill players either
+    con.commit()
     assert nba_project.build_market_run(con, DAY) is None
     assert con.execute("SELECT COUNT(*) FROM projection_runs").fetchone()[0] == 0
     assert con.execute("SELECT COUNT(*) FROM fp_projections").fetchone()[0] == 0

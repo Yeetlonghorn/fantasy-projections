@@ -85,7 +85,7 @@ def test_nba_projections_empty_until_a_run_exists(client, dbs):
     _seed(dbs[1])
     j = client.get("/api/nba/projections", params={"game_day": "2026-12-10"}).json()
     assert j == {"game_day": "2026-12-10", "run_id": None, "created_at": None, "notes": None, "rows": [],
-                 "unmatched": []}
+                 "unmatched": [], "teams": []}
     assert client.get("/api/nba/projections", params={"game_day": "12/10/2026"}).status_code == 400
 
 

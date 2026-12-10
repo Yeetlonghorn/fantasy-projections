@@ -198,11 +198,26 @@ CREATE TABLE IF NOT EXISTS dk_salaries (
 );
 CREATE INDEX IF NOT EXISTS ix_dk_salaries_player ON dk_salaries(player_id);
 
--- DK points per player. scoring = 'dk'.
+-- Team minutes per run (#6): the 240-minute fill. target_minutes = 240 + expected overtime minutes;
+-- minutes_sum = sum of the team's projected minutes; market_minutes = players with props (kept as is);
+-- fill_scale = factor on the recent minutes of players without props; points_scale = factor on fill players'
+-- stats toward the team's implied points (NULL = no implied points); flag = plain-words reason, NULL = fine.
+CREATE TABLE IF NOT EXISTS team_minutes (
+    run_id INTEGER NOT NULL, team TEXT NOT NULL, game_id TEXT,
+    target_minutes REAL NOT NULL, minutes_sum REAL NOT NULL, market_minutes REAL NOT NULL,
+    fill_scale REAL, points_scale REAL, implied_points REAL, flag TEXT,
+    PRIMARY KEY (run_id, team)
+);
+
+-- DK points per player. scoring = 'dk'. minutes = projected minutes (#6); implied_minutes = what the props
+-- imply (NULL without single-stat props); recent_minutes = last-N average; combo_minutes = combos' check;
+-- minutes_source 'props' (implied blended with recent) | 'props-position' (implied from position-average rates, no
+-- history) | 'props-thin' (implied, little history and no recent minutes this season) | 'recent' (props imply no
+-- minutes) | 'fill' (team-recent minutes scaled by the team fill) | NULL (no minutes).
 CREATE TABLE IF NOT EXISTS fp_projections (
     run_id INTEGER NOT NULL, player_id TEXT NOT NULL, scoring TEXT NOT NULL,
     name TEXT, position TEXT, team TEXT, opp TEXT, game_id TEXT,
-    minutes REAL,
+    minutes REAL, implied_minutes REAL, recent_minutes REAL, combo_minutes REAL, minutes_source TEXT,
     mean REAL NOT NULL, sd REAL, p10 REAL, p50 REAL, p90 REAL,
     market_share REAL,
     frozen_run_id INTEGER,
@@ -244,6 +259,9 @@ def connect(path: Optional[Path] = None) -> sqlite3.Connection:
 _ADDED_COLUMNS: Dict[str, List[Tuple[str, str]]] = {
     # #5: ESPN season year (2027 = 2026-27) and type (1 preseason, 2 regular, 3 playoffs, 5 play-in).
     "games": [("season", "INTEGER"), ("season_type", "INTEGER")],
+    # #6: implied minutes and the 240-minute fill.
+    "fp_projections": [("implied_minutes", "REAL"), ("recent_minutes", "REAL"), ("combo_minutes", "REAL"),
+                       ("minutes_source", "TEXT")],
 }
 
 

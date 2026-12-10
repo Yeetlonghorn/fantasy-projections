@@ -381,11 +381,14 @@ def nba_games(game_day: str):
 
 @app.get("/api/nba/projections")
 def nba_projections(game_day: str, run_id: Optional[int] = None):
-    """DK points per player for one game day (players with props, #4 market-only).
-    Each row: fp_projections columns (mean = DK points without DD/TD bonus, market_share 0-1, minutes = recent
-    minutes) plus tip_utc, injury_status, one key per nba_db.STATS stat (mean or None = no number), sources
+    """DK points per player for one game day (players with props plus the 240-minute fill players, #4/#6).
+    Each row: fp_projections columns (mean = DK points without DD/TD bonus, market_share 0-1 (0 = fill player),
+    minutes = projected minutes, implied_minutes (from props, None for fill players), recent_minutes,
+    combo_minutes (check), minutes_source 'props'|'props-thin'|'props-position'|'recent'|'fill'; recent_minutes of a prop player = this season only) plus tip_utc, injury_status, one key per nba_db.STATS stat (mean or None = no number), sources
     {stat: 'market'|'fill'} and n_books {stat: n}. unmatched = prop names not matched to a player:
-    [{name, team, rows}], most rows first."""
+    [{name, team, rows}], most rows first. teams = the run's team_minutes rows [{team, game_id, target_minutes,
+    minutes_sum, market_minutes, fill_scale, points_scale, implied_points, flag}] ([] when no run); flag = plain
+    words when a team's 240-minute fill needed odd scaling or points scaling hit its clip."""
     game_day = _game_day(game_day)
     con = nba_db.connect()
     try:
@@ -412,11 +415,15 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
             r.update({x["stat"]: x["mean"] for x in mine})
             r["sources"] = {x["stat"]: x["source"] for x in mine}
             r["n_books"] = {x["stat"]: x["n_books"] for x in mine if x["n_books"] is not None}
+        teams = [] if run_id is None else [dict(r) for r in con.execute(
+            """SELECT team, game_id, target_minutes, minutes_sum, market_minutes, fill_scale, points_scale,
+               implied_points, flag FROM team_minutes WHERE run_id=? ORDER BY team""", (run_id,))]
         unmatched = [{"name": n, "team": t, "rows": k} for n, t, k in con.execute(
             """SELECT raw_name, team, COUNT(*) AS k FROM props WHERE game_day=? AND player_id IS NULL
                GROUP BY raw_name, team ORDER BY k DESC, raw_name""", (game_day,))]
         return {"game_day": game_day, "run_id": run_id, "created_at": run["created_at"] if run else None,
-                "notes": run["notes"] if run else None, "rows": rows, "unmatched": unmatched}
+                "notes": run["notes"] if run else None, "rows": rows, "unmatched": unmatched,
+                "teams": teams}
     finally:
         con.close()
 

@@ -1,86 +1,225 @@
-"""NBA market-only projections (#4).
+"""NBA projections from props, implied minutes and the 240-minute fill (#4, #6).
 
 What is market and what is fill:
 - MARKET: a stat's mean is the de-vigged consensus of the game day's matched player props
   (fp.model.nba_props.consensus). Combo props (pts+reb etc.) are stored as check rows only, never summed.
-- FILL (provisional): a stat with no prop of its own = the player's per-minute rate (nba_rates.player_rates)
-  x recent minutes (nba_rates.recent_minutes). It is labeled source 'fill' and has no n_books. A player with no
-  box-score history gets no fill: the stat stays missing.
-  The fill is provisional until #6 (implied minutes + 240-minute fill) replaces recent minutes.
+- PROP PLAYERS (a single-stat prop): minutes = implied minutes (market mean / per-minute rate) blended with recent
+  minutes (fp.model.nba_minutes); un-propped stats = per-minute rate x those minutes, source 'fill'.
+- FILL PLAYERS (no single-stat prop, combo-only included): on a playing team, played in its last 10 game days.
+  Their minutes are team-recent minutes scaled so the team sums to 240 + expected overtime; their pts and fg3m
+  move halfway toward the team's implied points (clipped). Stats are rate x minutes, source 'fill';
+  market_share 0. A team that cannot reach the target is flagged in team_minutes.flag, never hidden.
+- Recent minutes of a prop player count only from games of the game day's season (a stale prior-season average
+  would drag a changed role down); none this season -> minutes = implied ('props-thin' when history is < 150 min).
+- Team-recent minutes = minutes in the team's last 5 final games this season (divided by the games found) and
+  only box rows for the player's CURRENT team: a just-traded player without props gets no fill minutes until he
+  plays for his new team. The pool is exactly the players with such minutes > 0 (so no separate last-10-days rule
+  is needed). A team with no final game this season yet (opening night) falls back to each player's recent
+  minutes from any season.
+- A player without box-score history gets rates from his position (labeled in minutes_source 'props-position').
 DK points here have no double/triple-double bonus; the simulation (#8) adds it.
 """
 from __future__ import annotations
 
 import datetime as dt
 import sqlite3
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from fp import nba_db, nba_markets
-from fp.model import nba_props, nba_rates
+from fp.model import nba_minutes, nba_props, nba_rates, nba_team
+
+
+def _team_days(con: sqlite3.Connection, team: str, game_day: str, n: int) -> List[str]:
+    """Game days of the team's last n final games this season (the game day's season, counted season types)
+    before the day, newest first."""
+    types = ",".join(str(int(t)) for t in nba_db.COUNTED_SEASON_TYPES)
+    rows = con.execute(
+        "SELECT game_day FROM games WHERE (home_team=? OR away_team=?) AND status='final' AND game_day<? "
+        "AND season=? AND season_type IN (" + types + ") ORDER BY game_day DESC, game_id DESC LIMIT ?",
+        (team, team, game_day, nba_db.season_of(game_day), n)).fetchall()
+    return [r[0] for r in rows]
+
+
+def _minutes_by_player(con: sqlite3.Connection, team: str, days: List[str]) -> Dict[str, float]:
+    """{player_id: total minutes} on the given game days, counting only box rows for this team."""
+    out: Dict[str, float] = {}
+    if not days:
+        return out
+    types = ",".join(str(int(t)) for t in nba_db.COUNTED_SEASON_TYPES)
+    marks = ",".join("?" * len(days))
+    for r in con.execute(
+            "SELECT b.player_id, SUM(b.minutes) FROM box_scores b JOIN games g ON g.game_id=b.game_id "
+            "WHERE g.game_day IN (" + marks + ") AND g.season_type IN (" + types + ") AND b.team=? AND b.played=1 "
+            "AND b.minutes>0 AND b.player_id IS NOT NULL GROUP BY b.player_id", list(days) + [team]):
+        out[r[0]] = r[1]
+    return out
+
+
+def _season_recent(con: sqlite3.Connection, game_day: str, n: int, ids: List[str]) -> Dict[str, Optional[float]]:
+    """Mean minutes over each player's last n played games of the game day's season (None = none this season)."""
+    types = ",".join(str(int(t)) for t in nba_db.COUNTED_SEASON_TYPES)
+    sql = ("SELECT b.minutes FROM box_scores b JOIN games g ON g.game_id = b.game_id "
+           "WHERE b.player_id = ? AND g.game_day < ? AND g.season = ? AND g.season_type IN (" + types + ") "
+           "AND b.played = 1 AND b.minutes > 0 ORDER BY g.game_day DESC, g.game_id DESC LIMIT ?")
+    out: Dict[str, Optional[float]] = {}
+    for pid in ids:
+        mins = [r[0] for r in con.execute(sql, (pid, game_day, nba_db.season_of(game_day), int(n)))]
+        out[pid] = sum(mins) / len(mins) if mins else None
+    return out
 
 
 def build_market_run(con: sqlite3.Connection, game_day: str) -> Optional[int]:
-    """Write one projection run for the game day from props; returns run_id, or None (nothing written)
-    when no matched props belong to a player playing that day."""
+    """Write one projection run for the game day (props + implied minutes + team fill); returns run_id, or None
+    (nothing written) when no player on a playing team gets a projection."""
     cons = nba_props.consensus(con, game_day)
-    single = {}  # player_id -> {stat: consensus}
-    combo_only = set()
+    single: Dict[str, dict] = {}   # player_id -> {stat: consensus}
+    combos: Dict[str, dict] = {}   # player_id -> {combo: consensus}
     for (pid, market), c in cons.items():
         if market in nba_db.STATS:
             single.setdefault(pid, {})[market] = c
-    for (pid, market) in cons:
-        if pid not in single:
-            combo_only.add(pid)
+        else:
+            combos.setdefault(pid, {})[market] = c
 
     games = con.execute("SELECT game_id, home_team, away_team FROM games WHERE game_day=?", (game_day,)).fetchall()
     team_game = {}
     for g in games:
         team_game[g["home_team"]] = (g["game_id"], g["away_team"])
         team_game[g["away_team"]] = (g["game_id"], g["home_team"])
-
-    players = {}
-    for pid in single:
-        r = con.execute("SELECT full_name, position, team FROM players WHERE player_id=?", (pid,)).fetchone()
-        if r is not None and r["team"] in team_game:
-            players[pid] = r
-    if not players:
+    if not team_game:
         return None
-    ids = sorted(players)
+
+    info = {}
+    for r in con.execute("SELECT player_id, full_name, position, team FROM players"):
+        if r["team"] in team_game:
+            info[r["player_id"]] = r
+    prop_ids = sorted(p for p in single if p in info)
+
+    # Team-recent minutes and the fill pool, per playing team.
+    fill_recent: Dict[str, Dict[str, float]] = {}   # team -> {player_id: R_team}
+    by_team: Dict[str, List[str]] = {}
+    for pid, r in info.items():
+        if pid not in single:
+            by_team.setdefault(r["team"], []).append(pid)
+    for team in team_game:
+        last5 = _team_days(con, team, game_day, 5)
+        cands = by_team.get(team, [])
+        pool = {}
+        if last5:
+            mins = _minutes_by_player(con, team, last5)
+            for pid in cands:
+                if mins.get(pid, 0.0) > 0:
+                    pool[pid] = mins[pid] / len(last5)
+        else:
+            settings0 = nba_db.get_settings(con)
+            for pid, (m, _n) in nba_rates.recent_minutes(con, game_day, settings0["recent_games"], cands).items():
+                if m:
+                    pool[pid] = m
+        fill_recent[team] = pool
+
+    fill_ids = sorted(p for pool in fill_recent.values() for p in pool)
+    ids = sorted(set(prop_ids) | set(fill_ids))
+    if not ids:
+        return None
 
     settings = nba_db.get_settings(con)
     rates = nba_rates.player_rates(con, game_day, settings["season_weights"], ids)
-    recent = nba_rates.recent_minutes(con, game_day, settings["recent_games"], ids)
+    recent = _season_recent(con, game_day, settings["recent_games"], prop_ids)
+    implied_pts = {}
+    for gid, d in nba_team.day_implied(con, game_day).items():
+        g = next(x for x in games if x["game_id"] == gid)
+        implied_pts[g["home_team"]] = d.get("home_implied")
+        implied_pts[g["away_team"]] = d.get("away_implied")
+
+    # Per player: minutes, stat means, sources. Prop players first (minutes never rescaled).
+    proj: Dict[str, dict] = {}
+    for pid in prop_ids:
+        rate = (rates.get(pid) or {}).get("rates")
+        rsrc = (rates.get(pid) or {}).get("rate_source")
+        hist = (rates.get(pid) or {}).get("history_minutes") or 0.0
+        r_recent = recent.get(pid)
+        means = {s: c["mean"] for s, c in single[pid].items()}
+        implied, weight = nba_minutes.implied_minutes(means, rate, r_recent)
+        minutes = nba_minutes.projected_minutes(implied, weight, r_recent, hist)
+        if implied is None:
+            source = "recent" if minutes is not None else None
+        else:
+            if rsrc != "history":
+                source = "props-position"
+            else:
+                source = "props-thin" if r_recent is None and hist < nba_minutes.H0 else "props"
+        combo_means = {c: v["mean"] for c, v in combos.get(pid, {}).items()}
+        proj[pid] = {"minutes": minutes, "implied": implied, "recent": r_recent, "source": source,
+                     "combo_min": nba_minutes.combo_minutes(combo_means, rate), "rate": rate, "prop": True}
+
+    team_info = {}
+    for team in team_game:
+        prop_min = sum((proj[p]["minutes"] or 0.0) for p in prop_ids if info[p]["team"] == team)
+        mins, scale, total, flag = nba_minutes.team_fill(fill_recent[team], prop_min)
+        team_info[team] = {"prop_min": prop_min, "scale": scale, "flag": flag, "fill": mins}
+        for pid, m in mins.items():
+            rate = (rates.get(pid) or {}).get("rates")
+            combo_means = {c: v["mean"] for c, v in combos.get(pid, {}).items()}
+            proj[pid] = {"minutes": m, "implied": None, "recent": fill_recent[team][pid], "source": "fill",
+                         "combo_min": nba_minutes.combo_minutes(combo_means, rate), "rate": rate, "prop": False}
+
+    # Stats; then points scaling of the fill players toward each team's implied points.
+    means_of: Dict[str, Dict[str, float]] = {}
+    src_of: Dict[str, Dict[str, str]] = {}
+    for pid, d in proj.items():
+        means, src = {}, {}
+        for stat in nba_db.STATS:
+            c = single.get(pid, {}).get(stat)
+            if c is not None:
+                means[stat], src[stat] = c["mean"], "market"
+            elif d["rate"] and d["minutes"] is not None and d["rate"].get(stat) is not None:
+                means[stat], src[stat] = d["rate"][stat] * d["minutes"], "fill"
+        means_of[pid], src_of[pid] = means, src
+    for team in team_game:
+        ti = team_info[team]
+        prop_pts = sum(means_of[p].get("pts", 0.0) for p in prop_ids if info[p]["team"] == team)
+        fill_pts = sum(means_of[p].get("pts", 0.0) for p in ti["fill"])
+        k, pflag = nba_minutes.points_scale(implied_pts.get(team), prop_pts, fill_pts)
+        ti["points_scale"], ti["implied"] = k, implied_pts.get(team)
+        if pflag:
+            ti["flag"] = pflag if not ti["flag"] else ti["flag"] + "; " + pflag
+        if k is not None:
+            for p in ti["fill"]:
+                for stat in ("pts", "fg3m"):
+                    if stat in means_of[p]:
+                        means_of[p][stat] *= k
 
     stat_rows = []
     fp_rows = []
-    for pid in ids:
-        p = players[pid]
-        minutes = (recent.get(pid) or (None, 0))[0]
-        rate = (rates.get(pid) or {}).get("rates")
-        means: Dict[str, float] = {}
-        market_stats = set()
+    for pid in sorted(proj):
+        d, p = proj[pid], info[pid]
+        means = means_of[pid]
         for stat in nba_db.STATS:
-            c = single[pid].get(stat)
-            if c is not None:
-                means[stat] = c["mean"]
-                market_stats.add(stat)
-                stat_rows.append((pid, stat, c["mean"], "market", c["n_books"]))
-            elif rate and minutes is not None and rate.get(stat) is not None:
-                means[stat] = rate[stat] * minutes
-                stat_rows.append((pid, stat, means[stat], "fill", None))
+            if stat in means:
+                c = single.get(pid, {}).get(stat)
+                stat_rows.append((pid, stat, means[stat], src_of[pid][stat], c["n_books"] if c else None))
         for combo in nba_markets.COMBOS:
-            c = cons.get((pid, combo))
+            c = combos.get(pid, {}).get(combo)
             if c is not None:
                 stat_rows.append((pid, combo, c["mean"], "market", c["n_books"]))
         total = sum(abs(nba_markets.DK_SCORING[s] * m) for s, m in means.items())
-        mkt = sum(abs(nba_markets.DK_SCORING[s] * means[s]) for s in market_stats)
-        share = round(mkt / total, 3) if total > 0 else 1.0
+        mkt = sum(abs(nba_markets.DK_SCORING[s] * means[s]) for s, x in src_of[pid].items() if x == "market")
+        share = (round(mkt / total, 3) if total > 0 else 1.0) if d["prop"] else 0.0
         gid, opp = team_game[p["team"]]
-        fp_rows.append((pid, "dk", p["full_name"], p["position"], p["team"], opp, gid, minutes,
-                        nba_markets.dk_points(means), share))
+        fp_rows.append((pid, "dk", p["full_name"], p["position"], p["team"], opp, gid, d["minutes"], d["implied"],
+                        d["recent"], d["combo_min"], d["source"], nba_markets.dk_points(means), share))
 
-    notes = ("market-only (#4): %d players with props, %d combo-only skipped; DK points without DD/TD bonus; "
-             "un-propped stats = per-minute rate x recent minutes" % (len(ids), len(combo_only)))
+    team_rows = []
+    flagged = 0
+    for team in sorted(team_game):
+        ti = team_info[team]
+        fill_sum = sum(ti["fill"].values())
+        flagged += 1 if ti["flag"] else 0
+        team_rows.append((team_game[team][0], team, nba_minutes.TEAM_MINUTES, ti["prop_min"] + fill_sum,
+                          ti["prop_min"], ti["scale"], ti["points_scale"], ti["implied"], ti["flag"]))
+
+    n_props = len(prop_ids)
+    notes = "implied minutes + 240 fill (#6): %d with props, %d filled, %d teams flagged" % (
+        n_props, len(fill_ids), flagged)
     created = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with con:
         cur = con.execute("INSERT INTO projection_runs (game_day, created_at, notes) VALUES (?,?,?)",
@@ -91,6 +230,10 @@ def build_market_run(con: sqlite3.Connection, game_day: str) -> Optional[int]:
             [(run_id,) + r for r in stat_rows])
         con.executemany(
             "INSERT INTO fp_projections (run_id, player_id, scoring, name, position, team, opp, game_id, minutes, "
-            "mean, market_share) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            [(run_id,) + r for r in fp_rows])
+            "implied_minutes, recent_minutes, combo_minutes, minutes_source, mean, market_share) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [(run_id,) + r for r in fp_rows])
+        con.executemany(
+            "INSERT INTO team_minutes (run_id, game_id, team, target_minutes, minutes_sum, market_minutes, "
+            "fill_scale, points_scale, implied_points, flag) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            [(run_id,) + r for r in team_rows])
     return run_id
