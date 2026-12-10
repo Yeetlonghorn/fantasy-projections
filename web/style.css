@@ -88,3 +88,12 @@ header #nbaslate{max-width:250px}header #nbaimp{white-space:nowrap;padding:4px 8
 .nteam.off{background:var(--bad);color:#fff;border-color:var(--bad);text-decoration:line-through}
 #nteams{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
 tr.tipped td.l .tipd{font-size:10px;color:var(--mut);margin-left:6px}
+/* NBA late swap */
+#nswap .slots{display:grid;grid-template-columns:3.5em minmax(220px,360px) auto;justify-content:start;gap:4px 8px;align-items:center;margin:8px 0}
+#nswap .slots input{width:100%}
+#nswap .over{color:#dc2626;font-weight:700}
+#nswap .lk{font-size:.75em;border:1px solid var(--line);border-radius:3px;padding:0 4px;margin-left:4px;opacity:.8}
+#nswap .gain{font-weight:700}
+#nswap table{margin:6px 0}
+#nswap .sk{display:flex;align-items:center;gap:8px;white-space:nowrap}
+#nswap .sk label{display:inline-flex;align-items:center;gap:3px;margin:0}

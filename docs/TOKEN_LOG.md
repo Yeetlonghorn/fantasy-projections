@@ -71,3 +71,10 @@
 | 2026-12-10 | Lint (QA) | #14 diff vs CLAUDE.md (first run cut off by the usage limit, re-run) | Haiku | 44k |
 | 2026-12-10 | /code-review | #14 diff review (first run cut off by the usage limit, re-run) | (skill) | 108k |
 | 2026-12-10 | Probe (QA) | #14 tests 3.13/3.9, real-backend screenshot, data sanity | Haiku | ~40k |
+| 2026-12-10 | Rook (DFS) | #12 late-swap engine (`nba.late_swap`, `optimize(fixed=)`), `POST /api/nba/late_swap`, pool `tips` | Sonnet | 56k |
+| 2026-12-10 | Pixel (Product) | #12 late-swap panel (builder, swap time, out -> in list, saved lineup), rework to a pool-loaded event, real-API screenshots | Sonnet | 129k |
+| 2026-12-10 | Lint (QA) | #12 diff vs CLAUDE.md (clean) | Haiku | 53k |
+| 2026-12-10 | Probe (QA) | #12 tests 3.13/3.9, real-API late-swap sanity on a scratch copy | Haiku | ~35k |
+| 2026-12-10 | /code-review | #12 diff review (5 findings, all fixed) | (skill) | 69k |
+| 2026-12-10 | Rook (DFS) | #12 review fixes (lock+exclude error, moved_to/moved_from) | Sonnet | 4k |
+| 2026-12-10 | Pixel (Product) | #12 review fixes (own Keep toggle instead of optimizer locks, move labels, dead code) | Sonnet | 12k |

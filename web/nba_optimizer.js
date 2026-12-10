@@ -2,7 +2,8 @@
 (function(){
 if(window.fpSport!=="nba")return;
 const POS=["ALL","PG","SG","SF","PF","C"];
-const S={pool:[],left:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},teamsOff:new Set(),run:null,gd:null,dg:null,slate:null,sort:"proj",dir:-1,lus:[],es:null};
+const S={tips:[],pool:[],left:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},teamsOff:new Set(),run:null,gd:null,dg:null,slate:null,sort:"proj",dir:-1,lus:[],es:null};
+window.fpNbaOpt=S; // read-only use by nba_late_swap.js
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}return null};
 const SLK=d=>"fp.nbaSlate."+d,OPK=g=>"fp.nbaOpt."+g,SETK="fp.nbaOptSettings";
 const SET=["nn","nmin_unique","nrandomness","nmin_salary","nmax_exposure"];
@@ -114,18 +115,19 @@ function cards(){
 function clearResults(){S.lus=[];S.es=null;$("ncards").innerHTML="";$("nesum").innerHTML="";$("nexpo").innerHTML="";$("ncsv").disabled=true;$("nstatus").textContent=""}
 
 // ---- loading
+const poolDone=()=>document.dispatchEvent(new Event("fp:nbapool"));
 async function loadPool(){
   clearResults();$("nerr").textContent="";
-  S.pool=[];S.left=[];S.run=null;
-  if(!S.dg){render();teamsUi();leftUi();return}
+  S.pool=[];S.left=[];S.run=null;S.tips=[];
+  if(!S.dg){render();teamsUi();leftUi();poolDone();return}
   const dg=S.dg,gd=S.gd;
   const r=await fetch(`/api/nba/pool?game_day=${encodeURIComponent(gd)}&draft_group_id=${dg}`);
   if(dg!==S.dg||gd!==S.gd)return; // a newer slate was chosen meanwhile
-  if(!r.ok){notice((await errText(r))+" Press Refresh to build projections.");render();teamsUi();leftUi();return}
+  if(!r.ok){notice((await errText(r))+" Press Refresh to build projections.");render();teamsUi();leftUi();poolDone();return}
   const j=await r.json();
-  S.run=j.run_id;S.pool=j.rows||[];S.left=j.left_out||[];
+  S.run=j.run_id;S.pool=j.rows||[];S.left=j.left_out||[];S.tips=j.tips||[];
   notice(S.slate&&S.slate.locked?"This slate has started: DraftKings no longer takes new lineups for it. Lineups built here are for reference only.":"");
-  restoreOpt();teamsUi();leftUi();render();
+  restoreOpt();teamsUi();leftUi();render();poolDone();
 }
 const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
 let SLATES=[];

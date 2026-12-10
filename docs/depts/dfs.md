@@ -18,6 +18,6 @@ Field sim: ~1,000 lineups, each redrawing player projections from their distribu
 ## Status
 - Optimizer: SciPy milp, locks/excludes, exposures, optional stacking, min salary, randomness, CSV export; per-lineup "exposure sum" vs set average.
 - NBA Classic optimizer built in `fp/optimizer/nba.py` (slot MILP, exclude team, locks/exposure/min-unique/randomness, DK CSV); shares its outer loop with NFL (`dk.build_lineups`).
-- Next: NBA late swap (#12); the NBA model callback can take fixed player-slot rows.
-- Not built: field sim, ownership, cash/GPP win rate & EV, Showdown (NFL and NBA), NBA late swap.
+- NBA late swap (#12) engine and API built: `nba.late_swap` (kept players fixed in slot via `optimize(fixed=)`, rest re-solved from games tipping at or after the swap time, slots reassigned to minimise moves), `POST /api/nba/late_swap`, `tips` on `/api/nba/pool`; page built (`web/nba_late_swap.js`, panel on the Optimizer page in NBA mode).
+- Not built: field sim, ownership, cash/GPP win rate & EV, Showdown (NFL and NBA).
 - Known (pre-existing, NFL page): "Download DK CSV" re-runs the optimizer, so with randomness on the file can differ from the cards on screen (fixed on the NBA page only).
