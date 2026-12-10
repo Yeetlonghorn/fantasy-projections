@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover
 from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
-VERSION = 4  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 5  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}
@@ -134,21 +134,53 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
         _lock.release()
 
 
+# Rough share of NBA refresh time per step (progress percentage).
+_NBA_WEIGHTS = {"sleeper nba players": 3, "espn nba schedule": 7}
+
+
 def run_nba(game_day: str | None = None, *, log=print) -> int | None:
-    """NBA pipeline. No NBA sources yet (they arrive with tickets #3 onwards): opens the NBA database and returns."""
+    """NBA pipeline: Sleeper players, ESPN schedule around the game day. Projections arrive with later tickets.
+    game_day None = today's ET date for the schedule window, then the default game day once the schedule is in."""
+    from fp.ingest import nba_espn, nba_sleeper
     lk, st = _LOCKS["nba"], _STATUS["nba"]
     if not lk.acquire(blocking=False):
         log("[skip] an NBA refresh is already running")
         return None
     st.update(running=True, started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
               progress=0, step="starting", last_error=None)
+    done: list[str] = []
+    failed: list[str] = []
+
+    def step(name, fn, *a):
+        st["step"] = name
+        t = time.time()
+        try:
+            out = fn(*a)
+            log(f"[ok]   {name}: {out} ({time.time() - t:.1f}s)")
+            return out
+        except Exception as e:  # one broken source shouldn't kill the run
+            failed.append(name)
+            log(f"[FAIL] {name}: {e!r}")
+            return None
+        finally:
+            done.append(name)
+            st["progress"] = min(99, round(100 * sum(_NBA_WEIGHTS[n] for n in done) / sum(_NBA_WEIGHTS.values())))
+
     try:
-        # Until the schedule exists (#3) the default game day is today's ET date.
-        game_day = date.fromisoformat(game_day).isoformat() if game_day else today_et()
+        asked = date.fromisoformat(game_day).isoformat() if game_day else None
+        con = nba_db.connect()
+        try:
+            step("sleeper nba players", nba_sleeper.fetch_players, con)
+            step("espn nba schedule", nba_espn.fetch_schedule, con, asked or today_et())
+            game_day = asked or nba_db.default_game_day(con) or today_et()
+        finally:
+            con.close()
         st.update(game_day=game_day)
-        log(f"NBA game day {game_day}: no NBA data sources yet")
-        nba_db.connect().close()
-        st.update(last_ok=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        log(f"NBA game day {game_day}: projections not built yet")
+        if failed:
+            st.update(last_error="failed: " + ", ".join(failed) + " (see console)")
+        else:
+            st.update(last_ok=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         return None
     except Exception as e:
         st.update(last_error=repr(e))

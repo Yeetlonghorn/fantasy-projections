@@ -7,3 +7,4 @@ pandas
 numpy
 scipy
 pytest
+tzdata  # time zones for zoneinfo on Windows (no system tz database)

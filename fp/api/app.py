@@ -326,7 +326,7 @@ def projections(
 @app.get("/api/nba/game_days")
 def nba_game_days():
     """Game days that have a schedule or a projection run, newest first.
-    default = the next game day with a game not yet final (else the newest)."""
+    default = the next game day with a game not yet final (nba_db.default_game_day), else the newest."""
     con = nba_db.connect()
     try:
         rows = con.execute(
@@ -337,8 +337,7 @@ def nba_game_days():
                ORDER BY d.game_day DESC"""
         ).fetchall()
         out = [dict(r) for r in rows]
-        nxt = con.execute("SELECT MIN(game_day) FROM games WHERE COALESCE(status, '') != 'final'").fetchone()[0]
-        dflt = nxt or (out[0]["game_day"] if out else None)
+        dflt = nba_db.default_game_day(con) or (out[0]["game_day"] if out else None)
         for d in out:
             d["default"] = d["game_day"] == dflt
         return out
@@ -351,6 +350,20 @@ def _game_day(s: str) -> str:
         return date.fromisoformat(s).isoformat()
     except ValueError:
         raise HTTPException(400, "game_day must be YYYY-MM-DD (ET date)")
+
+
+@app.get("/api/nba/games")
+def nba_games(game_day: str):
+    """One game day's games in tip-off order. tip_utc is ISO UTC; status scheduled/in_progress/final/postponed/canceled."""
+    game_day = _game_day(game_day)
+    con = nba_db.connect()
+    try:
+        games = [dict(r) for r in con.execute(
+            """SELECT game_id, tip_utc, away_team, home_team, status, away_score, home_score
+               FROM games WHERE game_day=? ORDER BY tip_utc, away_team""", (game_day,))]
+        return {"game_day": game_day, "games": games}
+    finally:
+        con.close()
 
 
 @app.get("/api/nba/projections")
@@ -508,6 +521,8 @@ def status(sport: str = "nfl"):
         try:
             r = con.execute("SELECT created_at FROM projection_runs ORDER BY run_id DESC LIMIT 1").fetchone()
             st["last_ok"] = r[0] if r else None
+            if sport == "nba" and not st["last_ok"]:  # no NBA projection run yet: last players load
+                st["last_ok"] = con.execute("SELECT MAX(updated_at) FROM players").fetchone()[0]
         finally:
             con.close()
     # Auto-refresh is NFL only for now; the NBA schedule arrives with its own ticket (#10).

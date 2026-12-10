@@ -9,3 +9,8 @@
 | 2026-12-10 | Lint (QA) | #2 diff vs CLAUDE.md | Haiku | 47k |
 | 2026-12-10 | Probe (QA) | #2 tests 3.13/3.9, screenshots | Haiku | 45k |
 | 2026-12-10 | /code-review | #2 diff review | (skill) | 57k |
+| 2026-12-10 | Swish (Data) | #3 NBA Sleeper players + ESPN schedule ingest, parser tests, review fixes | Sonnet | 92k |
+| 2026-12-10 | Pixel (Product) | #3 game-day picker counts + games table, screenshots, TBD fix | Sonnet | 39k |
+| 2026-12-10 | Lint (QA) | #3 diff vs CLAUDE.md | Haiku | 48k |
+| 2026-12-10 | Probe (QA) | #3 tests 3.13/3.9, data sanity | Haiku | 36k |
+| 2026-12-10 | /code-review | #3 diff review | (skill) | 69k |

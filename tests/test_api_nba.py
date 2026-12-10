@@ -9,6 +9,17 @@ from fastapi.testclient import TestClient
 from fp import db
 
 
+@pytest.fixture(autouse=True)
+def no_nba_network(monkeypatch):
+    """NBA refreshes in these tests never reach Sleeper or ESPN (tests that care patch their own fakes)."""
+    from fp.ingest import nba_espn, nba_sleeper
+    monkeypatch.setattr(nba_sleeper, "fetch_players", lambda con: 0)
+    monkeypatch.setattr(nba_espn, "fetch_schedule", lambda con, center, back=2, ahead=6: 0)
+    from fp import pipeline
+    monkeypatch.setitem(pipeline.status("nba"), "last_ok", None)  # no stale state from an earlier test
+    monkeypatch.setitem(pipeline.status("nba"), "last_error", None)
+
+
 @pytest.fixture()
 def dbs(tmp_path, monkeypatch):
     from fp import nba_db
@@ -149,3 +160,94 @@ def test_concurrent_first_requests_on_a_new_nba_database(tmp_path, monkeypatch):
         [t.start() for t in ts]
         [t.join() for t in ts]
         assert codes == [200] * 8, codes
+
+
+# --------------------------------------------------------------------------- #3 game days
+def _games(nba, rows):
+    from fp import nba_db
+    con = nba_db.connect(nba)
+    con.executemany("INSERT INTO games (game_id, game_day, tip_utc, away_team, home_team, status, away_score, home_score) "
+                    "VALUES (?,?,?,?,?,?,?,?)", rows)
+    con.commit()
+    con.close()
+
+
+def test_games_for_a_day_in_tip_order_with_status_and_scores(client, dbs):
+    _games(dbs[1], [
+        ("2026-12-10_HOU_LAC", "2026-12-10", "2026-12-11T03:30:00Z", "HOU", "LAC", "scheduled", None, None),
+        ("2026-12-10_NYK_CHA", "2026-12-10", "2026-12-11T00:00:00Z", "NYK", "CHA", "final", 101, 99),
+        ("2026-12-08_BOS_ATL", "2026-12-08", "2026-12-09T00:00:00Z", "BOS", "ATL", "final", 111, 97),
+    ])
+    j = client.get("/api/nba/games", params={"game_day": "2026-12-10"}).json()
+    assert j["game_day"] == "2026-12-10"
+    assert [(g["away_team"], g["home_team"], g["tip_utc"], g["status"]) for g in j["games"]] == [
+        ("NYK", "CHA", "2026-12-11T00:00:00Z", "final"), ("HOU", "LAC", "2026-12-11T03:30:00Z", "scheduled")]
+    assert (j["games"][0]["away_score"], j["games"][0]["home_score"]) == (101, 99)
+    assert client.get("/api/nba/games", params={"game_day": "2026-12-09"}).json()["games"] == []
+    assert client.get("/api/nba/games", params={"game_day": "Dec 10"}).status_code == 400
+
+
+def test_late_west_coast_game_keeps_the_default_on_its_game_day(client, dbs):
+    # After midnight ET the 10:30pm ET game is still live: the default stays on 2026-12-10.
+    _games(dbs[1], [
+        ("2026-12-10_NYK_CHA", "2026-12-10", "2026-12-11T00:00:00Z", "NYK", "CHA", "final", 101, 99),
+        ("2026-12-10_HOU_LAC", "2026-12-10", "2026-12-11T03:30:00Z", "HOU", "LAC", "in_progress", 80, 77),
+        ("2026-12-11_SAS_BOS", "2026-12-11", "2026-12-12T01:00:00Z", "SAS", "BOS", "scheduled", None, None),
+    ])
+    days = client.get("/api/nba/game_days").json()
+    assert [d["game_day"] for d in days if d["default"]] == ["2026-12-10"]
+    _games(dbs[1], [])
+    from fp import nba_db
+    con = nba_db.connect(dbs[1])
+    con.execute("UPDATE games SET status='final' WHERE game_id='2026-12-10_HOU_LAC'")
+    con.commit()
+    con.close()
+    days = client.get("/api/nba/game_days").json()
+    assert [d["game_day"] for d in days if d["default"]] == ["2026-12-11"]
+
+
+def test_postponed_games_do_not_hold_the_default(client, dbs):
+    _games(dbs[1], [
+        ("2026-12-10_NYK_CHA", "2026-12-10", "2026-12-11T00:00:00Z", "NYK", "CHA", "final", 101, 99),
+        ("2026-12-10_HOU_LAC", "2026-12-10", "2026-12-11T03:30:00Z", "HOU", "LAC", "postponed", None, None),
+        ("2026-12-11_SAS_BOS", "2026-12-11", "2026-12-12T01:00:00Z", "SAS", "BOS", "scheduled", None, None),
+    ])
+    days = client.get("/api/nba/game_days").json()
+    assert [d["game_day"] for d in days if d["default"]] == ["2026-12-11"]
+
+
+def test_nba_refresh_ingests_players_and_schedule_and_picks_the_default_day(dbs, monkeypatch):
+    from fp import nba_db, pipeline
+    from fp.ingest import nba_espn, nba_sleeper
+    calls = []
+    monkeypatch.setattr(nba_sleeper, "fetch_players", lambda con: calls.append("players") or 0)
+
+    def schedule(con, center, back=2, ahead=6):
+        calls.append(("schedule", center))
+        con.execute("INSERT INTO games (game_id, game_day, tip_utc, away_team, home_team, status) VALUES "
+                    "('2026-12-11_SAS_BOS', '2026-12-11', '2026-12-12T01:00:00Z', 'SAS', 'BOS', 'scheduled')")
+        con.commit()
+        return 1
+    monkeypatch.setattr(nba_espn, "fetch_schedule", schedule)
+    monkeypatch.setattr(pipeline, "today_et", lambda: "2026-12-10")
+    pipeline.run_nba(log=lambda *a: None)
+    st = pipeline.status("nba")
+    assert calls == ["players", ("schedule", "2026-12-10")]
+    assert st["last_error"] is None and st["game_day"] == "2026-12-11"
+    con = nba_db.connect()
+    try:
+        assert nba_db.default_game_day(con) == "2026-12-11"
+    finally:
+        con.close()
+
+
+def test_nba_last_updated_survives_a_restart_without_projection_runs(client, dbs):
+    # The NBA pipeline loads players/schedule but no projection run yet; after a restart the page
+    # should still show when NBA data was last loaded, not "never".
+    from fp import nba_db
+    con = nba_db.connect(dbs[1])
+    con.execute("INSERT INTO players (player_id, full_name, search_name, team, updated_at) "
+                "VALUES ('2091', 'Cameron Johnson', 'cameron johnson', 'DEN', '2026-12-10T08:20:00+00:00')")
+    con.commit()
+    con.close()
+    assert client.get("/api/status", params={"sport": "nba"}).json()["last_ok"] == "2026-12-10T08:20:00+00:00"

@@ -79,12 +79,19 @@ async function initNba(){
     const days=await (await fetch("/api/nba/game_days")).json();
     if(!days.length){sel.innerHTML="<option>None yet</option>";sel.disabled=true;
       m.textContent="No NBA game days yet. The NBA schedule, odds and projections are still being built; this page fills in once they arrive.";return}
-    sel.innerHTML=days.map(d=>`<option value="${esc(d.game_day)}">${new Date(d.game_day+"T12:00:00").toLocaleDateString([],{weekday:"short",month:"short",day:"numeric"})}</option>`).join("");
+    sel.innerHTML=days.map(d=>`<option value="${esc(d.game_day)}">${new Date(d.game_day+"T12:00:00").toLocaleDateString([],{weekday:"short",month:"short",day:"numeric"})} · ${d.games} game${d.games===1?"":"s"}</option>`).join("");
     const di=days.findIndex(d=>d.default);sel.selectedIndex=di>=0?di:0;
     const go=async()=>{try{
+      const gr=await fetch("/api/nba/games?game_day="+encodeURIComponent(sel.value));
+      if(!gr.ok)throw new Error(gr.status);
+      const gs=(await gr.json()).games||[];
+      $("nbagames").innerHTML=gs.length?`<table><tr><th class="l">Tip</th><th class="l">Game</th><th class="l">Status</th></tr>`+gs.map(g=>{
+        const sc=g.away_score==null||g.home_score==null?"":" "+g.away_score+"-"+g.home_score;
+        const stt={scheduled:"Scheduled",in_progress:"Live"+sc,final:"Final"+sc,postponed:"Postponed",canceled:"Canceled"}[g.status]||g.status;
+        return `<tr><td class="l">${esc(g.tip_utc&&!isNaN(new Date(g.tip_utc))?new Date(g.tip_utc).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD")}</td><td class="l">${esc(g.away_team)} @ ${esc(g.home_team)}</td><td class="l">${esc(stt)}</td></tr>`}).join("")+"</table>":"No games on this day.";
       const j=await (await fetch("/api/nba/projections?game_day="+sel.value)).json();
       m.textContent=j.rows&&j.rows.length?j.rows.length+" players projected; the NBA table comes in a later update.":"No NBA projections for this game day yet.";
-    }catch(e){m.textContent="Could not reach the server."}};
+    }catch(e){$("nbagames").innerHTML="";m.textContent="Could not reach the server."}};
     sel.onchange=go;go();
   }catch(e){m.textContent="Could not reach the server."}
 }

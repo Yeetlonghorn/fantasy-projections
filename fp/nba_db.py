@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS games (
     away_team    TEXT NOT NULL,
     home_team    TEXT NOT NULL,
     espn_id      TEXT,
-    status       TEXT,                      -- scheduled / in_progress / final
+    status       TEXT,                      -- scheduled / in_progress / suspended / final / postponed / canceled
     away_score   INTEGER,
     home_score   INTEGER
 );
@@ -125,4 +125,21 @@ def _migrate(con: sqlite3.Connection) -> None:
 
 def latest_run_id(con: sqlite3.Connection, game_day: str) -> Optional[int]:
     r = con.execute("SELECT MAX(run_id) FROM projection_runs WHERE game_day=?", (game_day,)).fetchone()
+    return r[0] if r else None
+
+
+# Game statuses that will not be played (any more) on their game day.
+DONE_STATUSES = ("final", "postponed", "canceled")
+
+
+def default_game_day(con: sqlite3.Connection) -> Optional[str]:
+    """The next game day with a game not yet final (postponed/canceled games don't count), else the newest
+    game day with games, else None. Status-based, not clock-based: a late West Coast game still live after
+    midnight ET keeps its own game day as the default."""
+    marks = ",".join("?" * len(DONE_STATUSES))
+    r = con.execute(f"SELECT MIN(game_day) FROM games WHERE COALESCE(status, '') NOT IN ({marks})",
+                    DONE_STATUSES).fetchone()
+    if r and r[0]:
+        return r[0]
+    r = con.execute("SELECT MAX(game_day) FROM games").fetchone()
     return r[0] if r else None

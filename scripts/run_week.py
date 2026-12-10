@@ -5,7 +5,7 @@
     python scripts/run_week.py --serve              # refresh, then serve on http://localhost:8000
                                                     #   and auto-refresh odds every 30 minutes
     python scripts/run_week.py --season 2026 --week 13   # a specific week
-    python scripts/run_week.py --sport nba          # NBA game day (today, ET); NBA data sources come later
+    python scripts/run_week.py --sport nba          # NBA: Sleeper players + ESPN schedule; game day = next not yet final
 """
 from __future__ import annotations
 import argparse
@@ -43,7 +43,7 @@ def free_port(port: int) -> None:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sport", choices=pipeline.SPORTS, default="nfl")
-    ap.add_argument("--game-day", help="NBA game day YYYY-MM-DD (ET); default today")
+    ap.add_argument("--game-day", help="NBA game day YYYY-MM-DD (ET); default the next game day with a game not yet final")
     ap.add_argument("--season", type=int)
     ap.add_argument("--week", type=int)
     ap.add_argument("--odds-only", action="store_true", help="skip the slow history download")

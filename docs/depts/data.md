@@ -8,5 +8,7 @@
 - NFL: RotoWire props + game lines/team totals, Sleeper players/injuries/state, ESPN schedule, nflverse history all working.
 - DraftKings lobby returns 403 on the Owner's network; `import_salary_csv` handles DK-exported CSVs.
 - NBA database shell (#2): `fp/nba_db.py` (shared contract, CEO-owned) creates `data/nba.db` (env `FP_NBA_DB`) with players, player_aliases, games (game_day, tip_utc), projection_runs (game_day), stat_projections, fp_projections (+minutes). Feed tables (props, odds, lineups, box scores, DK salaries) are added by the tickets that ingest them, through the CEO. `game_id` = `{game_day}_{AWAY}_{HOME}`.
-- Next: NBA phase 1 per `docs/nba-plan.md` (#3 game days + NBA teams module, keep every pre-tip snapshot).
-- Not built: NBA feeds, ownership/contest-results import, history tables for ownership.
+- NBA ingest #3: `fp/ingest/nba_sleeper.py` (Sleeper NBA players, released players keep id and lose team) and `fp/ingest/nba_espn.py` (ESPN scoreboard one ET day per request, `fetch_schedule` window skips settled past days); tests in `tests/test_nba_feeds.py`.
+- NBA teams: `fp/nba_teams.py` `norm_team` (shared contract; canonical NBA.com/Sleeper abbreviations GSW NOP SAS NYK UTA WAS PHX; maps ESPN GS/NO/SA/NY/UTAH/WSH, DK PHO). Sleeper NBA `espn_id` is null for every player, so ESPN box scores (#5) need name+team matching.
+- Next: #5 ESPN box scores + 3-season backfill, then RotoWire NBA props (#4), keeping every pre-tip snapshot.
+- Not built: NBA box scores, props/odds, lineups, DK NBA salaries, ownership/contest-results import, history tables for ownership.
