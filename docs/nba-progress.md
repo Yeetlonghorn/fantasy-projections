@@ -15,7 +15,7 @@ The old `wip` snapshot (8bad71c) is kept on branch `wip-backup-8bad71c`.
 |---|---|---|---|
 | #2 Sport-aware shell | done | e3c7f62 | yes |
 | #3 Game days | done | 39d557d | yes |
-| #5 Box scores + rates (+ backfill) | done | see git log "NBA #5" | yes |
+| #5 Box scores + rates (+ backfill) | done | c12b69d | yes |
 
 ## BLOCKED questions
 - #5 (issue comment): default season weights [1, .5, .25, .125]; recent minutes = last 5 games played; backfill scope = this season + 2023-24..2025-26; shrink small samples toward position average? All built with the provisional values (settings or one-line changes).
