@@ -7,15 +7,18 @@ Conventions:
   * team       = canonical NBA abbreviation (NBA teams module, added with the schedule ticket).
   * game_id    = '{game_day}_{AWAY}_{HOME}', e.g. '2026-12-10_BOS_NYK'.
   * timestamps = ISO-8601 UTC strings.
-Tables for feeds (props, odds, lineups, box scores, DK salaries) are added by the tickets that ingest them.
+  * season     = ESPN season year = the year the season ends (2026-27 -> 2027); see season_of().
+  * stats      = STATS keys (pts reb ast fg3m stl blk tov), the DraftKings NBA counting stats.
+Tables for feeds (props, odds, lineups, DK salaries) are added by the tickets that ingest them.
 """
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import threading
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 DB_PATH = Path(os.environ.get("FP_NBA_DB", Path(__file__).resolve().parent.parent / "data" / "nba.db"))
 
@@ -68,6 +71,46 @@ CREATE TABLE IF NOT EXISTS stat_projections (
     PRIMARY KEY (run_id, player_id, stat)
 );
 
+-- ESPN box scores (#5): one row per player per game, DNPs included (played=0). Final games only.
+-- player_id is NULL until the ESPN player is matched to a Sleeper id (player_aliases source 'espn').
+CREATE TABLE IF NOT EXISTS box_scores (
+    game_id        TEXT NOT NULL,
+    espn_player_id TEXT NOT NULL,
+    player_id      TEXT,
+    name           TEXT NOT NULL,
+    team           TEXT NOT NULL,
+    espn_position  TEXT,                    -- ESPN's G/F/C/PG/... as listed in the box score
+    starter        INTEGER NOT NULL,        -- 1/0
+    played         INTEGER NOT NULL,        -- 0 = did not play (minutes and stats NULL)
+    minutes        REAL,
+    pts INTEGER, reb INTEGER, ast INTEGER, fg3m INTEGER, stl INTEGER, blk INTEGER, tov INTEGER,
+    fgm INTEGER, fga INTEGER, fg3a INTEGER, ftm INTEGER, fta INTEGER, oreb INTEGER, dreb INTEGER,
+    pf INTEGER, plus_minus INTEGER,
+    PRIMARY KEY (game_id, espn_player_id)
+);
+CREATE INDEX IF NOT EXISTS ix_box_player ON box_scores(player_id);
+
+-- Team totals per game (sum of the team's players, ESPN 'totals'). minutes = 240 + 25 per overtime.
+-- A row here means the game's box score is stored: ingest and backfill skip such games.
+CREATE TABLE IF NOT EXISTS team_box_scores (
+    game_id      TEXT NOT NULL,
+    team         TEXT NOT NULL,
+    opp          TEXT NOT NULL,
+    periods      INTEGER NOT NULL,
+    minutes      REAL NOT NULL,
+    pts INTEGER, reb INTEGER, ast INTEGER, fg3m INTEGER, stl INTEGER, blk INTEGER, tov INTEGER,
+    fgm INTEGER, fga INTEGER, fg3a INTEGER, ftm INTEGER, fta INTEGER, oreb INTEGER, dreb INTEGER,
+    pf INTEGER,
+    fetched_at   TEXT NOT NULL,
+    PRIMARY KEY (game_id, team)
+);
+
+-- Owner-editable NBA settings: key -> JSON value. Defaults in DEFAULT_SETTINGS; see get_settings().
+CREATE TABLE IF NOT EXISTS settings (
+    key          TEXT PRIMARY KEY,
+    value        TEXT NOT NULL
+);
+
 -- DK points per player. scoring = 'dk'.
 CREATE TABLE IF NOT EXISTS fp_projections (
     run_id INTEGER NOT NULL, player_id TEXT NOT NULL, scoring TEXT NOT NULL,
@@ -111,7 +154,10 @@ def connect(path: Optional[Path] = None) -> sqlite3.Connection:
 
 
 # Columns added after the first NBA schema: table -> [(column, SQL type)]. connect() adds missing ones.
-_ADDED_COLUMNS: Dict[str, List[Tuple[str, str]]] = {}
+_ADDED_COLUMNS: Dict[str, List[Tuple[str, str]]] = {
+    # #5: ESPN season year (2027 = 2026-27) and type (1 preseason, 2 regular, 3 playoffs, 5 play-in).
+    "games": [("season", "INTEGER"), ("season_type", "INTEGER")],
+}
 
 
 def _migrate(con: sqlite3.Connection) -> None:
@@ -132,14 +178,62 @@ def latest_run_id(con: sqlite3.Connection, game_day: str) -> Optional[int]:
 DONE_STATUSES = ("final", "postponed", "canceled")
 
 
+# Unsettled games more than this many days before the newest final game are ignored for the default
+# (an old backfilled game ESPN left 'suspended' must not pull the default back years).
+STALE_DAYS = 7
+
+
 def default_game_day(con: sqlite3.Connection) -> Optional[str]:
     """The next game day with a game not yet final (postponed/canceled games don't count), else the newest
     game day with games, else None. Status-based, not clock-based: a late West Coast game still live after
-    midnight ET keeps its own game day as the default."""
+    midnight ET keeps its own game day as the default. Unsettled games older than the newest final game
+    minus STALE_DAYS are ignored."""
     marks = ",".join("?" * len(DONE_STATUSES))
-    r = con.execute(f"SELECT MIN(game_day) FROM games WHERE COALESCE(status, '') NOT IN ({marks})",
+    r = con.execute(f"""SELECT MIN(game_day) FROM games WHERE COALESCE(status, '') NOT IN ({marks})
+                        AND game_day >= COALESCE((SELECT date(MAX(game_day), '-{STALE_DAYS} days') FROM games
+                                                  WHERE status = 'final'), '')""",
                     DONE_STATUSES).fetchone()
     if r and r[0]:
         return r[0]
     r = con.execute("SELECT MAX(game_day) FROM games").fetchone()
     return r[0] if r else None
+
+
+# DraftKings NBA counting stats, the keys used for box scores, rates and (later) props.
+STATS = ("pts", "reb", "ast", "fg3m", "stl", "blk", "tov")
+
+# Season types whose box scores count (ESPN): 2 regular season, 3 playoffs, 5 play-in. Preseason (1) does not.
+COUNTED_SEASON_TYPES = (2, 3, 5)
+
+
+def season_of(game_day: str) -> int:
+    """ESPN season year of an ET game day: Aug-Dec belong to the season ending next year."""
+    y, m = int(game_day[:4]), int(game_day[5:7])
+    return y + 1 if m >= 8 else y
+
+
+# Provisional defaults (BLOCKED on the Owner in #5; to be tuned by backtest in #14).
+#   season_weights[k] = weight of the season k years before the game day's season (0 = this season).
+#   recent_games      = games played averaged for the Minutes column (recent minutes).
+DEFAULT_SETTINGS: Dict[str, Any] = {
+    "season_weights": [1.0, 0.5, 0.25, 0.125],
+    "recent_games": 5,
+}
+
+
+def get_settings(con: sqlite3.Connection) -> Dict[str, Any]:
+    """DEFAULT_SETTINGS overlaid with the stored values."""
+    out = dict(DEFAULT_SETTINGS)
+    for k, v in con.execute("SELECT key, value FROM settings"):
+        if k in out:
+            out[k] = json.loads(v)
+    return out
+
+
+def save_settings(con: sqlite3.Connection, values: Dict[str, Any]) -> Dict[str, Any]:
+    """Store known keys (caller validates values); returns the merged settings."""
+    with con:
+        con.executemany("INSERT INTO settings(key, value) VALUES(?,?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        [(k, json.dumps(v)) for k, v in values.items() if k in DEFAULT_SETTINGS])
+    return get_settings(con)

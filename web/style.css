@@ -73,3 +73,4 @@ header select{max-width:190px;text-overflow:ellipsis}
 header #imp{white-space:nowrap}
 header{flex-wrap:wrap;row-gap:6px}
 .nbagames{max-width:420px;margin:8px 12px}.nbagames th{position:static;cursor:default}
+.nbaplayers{margin:8px 12px;max-width:760px}.nbaplayers input{margin-bottom:8px}.nbaplayers th{position:static}.nbaplayers .sm{font-size:11px}

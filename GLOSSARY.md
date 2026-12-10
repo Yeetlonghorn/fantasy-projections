@@ -29,6 +29,13 @@ Model-projected stats for players or stats with no props, scaled so a team's tot
 The NBA minutes a player's prop lines imply: each prop's mean divided by the player's per-minute rate for that stat, combined across props, weighted by how reliable each one is.
 _Avoid_: projected minutes (that's the final blend with recent minutes)
 
+**Per-minute rate**:
+A player's NBA stat per minute played from box-score history before the game day, mixing seasons by the *season weights* (settings); a player with no history gets his position's average rate.
+
+**Recent minutes**:
+The average minutes of a player's last few NBA games played (setting, default 5); the table's Minutes column until implied minutes arrive.
+_Avoid_: projected minutes
+
 **Market share**:
 The fraction of a player's projected points that came from market data (0–1).
 

@@ -8,7 +8,7 @@ import json
 import threading
 import time
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 try:
     from zoneinfo import ZoneInfo
@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover
 from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
-VERSION = 5  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 6  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}
@@ -135,11 +135,25 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
 
 
 # Rough share of NBA refresh time per step (progress percentage).
-_NBA_WEIGHTS = {"sleeper nba players": 3, "espn nba schedule": 7}
+_NBA_WEIGHTS = {"sleeper nba players": 3, "espn nba schedule": 7, "espn nba box scores": 10}
+
+# Daily box-score ingest looks this many days back for final games without a box score; older history
+# comes from the backfill (python -m fp.ingest.nba_backfill).
+NBA_BOX_DAYS_BACK = 14
+
+
+def _nba_box_scores(con, game_day: str) -> int:
+    from fp.ingest import nba_espn
+    since = (date.fromisoformat(game_day) - timedelta(days=NBA_BOX_DAYS_BACK)).isoformat()
+    try:
+        return nba_espn.fetch_box_scores(con, since)
+    finally:
+        nba_espn.match_espn_players(con)  # players loaded this refresh may match older unmatched rows
 
 
 def run_nba(game_day: str | None = None, *, log=print) -> int | None:
-    """NBA pipeline: Sleeper players, ESPN schedule around the game day. Projections arrive with later tickets.
+    """NBA pipeline: Sleeper players, ESPN schedule around the game day, box scores of recent final games.
+    Projections arrive with later tickets.
     game_day None = today's ET date for the schedule window, then the default game day once the schedule is in."""
     from fp.ingest import nba_espn, nba_sleeper
     lk, st = _LOCKS["nba"], _STATUS["nba"]
@@ -172,6 +186,7 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
         try:
             step("sleeper nba players", nba_sleeper.fetch_players, con)
             step("espn nba schedule", nba_espn.fetch_schedule, con, asked or today_et())
+            step("espn nba box scores", _nba_box_scores, con, today_et())
             game_day = asked or nba_db.default_game_day(con) or today_et()
         finally:
             con.close()

@@ -14,3 +14,9 @@
 | 2026-12-10 | Lint (QA) | #3 diff vs CLAUDE.md | Haiku | 48k |
 | 2026-12-10 | Probe (QA) | #3 tests 3.13/3.9, data sanity | Haiku | 36k |
 | 2026-12-10 | /code-review | #3 diff review | (skill) | 69k |
+| 2026-12-10 | Swish (Data) | #5 ESPN box scores, player matching, backfill, parser tests, review fixes | Sonnet | 150k |
+| 2026-12-10 | Dime (Projections) | #5 per-minute rates + recent minutes, review fix | Sonnet | 40k |
+| 2026-12-10 | Pixel (Product) | #5 NBA players table with Minutes, screenshots | Sonnet | 47k |
+| 2026-12-10 | Lint (QA) | #5 diff vs CLAUDE.md | Haiku | 62k |
+| 2026-12-10 | Probe (QA) | #5 tests 3.13/3.9, data sanity | Haiku | 37k |
+| 2026-12-10 | /code-review | #5 diff review | (skill) | 69k |

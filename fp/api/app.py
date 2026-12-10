@@ -325,7 +325,7 @@ def projections(
 # --------------------------------------------------------------------------- NBA (own database, ADR 0014)
 @app.get("/api/nba/game_days")
 def nba_game_days():
-    """Game days that have a schedule or a projection run, newest first.
+    """Game days that have a schedule or a projection run, newest first, in the default game day's season.
     default = the next game day with a game not yet final (nba_db.default_game_day), else the newest."""
     con = nba_db.connect()
     try:
@@ -338,6 +338,9 @@ def nba_game_days():
         ).fetchall()
         out = [dict(r) for r in rows]
         dflt = nba_db.default_game_day(con) or (out[0]["game_day"] if out else None)
+        if dflt:  # box-score history fills games back 3+ seasons: list the default day's season only
+            season = nba_db.season_of(dflt)
+            out = [d for d in out if nba_db.season_of(d["game_day"]) == season]
         for d in out:
             d["default"] = d["game_day"] == dflt
         return out
@@ -380,6 +383,62 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
         rows = [] if run_id is None else [dict(r) for r in con.execute(
             "SELECT * FROM fp_projections WHERE run_id=? AND scoring='dk' ORDER BY mean DESC, name", (run_id,))]
         return {"game_day": game_day, "run_id": run_id, "rows": rows}
+    finally:
+        con.close()
+
+
+@app.get("/api/nba/players")
+def nba_players(game_day: str):
+    """Players on teams playing on the game day: team, opp, tip, injury status, recent minutes (Minutes column)
+    and per-minute rates from box-score history before the game day (season weights from NBA settings).
+    rate_source 'history' = own box scores, 'position' = position average (rookies), None = no history at all."""
+    from fp.model import nba_rates
+    game_day = _game_day(game_day)
+    con = nba_db.connect()
+    try:
+        cfg = nba_db.get_settings(con)
+        rows = [dict(r) for r in con.execute(
+            """SELECT p.player_id, p.full_name AS name, p.position, p.team, p.status AS injury_status,
+                      g.game_id, g.tip_utc,
+                      CASE WHEN p.team = g.home_team THEN g.away_team ELSE g.home_team END AS opp
+               FROM players p JOIN games g ON g.game_day = ? AND p.team IN (g.home_team, g.away_team)
+               ORDER BY p.full_name""", (game_day,))]
+        ids = [r["player_id"] for r in rows]
+        rates = nba_rates.player_rates(con, game_day, cfg["season_weights"], ids)
+        recent = nba_rates.recent_minutes(con, game_day, cfg["recent_games"], ids)
+        for r in rows:
+            r.update(rates[r["player_id"]])
+            r["minutes"], r["minutes_games"] = recent[r["player_id"]]
+        rows.sort(key=lambda r: (r["minutes"] is None, -(r["minutes"] or 0), r["name"]))
+        return {"game_day": game_day, "season": nba_db.season_of(game_day), "settings": cfg, "rows": rows}
+    finally:
+        con.close()
+
+
+class NbaSettings(BaseModel):
+    """Partial update of NBA settings; omitted keys keep their stored value."""
+    season_weights: Optional[List[float]] = Field(None, min_length=1, max_length=6)
+    recent_games: Optional[int] = Field(None, ge=1, le=82)
+
+
+@app.get("/api/nba/settings")
+def nba_settings():
+    con = nba_db.connect()
+    try:
+        return nba_db.get_settings(con)
+    finally:
+        con.close()
+
+
+@app.put("/api/nba/settings")
+def nba_save_settings(body: NbaSettings):
+    vals = {k: v for k, v in body.model_dump().items() if v is not None}
+    w = vals.get("season_weights")
+    if w is not None and (any(x < 0 for x in w) or not any(x > 0 for x in w)):
+        raise HTTPException(400, "season_weights must be >= 0 with at least one above 0")
+    con = nba_db.connect()
+    try:
+        return nba_db.save_settings(con, vals)
     finally:
         con.close()
 

@@ -4,7 +4,7 @@ Coordinator: Atlas (CEO). One fresh ticket lead (Opus director) per ticket, one 
 Spec: issue #1. Design: `docs/nba-plan.md`. Branch: `wip` (never pushed to `main` in this run).
 
 ## Current state
-#3 (game days) done on `wip` (see table): NBA Refresh loads Sleeper NBA players (527 rostered) and the ESPN schedule (2 days back, 6 ahead, plus any older day with unsettled games); the NBA page shows a game-day picker with game counts and the day's games with tip times and status. API v5. 129 tests pass on Python 3.11, 3.13 and 3.9. Nothing pushed to `main`.
+#5 (box scores + rates) done on `wip` (see table): ESPN box scores (every player-game incl. DNPs, team totals) are ingested on each NBA Refresh for final games of the last 14 days, and a paced, cached, resumable backfill of this season + 3 previous is running. Rates and recent minutes are served by `/api/nba/players`; the NBA page shows a players table with a Minutes column (recent minutes). API v6. 156 tests pass on Python 3.11, 3.13 and 3.9. Nothing pushed to `main`.
 The old `wip` snapshot (8bad71c) is kept on branch `wip-backup-8bad71c`.
 
 ## Order
@@ -15,12 +15,16 @@ The old `wip` snapshot (8bad71c) is kept on branch `wip-backup-8bad71c`.
 |---|---|---|---|
 | #2 Sport-aware shell | done | e3c7f62 | yes |
 | #3 Game days | done | 39d557d | yes |
+| #5 Box scores + rates (+ backfill) | done | see git log "NBA #5" | yes |
 
 ## BLOCKED questions
-(none yet)
+- #5 (issue comment): default season weights [1, .5, .25, .125]; recent minutes = last 5 games played; backfill scope = this season + 2023-24..2025-26; shrink small samples toward position average? All built with the provisional values (settings or one-line changes).
 
 ## Backfill
-Not started (begins in #5). Record PID, log path and resume command here.
+Started 2026-12-10 (restarted once on reviewed code; resumed cleanly). PID in `data/nba_backfill.pid` (97515 at start), log `data/nba_backfill.log` (one line per day: "DAY: N games, M box scores new, total T"). About 1,100 scoreboard days + ~5,000 games at 1 request/s: roughly 2.5-3 hours. Progress: `tail -1 data/nba_backfill.log`. Done when the log ends with "done: N box scores new".
+Resume (safe to rerun any time; cached raw files and stored games are skipped):
+`cd ~/Code/fantasy-projections && nohup .venv/bin/python -u -m fp.ingest.nba_backfill --seasons 3 --pace 1.0 >> data/nba_backfill.log 2>&1 < /dev/null & echo $! > data/nba_backfill.pid`
+Stop: `kill $(cat data/nba_backfill.pid)`. HTTP 403 stops it with "STOPPED" (ADR 0006). Raw: `data/raw/nba_espn_box/*.json.gz`, `data/raw/nba_espn_scoreboard/*.json.gz` (~250 MB total expected).
 
 ## Decisions and why
 - #2 NBA schema starts small (players, player_aliases, games, projection_runs, stat_projections, fp_projections with `minutes`). Feed tables are added by the ticket that ingests them, in `fp/nba_db.py` (shared contract; ticket lead wears the CEO hat). `_ADDED_COLUMNS` there takes `(column, SQL type)` pairs.
@@ -40,5 +44,12 @@ Not started (begins in #5). Record PID, log path and resume command here.
 - #3 Added `tzdata` to requirements.txt (zoneinfo needs it on Windows; NBA game days depend on ET).
 - #3 Not covered by a live fixture: in-progress, suspended and postponed games (no such games existed when fixtures were saved); covered by edited copies in tests only.
 
+- #5 Schema (shared contract): `box_scores` (game_id, espn_player_id PK; player_id NULL until matched; played=0 for DNPs with NULL stats), `team_box_scores` (sum of players; minutes 240+25/OT; a row = game stored), `settings` (key -> JSON), `games.season` (ESPN year = season end year, 2027 = 2026-27) and `games.season_type` (1 pre, 2 regular, 3 playoffs, 5 play-in). `nba_db.STATS` = pts reb ast fg3m stl blk tov (use these keys for props in #4). `nba_db.season_of(day)`, `get_settings`/`save_settings`, `DEFAULT_SETTINGS`.
+- #5 Matching: ESPN player -> Sleeper id by alias (source 'espn'), then search_name+team, then unique search_name. Only rostered Sleeper players are in `players`, so out-of-league history (e.g. ~34% of 2023-24 rows) stays unmatched; it does not feed rates or position averages. Each refresh re-runs matching.
+- #5 Rates (`fp/model/nba_rates.py`): only games strictly before the game day (backtest-safe), season types 2/3/5, minutes-weighted with season weights by `games.season`; no history -> primary-position pooled rate (`rate_source` 'position'), else league pool ('league'). No shrinkage (asked the Owner). Recent minutes = mean of last N games played, any season.
+- #5 `default_game_day` ignores unsettled games more than 7 days before the newest final game (old backfilled 'suspended' games). `/api/nba/game_days` lists only the default day's season. Daily box step first refetches scoreboards of days whose games have NULL season_type (games stored before #5).
+- #5 Season weights/recent games are settings via `GET/PUT /api/nba/settings` only; no settings UI yet.
+- #5 Quill not used: the two empty-state messages were written by the ticket lead and built by Pixel.
+
 ## Next action
-Start the ticket lead for #5 (box scores + rates + 3-season backfill). Create/open `data/nba.db` before starting the backfill process. Known cosmetic leftover: on the NFL optimizer at 1300px the "Import DK salaries (CSV)" button wraps to a second header row.
+Start the ticket lead for #4 (market-only projections: RotoWire NBA props, de-vig/consensus with Poisson, means per `nba_db.STATS`). Check the backfill finished (`tail -1 data/nba_backfill.log`); if it stopped, run the resume command above. Known cosmetic leftover: on the NFL optimizer at 1300px the "Import DK salaries (CSV)" button wraps to a second header row.

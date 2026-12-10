@@ -75,6 +75,24 @@ function ui(){
 }
 async function initNba(){
   const m=$("nbamsg"),sel=$("gameday");
+  let pl=[],plSet={},psort=null,pdir=1;
+  const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["injury_status","Status","l"],["minutes","Minutes","r"]];
+  const hide=s=>!s||s==="Active"?"":s;
+  const drawPl=()=>{
+    const q=$("nbaq").value.trim().toLowerCase();
+    let rows=pl.filter(r=>!q||(r.name||"").toLowerCase().includes(q)||(r.team||"").toLowerCase().includes(q));
+    if(psort){const k=psort,nul=v=>v==null||v==="";
+      rows=rows.map((r,i)=>[r,i]).sort((a,b)=>{const x=a[0][k],y=b[0][k];
+        if(nul(x)||nul(y))return nul(x)&&nul(y)?a[1]-b[1]:nul(x)?1:-1;
+        return (typeof x==="number"?x-y:String(x).localeCompare(String(y)))*pdir||a[1]-b[1]}).map(a=>a[0])}
+    if(!pl.length){$("nbaptable").innerHTML="";return}
+    const tip=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
+    const tipMin=`Recent minutes: average of the last ${plSet.recent_games} games played. Implied minutes from props come later.`;
+    $("nbaptable").innerHTML=`<table><thead><tr>`+COLS.map(c=>`<th class="${c[2]==="l"?"l":""}${psort===c[0]?" on":""}" data-k="${c[0]}"${c[0]==="minutes"?` title="${esc(tipMin)}"`:""}>${c[1]}${psort===c[0]?(pdir>0?" ▲":" ▼"):""}</th>`).join("")+`</tr></thead><tbody>`+
+      (rows.length?rows.map(r=>`<tr><td class="l">${esc(r.name)}${r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}</td><td class="l">${esc(r.team)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tip(r.tip_utc))}</td><td class="l">${esc(hide(r.injury_status))}</td><td title="${esc(r.minutes==null?"No games played yet":"Average of the last "+r.minutes_games+" games played")}">${r.minutes==null?"–":esc(Number(r.minutes).toFixed(1))}</td></tr>`).join(""):`<tr><td class="l mut" colspan="6">No match.</td></tr>`)+"</tbody></table>";
+    $("nbaptable").querySelectorAll("th").forEach(h=>h.onclick=()=>{const k=h.dataset.k;if(psort===k)pdir=-pdir;else{psort=k;pdir=k==="minutes"?-1:1}drawPl()});
+  };
+  $("nbaq").oninput=drawPl;
   try{
     const days=await (await fetch("/api/nba/game_days")).json();
     if(!days.length){sel.innerHTML="<option>None yet</option>";sel.disabled=true;
@@ -89,9 +107,17 @@ async function initNba(){
         const sc=g.away_score==null||g.home_score==null?"":" "+g.away_score+"-"+g.home_score;
         const stt={scheduled:"Scheduled",in_progress:"Live"+sc,final:"Final"+sc,postponed:"Postponed",canceled:"Canceled"}[g.status]||g.status;
         return `<tr><td class="l">${esc(g.tip_utc&&!isNaN(new Date(g.tip_utc))?new Date(g.tip_utc).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD")}</td><td class="l">${esc(g.away_team)} @ ${esc(g.home_team)}</td><td class="l">${esc(stt)}</td></tr>`}).join("")+"</table>":"No games on this day.";
-      const j=await (await fetch("/api/nba/projections?game_day="+sel.value)).json();
+      const pr=await fetch("/api/nba/players?game_day="+encodeURIComponent(sel.value));
+      if(!pr.ok)throw new Error(pr.status);
+      const pj=await pr.json();
+      pl=pj.rows||[];plSet=pj.settings||{};
+      $("nbaq").hidden=!pl.length;
+      drawPl();
+      if(!pl.length){m.textContent="No players for this game day yet. Refresh loads the NBA rosters.";return}
+      if(pl.every(r=>r.minutes==null)){m.textContent="No box-score history yet, so Minutes is empty. It fills in after the one-time history download (python -m fp.ingest.nba_backfill, a few hours) or as games finish.";return}
+      const j=await (await fetch("/api/nba/projections?game_day="+encodeURIComponent(sel.value))).json();
       m.textContent=j.rows&&j.rows.length?j.rows.length+" players projected; the NBA table comes in a later update.":"No NBA projections for this game day yet.";
-    }catch(e){$("nbagames").innerHTML="";m.textContent="Could not reach the server."}};
+    }catch(e){$("nbagames").innerHTML="";$("nbaptable").innerHTML="";$("nbaq").hidden=true;m.textContent="Could not reach the server."}};
     sel.onchange=go;go();
   }catch(e){m.textContent="Could not reach the server."}
 }

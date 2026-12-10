@@ -15,6 +15,8 @@ def no_nba_network(monkeypatch):
     from fp.ingest import nba_espn, nba_sleeper
     monkeypatch.setattr(nba_sleeper, "fetch_players", lambda con: 0)
     monkeypatch.setattr(nba_espn, "fetch_schedule", lambda con, center, back=2, ahead=6: 0)
+    monkeypatch.setattr(nba_espn, "fetch_box_scores", lambda con, since, pace=0.5: 0, raising=False)
+    monkeypatch.setattr(nba_espn, "match_espn_players", lambda con: 0, raising=False)
     from fp import pipeline
     monkeypatch.setitem(pipeline.status("nba"), "last_ok", None)  # no stale state from an earlier test
     monkeypatch.setitem(pipeline.status("nba"), "last_error", None)
@@ -229,10 +231,12 @@ def test_nba_refresh_ingests_players_and_schedule_and_picks_the_default_day(dbs,
         con.commit()
         return 1
     monkeypatch.setattr(nba_espn, "fetch_schedule", schedule)
+    monkeypatch.setattr(nba_espn, "fetch_box_scores", lambda con, since, pace=0.5: calls.append(("box", since)) or 0,
+                        raising=False)
     monkeypatch.setattr(pipeline, "today_et", lambda: "2026-12-10")
     pipeline.run_nba(log=lambda *a: None)
     st = pipeline.status("nba")
-    assert calls == ["players", ("schedule", "2026-12-10")]
+    assert calls == ["players", ("schedule", "2026-12-10"), ("box", "2026-11-26")]
     assert st["last_error"] is None and st["game_day"] == "2026-12-11"
     con = nba_db.connect()
     try:
@@ -251,3 +255,143 @@ def test_nba_last_updated_survives_a_restart_without_projection_runs(client, dbs
     con.commit()
     con.close()
     assert client.get("/api/status", params={"sport": "nba"}).json()["last_ok"] == "2026-12-10T08:20:00+00:00"
+
+
+# --------------------------------------------------------------------------- #5 box-score history, rates, settings
+_STAT_COLS = ("pts", "reb", "ast", "fg3m", "stl", "blk", "tov")
+
+
+def _history(nba):
+    """Seeded history (game day 2026-12-10, season 2027; weights default [1, .5, .25, .125]):
+    A (NYK, PG) 2027: 30 min/15 pts, 20 min/5 pts, a DNP; 2026: 40 min/20 pts; 2023: 40 min/40 pts (outside window);
+    a preseason game and a same-day game (both ignored). C (BOS, C) 2027: 25 min/10 pts/12 reb.
+    B (NYK, PG) is a rookie with no box scores. D (MIA) is not playing. One unmatched ESPN row (player_id NULL)."""
+    from fp import nba_db
+    con = nba_db.connect(nba)
+    con.executemany("INSERT INTO players (player_id, full_name, search_name, position, team, status) VALUES (?,?,?,?,?,?)", [
+        ("A", "Alpha Guard", "alpha guard", "PG/SG", "NYK", "Active"),
+        ("B", "Beta Rookie", "beta rookie", "PG", "NYK", "Active"),
+        ("C", "Gamma Center", "gamma center", "C", "BOS", "Questionable"),
+        ("D", "Delta Wing", "delta wing", "SF", "MIA", "Active"),
+    ])
+    games = [  # game_id, game_day, season, season_type, status
+        ("2023-01-01_NYK_MIA", "2023-01-01", 2023, 2, "final"),
+        ("2026-03-01_NYK_MIA", "2026-03-01", 2026, 2, "final"),
+        ("2026-10-10_NYK_MIA", "2026-10-10", 2027, 1, "final"),
+        ("2026-11-20_NYK_MIA", "2026-11-20", 2027, 2, "final"),
+        ("2026-12-01_NYK_BOS", "2026-12-01", 2027, 2, "final"),
+        ("2026-12-05_NYK_MIA", "2026-12-05", 2027, 2, "final"),
+        ("2026-12-10_BOS_NYK", "2026-12-10", 2027, 2, "final"),
+    ]
+    con.executemany("INSERT INTO games (game_id, game_day, away_team, home_team, season, season_type, status) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    [(g, d, g.split("_")[1], g.split("_")[2], s, t, st) for g, d, s, t, st in games])
+    box = [  # game_id, espn id, player_id, team, played, minutes, pts, reb
+        ("2023-01-01_NYK_MIA", "1", "A", "NYK", 1, 40, 40, 0),
+        ("2026-03-01_NYK_MIA", "1", "A", "NYK", 1, 40, 20, 4),
+        ("2026-10-10_NYK_MIA", "1", "A", "NYK", 1, 30, 30, 0),
+        ("2026-11-20_NYK_MIA", "1", "A", "NYK", 1, 30, 15, 3),
+        ("2026-12-01_NYK_BOS", "1", "A", "NYK", 1, 20, 5, 1),
+        ("2026-12-01_NYK_BOS", "3", "C", "BOS", 1, 25, 10, 12),
+        ("2026-12-01_NYK_BOS", "9", None, "BOS", 1, 30, 30, 30),
+        ("2026-12-05_NYK_MIA", "1", "A", "NYK", 0, None, None, None),
+        ("2026-12-10_BOS_NYK", "1", "A", "NYK", 1, 48, 48, 0),
+    ]
+    con.executemany(
+        "INSERT INTO box_scores (game_id, espn_player_id, player_id, name, team, starter, played, minutes, pts, reb, "
+        "ast, fg3m, stl, blk, tov) VALUES (?,?,?,?,?,1,?,?,?,?,?,?,?,?,?)",
+        [(g, e, p, "x", t, pl, m, pts, reb) + ((0, 0, 0, 0, 0) if pl else (None,) * 5) for g, e, p, t, pl, m, pts, reb in box])
+    con.commit()
+    con.close()
+
+
+def _rows(client, day="2026-12-10"):
+    j = client.get("/api/nba/players", params={"game_day": day})
+    assert j.status_code == 200, j.text
+    return j.json(), {r["player_id"]: r for r in j.json()["rows"]}
+
+
+def test_players_for_a_game_day_have_team_opp_and_recent_minutes(client, dbs):
+    _history(dbs[1])
+    j, by = _rows(client)
+    assert j["game_day"] == "2026-12-10" and j["season"] == 2027
+    assert set(by) == {"A", "B", "C"}  # D's team is not playing
+    a, b, c = by["A"], by["B"], by["C"]
+    assert (a["team"], a["opp"], a["game_id"]) == ("NYK", "BOS", "2026-12-10_BOS_NYK")
+    assert (c["team"], c["opp"], c["injury_status"]) == ("BOS", "NYK", "Questionable")
+    # Recent minutes: last 5 games played before the game day, any season (DNP, preseason, same-day excluded).
+    assert a["minutes"] == pytest.approx((40 + 40 + 30 + 20) / 4) and a["minutes_games"] == 4
+    assert b["minutes"] is None and b["minutes_games"] == 0
+    assert [r["player_id"] for r in j["rows"]] == ["A", "C", "B"]  # recent minutes desc, none last
+    assert client.get("/api/nba/players", params={"game_day": "Dec 10"}).status_code == 400
+
+
+def test_rates_mix_seasons_by_weight_and_rookies_get_position_average(client, dbs):
+    _history(dbs[1])
+    _, by = _rows(client)
+    a = by["A"]
+    assert a["rate_source"] == "history"
+    # (1*(15+5) + .5*20) / (1*(30+20) + .5*40); the 2023 season is outside the 4-season window.
+    assert a["rates"]["pts"] == pytest.approx(30 / 70)
+    assert a["rates"]["reb"] == pytest.approx((1 * 4 + .5 * 4) / 70)
+    assert set(a["rates"]) == set(_STAT_COLS)
+    assert a["history_minutes"] == 90
+    assert by["C"]["rates"]["reb"] == pytest.approx(12 / 25)
+    # Rookie PG: pooled rate of PGs with history (only A here).
+    assert by["B"]["rate_source"] == "position"
+    assert by["B"]["rates"]["pts"] == pytest.approx(30 / 70)
+    assert by["B"]["history_minutes"] == 0
+
+
+def test_season_weights_and_recent_games_are_settings(client, dbs):
+    _history(dbs[1])
+    s = client.get("/api/nba/settings").json()
+    assert s == {"season_weights": [1.0, 0.5, 0.25, 0.125], "recent_games": 5}
+    r = client.put("/api/nba/settings", json={"season_weights": [1, 0, 0, 0], "recent_games": 2})
+    assert r.status_code == 200 and r.json() == {"season_weights": [1.0, 0.0, 0.0, 0.0], "recent_games": 2}
+    _, by = _rows(client)
+    assert by["A"]["rates"]["pts"] == pytest.approx(20 / 50)
+    assert by["A"]["minutes"] == pytest.approx((30 + 20) / 2) and by["A"]["minutes_games"] == 2
+    # Partial update keeps the other setting; bad values are refused.
+    assert client.put("/api/nba/settings", json={"recent_games": 3}).json()["season_weights"] == [1.0, 0.0, 0.0, 0.0]
+    for bad in ({"season_weights": [0, 0]}, {"season_weights": [1, -1]}, {"season_weights": []},
+                {"season_weights": [1] * 7}, {"recent_games": 0}, {"recent_games": 83}):
+        assert client.put("/api/nba/settings", json=bad).status_code in (400, 422), bad
+    assert client.get("/api/nba/settings").json()["recent_games"] == 3
+
+
+def test_players_before_any_history_have_no_rates(client, dbs):
+    from fp import nba_db
+    con = nba_db.connect(dbs[1])
+    con.execute("INSERT INTO players (player_id, full_name, search_name, position, team) VALUES ('B','Beta','beta','PG','NYK')")
+    con.execute("INSERT INTO games (game_id, game_day, away_team, home_team, status) "
+                "VALUES ('2026-12-10_BOS_NYK','2026-12-10','BOS','NYK','scheduled')")
+    con.commit()
+    con.close()
+    _, by = _rows(client)
+    assert by["B"]["rates"] is None and by["B"]["rate_source"] is None and by["B"]["minutes"] is None
+
+
+def test_game_days_list_only_the_current_season(client, dbs):
+    # The 3-season backfill fills games with history; the picker shows the default game day's season only.
+    _history(dbs[1])
+    from fp import nba_db
+    con = nba_db.connect(dbs[1])
+    con.execute("INSERT INTO games (game_id, game_day, away_team, home_team, season, season_type, status) "
+                "VALUES ('2026-12-11_SAS_BOS','2026-12-11','SAS','BOS',2027,2,'scheduled')")
+    con.commit()
+    con.close()
+    days = [d["game_day"] for d in client.get("/api/nba/game_days").json()]
+    assert "2026-12-11" in days and "2026-11-20" in days
+    assert "2026-03-01" not in days and "2023-01-01" not in days
+
+
+def test_an_old_unsettled_backfilled_game_does_not_pull_the_default_back(client, dbs):
+    # A 2024 game ESPN left 'suspended' (or a stale in_progress) must not make 2024 the default game day.
+    _games(dbs[1], [
+        ("2024-02-01_NYK_CHA", "2024-02-01", "2024-02-02T00:00:00Z", "NYK", "CHA", "suspended", 50, 48),
+        ("2026-12-09_HOU_LAC", "2026-12-09", "2026-12-10T03:30:00Z", "HOU", "LAC", "final", 101, 99),
+        ("2026-12-10_SAS_BOS", "2026-12-10", "2026-12-11T01:00:00Z", "SAS", "BOS", "scheduled", None, None),
+    ])
+    days = client.get("/api/nba/game_days").json()
+    assert [d["game_day"] for d in days if d["default"]] == ["2026-12-10"]

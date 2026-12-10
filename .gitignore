@@ -6,3 +6,5 @@ data/exports/
 .venv/
 .pytest_cache/
 data/*.db-*
+data/*.log
+data/*.pid
