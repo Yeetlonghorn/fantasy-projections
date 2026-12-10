@@ -25,7 +25,7 @@ The old `wip` snapshot (8bad71c) is kept on branch `wip-backup-8bad71c`.
 | #6 Implied minutes + 240 fill | done | 30a332e | yes |
 | #7 Who's OUT | done | 44fe626 | yes |
 | #8 Simulation, Floor/Median/Ceiling, freeze | done | 865d1b9 | yes |
-| #10 Refresh schedule | done | see git log "NBA #10" | yes |
+| #10 Refresh schedule | done | 3b97f5b | yes |
 
 ## BLOCKED questions
 - #4 (issue comment): (1) stats with no prop filled with per-minute rate x recent minutes until #6; (2) DK points mean without DD/TD bonus until #8; (3) prop distributions (NB sizes pts 20, reb 25, ast 20, 3PM 40, combos 22-25; Poisson STL/BLK/TOV); (4) team points sd 12 / margin sd 12; (5) RotoWire has no Circa NBA props (Circa weighs 3x only on game lines). All built with these provisional values.
