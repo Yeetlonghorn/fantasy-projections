@@ -103,7 +103,7 @@ $("impfile").onchange=async()=>{
       sessionStorage.setItem("impmsg",`Imported ${j.label||f.name} — ${j.rows} players`)}catch(e){}
     if(j.reprojecting){ // refresh.js reloads the page when the projection run finishes
       $("err").textContent="";$("status").textContent=`Imported ${j.label||f.name} — ${j.rows} players. Projecting…`;
-      if(window.fpPoll)window.fpPoll();
+      if(window.fpPoll)window.fpPoll(true);
     }else location.reload();
   }catch(e){$("err").textContent="Import failed: "+e}
   finally{$("imp").disabled=false;$("imp").textContent="Import DK salaries (CSV)";$("impfile").value=""}

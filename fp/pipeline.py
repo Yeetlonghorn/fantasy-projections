@@ -18,12 +18,12 @@ except ImportError:  # pragma: no cover
 from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
-VERSION = 11  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 12  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}
 _STATUS = {sp: {"sport": sp, "running": False, "last_ok": None, "last_error": None, "last_run_id": None,
-                "started": None, "step": None, "progress": 0} for sp in SPORTS}
+                "started": None, "finished": None, "step": None, "progress": 0} for sp in SPORTS}
 _STATUS["nfl"].update(season=None, week=None)
 _STATUS["nba"].update(game_day=None, dk_blocked=None)
 # NFL names kept for existing callers.
@@ -130,7 +130,8 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
         log(f"[FAIL] pipeline: {e!r}")
         return None
     finally:
-        STATUS.update(running=False, step=None, progress=100)
+        STATUS.update(running=False, step=None, progress=100,
+                      finished=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         _lock.release()
 
 
@@ -215,7 +216,12 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
             if failed:
                 msg.append("failed: " + ", ".join(failed) + " (see console)")
             st.update(last_error="; ".join(msg))
-        if not failed:  # a DK block is the expected state (ADR 0006), not a failed refresh
+        if run_id:
+            st.update(last_run_id=run_id)
+        # A finished run counts as an update when the market odds and the projection step worked (even with no
+        # props posted yet); other failed sources stay in last_error (shown next to the time); a DK block is the
+        # expected state (ADR 0006).
+        if not {"rotowire nba odds", "nba projections"} & set(failed):
             st.update(last_ok=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         return run_id
     except Exception as e:
@@ -223,8 +229,108 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
         log(f"[FAIL] NBA pipeline: {e!r}")
         return None
     finally:
-        st.update(running=False, step=None, progress=100)
+        st.update(running=False, step=None, progress=100,
+                  finished=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         lk.release()
+
+
+# --------------------------------------------------------------------------- refresh schedule (#10)
+# Auto-refresh: every FP_REFRESH_MIN minutes (the normal schedule, 0 = off) for both sports; NBA also refreshes
+# every PRE_TIP_EVERY minutes in the PRE_TIP_WINDOW minutes before a game day's first tip.
+PRE_TIP_WINDOW = 90
+PRE_TIP_EVERY = 10
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _utc(v) -> datetime | None:
+    if not v:
+        return None
+    try:
+        t = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _iso(t: datetime) -> str:
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def normal_refresh_minutes() -> int:
+    import os
+    try:
+        return max(0, int(os.environ.get("FP_REFRESH_MIN", "0") or 0))
+    except ValueError:
+        return 0
+
+
+def nba_next_first_tip(con, now: datetime) -> datetime | None:
+    """The next game day's first tip after now (postponed/canceled games don't count)."""
+    r = con.execute("""SELECT MIN(first) FROM (SELECT MIN(tip_utc) AS first FROM games
+                       WHERE COALESCE(status, '') NOT IN ('postponed', 'canceled') AND tip_utc IS NOT NULL
+                       GROUP BY game_day) WHERE first > ?""", (_iso(now),)).fetchone()
+    return _utc(r[0]) if r else None
+
+
+def _last_refresh(sport: str) -> datetime | None:
+    """When this sport's schedule clock last reset: the end of this process's last refresh (else its start, while
+    one runs), else the newest saved projection run. Measuring from the end keeps a slow run from being
+    followed straight away by the next one."""
+    st = _STATUS[sport]
+    t = _utc(st.get("finished")) or _utc(st.get("started"))
+    if t:
+        return t
+    import sqlite3
+    path = nba_db.DB_PATH if sport == "nba" else db.DB_PATH
+    try:  # plain read with a busy timeout: no schema setup on every tick
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        try:
+            r = con.execute("SELECT created_at FROM projection_runs ORDER BY run_id DESC LIMIT 1").fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:  # no database (or table) yet
+        return None
+    return _utc(r[0]) if r else None
+
+
+def refresh_schedule(sport: str, now: datetime | None = None) -> dict:
+    """{refresh_minutes: the interval in force now (0 = auto-refresh off), next_refresh: UTC ISO time the next
+    auto-refresh is due (None when off), pre_tip: inside NBA's pre-tip window}."""
+    now = now or utc_now()
+    normal = normal_refresh_minutes()
+    if normal <= 0:
+        return {"refresh_minutes": 0, "next_refresh": None, "pre_tip": False}
+    tip = None
+    if sport == "nba":
+        con = nba_db.connect()
+        try:
+            tip = nba_next_first_tip(con, now)
+        finally:
+            con.close()
+    start = tip - timedelta(minutes=PRE_TIP_WINDOW) if tip else None
+    pre_tip = bool(start and start <= now < tip)
+    last = _last_refresh(sport)
+    if last is None:
+        nxt = now
+    else:
+        # due at the first moment t with t - last >= the interval in force at t
+        nxt = last + timedelta(minutes=normal)
+        if start:
+            fast = max(last + timedelta(minutes=PRE_TIP_EVERY), start)
+            if fast < tip:
+                nxt = min(nxt, fast)
+        nxt = max(nxt, now)
+    return {"refresh_minutes": PRE_TIP_EVERY if pre_tip and PRE_TIP_EVERY < normal else normal,
+            "next_refresh": _iso(nxt), "pre_tip": pre_tip}
+
+
+def refresh_due(sport: str, now: datetime | None = None) -> bool:
+    now = now or utc_now()
+    sched = refresh_schedule(sport, now)
+    return bool(sched["next_refresh"]) and not _STATUS[sport]["running"] and _utc(sched["next_refresh"]) <= now
 
 
 def has_history(con) -> bool:

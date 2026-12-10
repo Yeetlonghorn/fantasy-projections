@@ -1,6 +1,6 @@
 // Header widget: last-updated time, Refresh button with % progress, and an out-of-date server warning.
 (function () {
-  const PAGE_VERSION = 11; // must match fp/pipeline.py VERSION
+  const PAGE_VERSION = 12; // must match fp/pipeline.py VERSION
   const SPORT = window.fpSport || "nfl";
   const sp = document.querySelector("header .sp");
   if (!sp) return;
@@ -17,7 +17,7 @@
   document.querySelector("header").after(warn);
 
   const $ = id => box.querySelector("#" + id);
-  let wasRunning = false;
+  let wasRunning = false, mine = false, newData = false;
   const fmt = iso => {
     if (!iso) return "never";
     const d = new Date(iso), m = Math.round((Date.now() - d) / 60000);
@@ -37,17 +37,33 @@
       $("upd").textContent = ""; $("refresh").disabled = true;
     } else {
       $("prog").hidden = true; $("refresh").disabled = false;
-      $("upd").textContent = s.last_error ? "Update failed: " + s.last_error : "Last updated " + fmt(s.last_ok);
-      if (wasRunning) location.reload();
+      let line = "Last updated " + fmt(s.last_ok);
+      if (s.next_refresh) {
+        const nt = new Date(s.next_refresh).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        line += " \u00b7 next " + nt + (s.pre_tip ? " (every " + s.refresh_minutes + " min before tip-off)" : "");
+      }
+      const u = $("upd"); u.textContent = line; u.title = "";
+      if (s.last_error) {
+        const pr = document.createElement("span");
+        pr.className = "updwarn"; pr.textContent = " \u00b7 Problem: " + s.last_error;
+        u.appendChild(pr); u.title = s.last_error;
+      }
+      if (wasRunning) { if (mine) { location.reload(); return; } newData = true; }
+      if (newData) {
+        const a = document.createElement("a");
+        a.href = "#"; a.className = "updnew"; a.textContent = " \u00b7 New data: reload";
+        a.onclick = e => { e.preventDefault(); location.reload(); };
+        u.appendChild(a);
+      }
     }
     wasRunning = s.running;
     setTimeout(poll, s.running ? 1000 : 15000);
   }
   $("refresh").onclick = async () => {
     await fetch("/api/refresh?sport=" + SPORT, { method: "POST" });
-    wasRunning = true; $("prog").hidden = false; $("bar").style.width = "0%"; $("pct").textContent = "0% · starting";
+    wasRunning = true; mine = true; $("prog").hidden = false; $("bar").style.width = "0%"; $("pct").textContent = "0% · starting";
     $("refresh").disabled = true; setTimeout(poll, 500);
   };
-  window.fpPoll = poll;
+  window.fpPoll = own => { if (own) { mine = true; wasRunning = true; } poll(); };
   poll();
 })();

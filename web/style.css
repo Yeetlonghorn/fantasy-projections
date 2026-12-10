@@ -81,3 +81,5 @@ header{flex-wrap:wrap;row-gap:6px}
 html[data-sport=nba] header{gap:12px}
 header #nbaslate{max-width:250px}header #nbaimp{white-space:nowrap;padding:4px 8px}
 #nbadk{padding:10px 16px;text-align:left}
+.updwarn{color:var(--warn)}
+.updnew{color:var(--acc);margin-left:0}

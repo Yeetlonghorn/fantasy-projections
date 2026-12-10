@@ -51,7 +51,8 @@ def main():
     ap.add_argument("--serve", action="store_true")
     ap.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to allow other devices on your network")
     ap.add_argument("--port", type=int, default=8000)
-    ap.add_argument("--refresh-minutes", type=int, default=30, help="auto-refresh while serving (0 = off)")
+    ap.add_argument("--refresh-minutes", type=int, default=30,
+                    help="auto-refresh both sports every N min (NBA also every 10 min before tip-off; 0 = off)")
     a = ap.parse_args()
 
     if a.sport == "nba":
@@ -64,8 +65,8 @@ def main():
 
     if a.serve:
         import uvicorn
-        # Auto-refresh runs the NFL pipeline; the NBA schedule comes with its own ticket (#10).
-        os.environ["FP_REFRESH_MIN"] = str(a.refresh_minutes if a.sport == "nfl" else 0)
+        # Auto-refresh for both sports, each on its own schedule (NBA: every 10 min before the first tip).
+        os.environ["FP_REFRESH_MIN"] = str(a.refresh_minutes)
         if a.season and a.week:
             os.environ["FP_SEASON"], os.environ["FP_WEEK"] = str(a.season), str(a.week)
         free_port(a.port)

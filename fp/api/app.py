@@ -689,6 +689,12 @@ def _refresh(odds_only: bool = True, sport: str = "nfl"):
         return
     season = int(os.environ["FP_SEASON"]) if os.environ.get("FP_SEASON") else None
     week = int(os.environ["FP_WEEK"]) if os.environ.get("FP_WEEK") else None
+    if odds_only:  # the first refresh of an empty database always loads history (as run_week.py does)
+        con = _con()
+        try:
+            odds_only = pipeline.has_history(con)
+        finally:
+            con.close()
     pipeline.run(season, week, odds_only=odds_only)
 
 
@@ -703,7 +709,6 @@ def _sport(sport: str) -> str:
 @app.get("/api/status")
 def status(sport: str = "nfl"):
     from fp import pipeline
-    import os
     sport = _sport(sport)
     st = dict(pipeline.status(sport))
     if not st.get("last_ok"):  # site started without a refresh: use the latest saved run
@@ -715,9 +720,11 @@ def status(sport: str = "nfl"):
                 st["last_ok"] = con.execute("SELECT MAX(updated_at) FROM players").fetchone()[0]
         finally:
             con.close()
-    # Auto-refresh is NFL only for now; the NBA schedule arrives with its own ticket (#10).
-    minutes = int(os.environ.get("FP_REFRESH_MIN", "0") or 0) if sport == "nfl" else 0
-    return {**st, "version": pipeline.VERSION, "refresh_minutes": minutes}
+    try:
+        sched = pipeline.refresh_schedule(sport)
+    except Exception:  # a busy database must not turn the status line into "Server offline"
+        sched = {"refresh_minutes": pipeline.normal_refresh_minutes(), "next_refresh": None, "pre_tip": False}
+    return {**st, "version": pipeline.VERSION, **sched}
 
 
 @app.post("/api/refresh")
@@ -731,21 +738,35 @@ def refresh(sport: str = "nfl"):
     return {"started": True}
 
 
+def _schedule_tick(sport: str) -> bool:
+    """Run this sport's refresh if its schedule says it is due (pipeline.refresh_schedule). True when one ran."""
+    from fp import pipeline
+    if not pipeline.refresh_due(sport):
+        return False
+    _refresh(sport=sport)
+    return True
+
+
 @app.on_event("startup")
 def _auto_refresh():
-    import os
+    """One schedule thread per sport, so a long refresh of one sport never delays the other's (#10).
+    FP_REFRESH_MIN = the normal schedule for both sports (0 = auto-refresh off)."""
     import threading
     import time
-    minutes = int(os.environ.get("FP_REFRESH_MIN", "0") or 0)
-    if minutes <= 0:
+    from fp import pipeline
+    if pipeline.normal_refresh_minutes() <= 0:
         return
 
-    def loop():
+    def loop(sport):
         while True:
-            time.sleep(minutes * 60)
-            _refresh()
+            time.sleep(30)
+            try:
+                _schedule_tick(sport)
+            except Exception as e:  # a bad tick (e.g. db busy) must not end the schedule
+                print(f"[FAIL] {sport} auto-refresh: {e!r}")
 
-    threading.Thread(target=loop, daemon=True).start()
+    for sp in pipeline.SPORTS:
+        threading.Thread(target=loop, args=(sp,), daemon=True, name=f"auto-refresh-{sp}").start()
 
 
 # --------------------------------------------------------------------------- static (must be last)

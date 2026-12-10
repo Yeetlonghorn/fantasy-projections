@@ -48,3 +48,8 @@
 | 2026-12-10 | Lint (QA) | #8 diff vs CLAUDE.md | Haiku | 49k |
 | 2026-12-10 | Probe (QA) | #8 tests 3.13/3.9, screenshots, data sanity | Haiku | 43k |
 | 2026-12-10 | /code-review | #8 diff review | (skill) | 81k |
+| 2026-12-10 | Pixel (Product) | #10 status line: next refresh, pre-tip note, Problem text, screenshots | Sonnet | 38k |
+| 2026-12-10 | Lint (QA) | #10 diff vs CLAUDE.md | Haiku | 59k |
+| 2026-12-10 | Probe (QA) | #10 tests 3.13/3.9 | Haiku | 35k |
+| 2026-12-10 | /code-review | #10 diff review | (skill) | 63k |
+| 2026-12-10 | Pixel (Product) | #10 review fixes: no reload after background refresh ("New data: reload"), interval from API, import fpPoll(true) | Sonnet | 10k |
