@@ -83,3 +83,8 @@ header #nbaslate{max-width:250px}header #nbaimp{white-space:nowrap;padding:4px 8
 #nbadk{padding:10px 16px;text-align:left}
 .updwarn{color:var(--warn)}
 .updnew{color:var(--acc);margin-left:0}
+.pos.PG{background:#e5647a}.pos.SG{background:#e8a24a}.pos.SF{background:#3fbf8f}.pos.PF{background:#4ea1ff}.pos.C{background:#9a8ae0}
+.nteam{padding:1px 8px;font-size:11px;border-radius:10px;color:var(--mut)}
+.nteam.off{background:var(--bad);color:#fff;border-color:var(--bad);text-decoration:line-through}
+#nteams{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+tr.tipped td.l .tipd{font-size:10px;color:var(--mut);margin-left:6px}

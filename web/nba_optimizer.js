@@ -1,0 +1,179 @@
+// NBA DK Classic optimizer page. Loaded after optimizer.js (which returns early for NBA); uses its $ and esc helpers.
+(function(){
+if(window.fpSport!=="nba")return;
+const POS=["ALL","PG","SG","SF","PF","C"];
+const S={pool:[],left:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},teamsOff:new Set(),run:null,gd:null,dg:null,slate:null,sort:"proj",dir:-1,lus:[],es:null};
+const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}return null};
+const SLK=d=>"fp.nbaSlate."+d,OPK=g=>"fp.nbaOpt."+g,SETK="fp.nbaOptSettings";
+const SET=["nn","nmin_unique","nrandomness","nmin_salary","nmax_exposure"];
+const val=p=>p.salary?p.proj/(p.salary/1000):0;
+const rp=p=>Array.isArray(p.roster_positions)?p.roster_positions:String(p.roster_positions||p.position||"").split(/[\/,]/).map(x=>x.trim());
+const p1=p=>String(p.position||"").split("/")[0];
+const f1=v=>v==null?"–":Number(v).toFixed(1);
+const col={name:p=>p.name,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val,p90:p=>p.p90==null?-1:p.p90};
+const posBadge=pos=>`<span class="pos ${esc(String(pos||"").split("/")[0])}">${esc(pos)}</span>`;
+const notice=t=>{const n=$("nnotice");n.textContent=t||"";n.hidden=!t};
+const errText=async r=>{try{const j=await r.json(),d=j.detail;
+  if(Array.isArray(d))return d.map(x=>{const l=Array.isArray(x.loc)?x.loc[x.loc.length-1]:"";return (l!==""&&l!=null?l+": ":"")+(x.msg||JSON.stringify(x))}).join("; ");
+  return d||r.status}catch(e){return r.status}};
+
+// ---- saved work
+function saveOpt(){if(!S.dg)return;
+  LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp,teamsOff:[...S.teamsOff]}))}
+function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};S.teamsOff=new Set();
+  let o=null;try{o=JSON.parse(LS(OPK(S.dg))||"null")}catch(e){}
+  if(!o)return;
+  const ids=new Set(S.pool.map(p=>p.dk_player_id)),teams=new Set(S.pool.map(p=>p.team));
+  (o.lock||[]).forEach(i=>{if(ids.has(i))S.lock.add(i)});
+  (o.excl||[]).forEach(i=>{if(ids.has(i)&&!S.lock.has(i))S.excl.add(i)});
+  Object.entries(o.exp||{}).forEach(([k,v])=>{if(ids.has(+k))S.exp[k]=v});
+  (o.teamsOff||[]).forEach(t=>{if(teams.has(t))S.teamsOff.add(t)});
+}
+function saveSettings(){const o={};SET.forEach(k=>o[k]=$(k).value);LS(SETK,JSON.stringify(o))}
+function restoreSettings(){let o=null;try{o=JSON.parse(LS(SETK)||"null")}catch(e){}
+  if(o)SET.forEach(k=>{if(o[k]!=null&&o[k]!=="")$(k).value=o[k]});
+  SET.forEach(k=>$(k).onchange=saveSettings)}
+
+// ---- pool table
+function pillUi(){$("npills").innerHTML=POS.map(p=>`<button data-k="${p}" class="${p===S.pos?"on":""}">${p}</button>`).join("");
+  $("npills").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.pos=b.dataset.k;pillUi();render()})}
+function teamsUi(){const ts=[...new Set(S.pool.map(p=>p.team))].sort();
+  $("nteams").innerHTML=ts.map(t=>`<button class="nteam${S.teamsOff.has(t)?" off":""}" data-t="${esc(t)}">${esc(t)}</button>`).join("");
+  $("nteams").querySelectorAll("button").forEach(b=>b.onclick=()=>{const t=b.dataset.t;
+    S.teamsOff.has(t)?S.teamsOff.delete(t):S.teamsOff.add(t);saveOpt();teamsUi();render()})}
+function leftUi(){const L=S.left||[];$("nleft").hidden=!L.length;if(!L.length)return;
+  const out=L.filter(x=>/out/i.test(x.reason||"")).length,rest=L.length-out;
+  $("nleft").textContent=`${L.length} left out: ${out} OUT, ${rest} without a projection`;
+  $("nleft").title=L.map(x=>`${x.name} (${x.team}, $${(x.salary||0).toLocaleString()}): ${x.reason}`).join("\n")}
+function render(){
+  const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"],["p90","Ceiling"]];
+  $("nthead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}" class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th></tr>';
+  document.querySelectorAll("#nthead th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;
+    if(S.sort===k)S.dir*=-1;else{S.sort=k;S.dir=k==="name"||k==="team"?1:-1}render()});
+  const q=S.q.toLowerCase();
+  const rows=S.pool.filter(p=>(S.pos==="ALL"||rp(p).includes(S.pos))&&(!q||(p.name+" "+p.team).toLowerCase().includes(q)));
+  const f=col[S.sort];
+  rows.sort((a,b)=>{const x=f(a),y=f(b);return (typeof x==="string"?x.localeCompare(y):x-y)*S.dir});
+  $("ntbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),X=S.excl.has(id)||S.teamsOff.has(p.team);
+    const st=p.status?`<span class="inj${p.status==="OUT"?" Out":""}" title="Injury status">${esc(p.status)}</span>`:"";
+    const fz=p.frozen?`<span class="tipd" title="Frozen at tip-off: numbers will not change">tipped</span>`:"";
+    return `<tr class="${L?"locked":""} ${X?"excluded":""}"><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}</td>
+    <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${f1(p.p90)}</td>
+    <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
+    <td><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button></td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
+  $("npinfo").textContent=`(${rows.length}/${S.pool.length})`;
+  document.querySelectorAll("#ntbody [data-l]").forEach(b=>b.onclick=()=>{const id=+b.dataset.l;S.lock.has(id)?S.lock.delete(id):(S.lock.add(id),S.excl.delete(id));saveOpt();render()});
+  document.querySelectorAll("#ntbody [data-x]").forEach(b=>b.onclick=()=>{const id=+b.dataset.x;S.excl.has(id)?S.excl.delete(id):(S.excl.add(id),S.lock.delete(id));saveOpt();render()});
+  document.querySelectorAll("#ntbody input.ex").forEach(i=>i.onchange=()=>{const v=i.value===""?null:Math.max(0,Math.min(100,+i.value));
+    if(v==null)delete S.exp[i.dataset.id];else S.exp[i.dataset.id]=v;saveOpt()});
+}
+
+// ---- optimize
+function body(){
+  const g=id=>+$(id).value,ex={};
+  for(const [k,v] of Object.entries(S.exp))ex[k]=v/100;
+  return {game_day:S.gd,draft_group_id:S.dg,run_id:S.run,n:g("nn"),locks:[...S.lock],excludes:[...S.excl],exclude_teams:[...S.teamsOff],
+    exposures:ex,max_exposure:g("nmax_exposure")/100,min_unique:g("nmin_unique"),randomness:g("nrandomness"),min_salary:g("nmin_salary")};
+}
+const post=url=>fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body())});
+const TIP="Sum of each player's exposure % across all generated lineups. Higher = this lineup shares more players with the rest of the set.";
+$("ngo").onclick=async()=>{
+  if(!S.dg)return;
+  $("nerr").textContent="";$("nstatus").textContent="Optimizing…";$("ngo").disabled=true;
+  try{const r=await post("/api/nba/optimize");
+    if(!r.ok){$("nerr").textContent=await errText(r);$("nstatus").textContent="";return}
+    const j=await r.json();S.lusDg=S.dg;
+    $("nstatus").textContent=j.requested!=null&&j.n<j.requested?`Only ${j.n} of ${j.requested} lineups: the locks, exposure and min-unique settings allow no more.`:`${j.n} lineups`;$("ncsv").disabled=false;show(j);
+  }catch(e){$("nerr").textContent="Could not reach the server.";$("nstatus").textContent=""}
+  finally{$("ngo").disabled=false}
+};
+$("ncsv").onclick=()=>{ // built from the lineups on screen, so the file always matches the cards
+  if(!S.lus.length)return;
+  const txt="PG,SG,SF,PF,C,G,F,UTIL\n"+S.lus.map(lu=>lu.players.map(p=>p.dk_player_id).join(",")).join("\n")+"\n";
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv"}));a.download=`dk_nba_lineups_${S.lusDg}.csv`;a.click();
+};
+function show(j){
+  $("nexpo").innerHTML=j.exposure.map(e=>`<tr><td class="l">${posBadge(e.position)} ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
+  S.lus=j.lineups;S.es=j.exposure_sum;
+  const s=S.es;
+  $("nesum").innerHTML=s?`<span title="${esc(TIP)}">Exposure sum — avg ${Math.round(s.avg)}% · min ${Math.round(s.min)}% · max ${Math.round(s.max)}%</span> <label style="margin-left:1em">Sort lineups by <select id="nlsort"><option value="proj">Projection</option><option value="exp_hi">Exposure sum high→low</option><option value="exp_lo">Exposure sum low→high</option></select></label>`:"";
+  if($("nlsort"))$("nlsort").onchange=cards;
+  cards();
+}
+function cards(){
+  const avg=S.es?S.es.avg:0,m=$("nlsort")?$("nlsort").value:"proj";
+  const o=S.lus.map((lu,i)=>({lu,i}));
+  if(m==="exp_hi")o.sort((a,b)=>b.lu.exposure_sum-a.lu.exposure_sum||a.i-b.i);
+  else if(m==="exp_lo")o.sort((a,b)=>a.lu.exposure_sum-b.lu.exposure_sum||a.i-b.i);
+  $("ncards").innerHTML=o.map(({lu,i})=>{
+    const d=Math.round(lu.exposure_sum-avg),c=d>0?"#b45309":d<0?"#2563eb":"inherit";
+    const dt=d===0?"±0":(d>0?"+":"−")+Math.abs(d);
+    return `<div class="card"><div class="h"><span style="flex:none">#${i+1}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()} · <span title="${esc(TIP)}">Exp ${Math.round(lu.exposure_sum)}%</span> <span style="color:${c};opacity:.85;font-size:.9em" title="${esc(TIP)}">(${dt} vs avg)</span></span></div><table>`+
+    lu.players.map(p=>`<tr><td class="mut">${esc(p.slot)}</td><td class="l">${esc(p.name)}</td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>"}).join("");
+}
+function clearResults(){S.lus=[];S.es=null;$("ncards").innerHTML="";$("nesum").innerHTML="";$("nexpo").innerHTML="";$("ncsv").disabled=true;$("nstatus").textContent=""}
+
+// ---- loading
+async function loadPool(){
+  clearResults();$("nerr").textContent="";
+  S.pool=[];S.left=[];S.run=null;
+  if(!S.dg){render();teamsUi();leftUi();return}
+  const dg=S.dg,gd=S.gd;
+  const r=await fetch(`/api/nba/pool?game_day=${encodeURIComponent(gd)}&draft_group_id=${dg}`);
+  if(dg!==S.dg||gd!==S.gd)return; // a newer slate was chosen meanwhile
+  if(!r.ok){notice((await errText(r))+" Press Refresh to build projections.");render();teamsUi();leftUi();return}
+  const j=await r.json();
+  S.run=j.run_id;S.pool=j.rows||[];S.left=j.left_out||[];
+  notice(S.slate&&S.slate.locked?"This slate has started: DraftKings no longer takes new lineups for it. Lineups built here are for reference only.":"");
+  restoreOpt();teamsUi();leftUi();render();
+}
+const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
+let SLATES=[];
+async function loadSlates(){
+  S.dg=null;S.slate=null;
+  const gd0=S.gd;
+  const r=await fetch("/api/nba/slates?game_day="+encodeURIComponent(gd0));
+  if(gd0!==S.gd)return; // a newer game day was chosen meanwhile
+  const j=r.ok?await r.json():{slates:[],blocked:null};
+  SLATES=j.slates||[];
+  if(!SLATES.length){$("nslate").innerHTML='<option disabled selected>No DK slates</option>';$("nslate").disabled=true;
+    notice((j.blocked?j.blocked+" ":"")+"No DraftKings slates for this game day. DraftKings may be blocking automatic downloads: open your contest on draftkings.com, click 'Export to CSV' (salary file), then use Import DK salaries.");
+    return loadPool()}
+  $("nslate").disabled=false;
+  $("nslate").innerHTML=SLATES.map(s=>`<option value="${s.draft_group_id}">${esc(s.label)} · ${s.games} game${s.games===1?"":"s"} · ${esc(tipFmt(s.start_utc))}${s.locked?" · started":""}</option>`).join("");
+  const want=LS(SLK(S.gd)),d=SLATES.find(s=>s.default);
+  const pick=SLATES.find(s=>String(s.draft_group_id)===want)||d||SLATES[0];
+  $("nslate").value=String(pick.draft_group_id);S.dg=pick.draft_group_id;S.slate=pick;notice("");
+  return loadPool();
+}
+$("nslate").onchange=()=>{S.dg=+$("nslate").value;S.slate=SLATES.find(s=>s.draft_group_id===S.dg);LS(SLK(S.gd),String(S.dg));loadPool().catch(()=>{$("nerr").textContent="Could not reach the server."})};
+$("ngameday").onchange=()=>{S.gd=$("ngameday").value;loadSlates().catch(()=>{$("nerr").textContent="Could not reach the server."})};
+$("nq").oninput=e=>{S.q=e.target.value;render()};
+$("nclear").onclick=()=>{S.lock.clear();S.excl.clear();S.exp={};S.teamsOff.clear();saveOpt();teamsUi();render()};
+$("nimp").onclick=()=>$("nimpfile").click();
+$("nimpfile").onchange=async()=>{
+  const f=$("nimpfile").files[0];if(!f)return;
+  const b=$("nimp");$("nerr").textContent="";b.disabled=true;b.textContent="Importing…";
+  try{
+    const r=await fetch("/api/nba/slates/import?label="+encodeURIComponent(f.name.replace(/\.csv$/i,"")),{method:"POST",headers:{"Content-Type":"text/csv"},body:await f.text()});
+    if(!r.ok){$("nerr").textContent="Import failed: "+await errText(r);return}
+    const j=await r.json();LS(SLK(j.game_day),String(j.draft_group_id));
+    const i=[].findIndex.call($("ngameday").options,o=>o.value===j.game_day);
+    if(i<0){$("nerr").textContent=`Imported ${j.label} (${j.rows} players) for ${j.game_day}, which is not in the Game day list yet.`;return}
+    $("ngameday").selectedIndex=i;S.gd=j.game_day;await loadSlates();
+    $("nstatus").textContent=`Imported ${j.label} — ${j.rows} players`;
+  }catch(e){$("nerr").textContent="Import failed: "+e}
+  finally{b.disabled=false;b.textContent="Import DK salaries (CSV)";$("nimpfile").value=""}
+};
+(async()=>{
+  restoreSettings();pillUi();
+  try{
+    const days=await (await fetch("/api/nba/game_days")).json();
+    if(!days.length){$("ngameday").innerHTML="<option>None yet</option>";$("ngameday").disabled=true;
+      notice("No NBA game days yet. The NBA schedule, odds and projections are still being built.");return}
+    $("ngameday").innerHTML=days.map(d=>`<option value="${esc(d.game_day)}">${new Date(d.game_day+"T12:00:00").toLocaleDateString([],{weekday:"short",month:"short",day:"numeric"})} · ${d.games} game${d.games===1?"":"s"}</option>`).join("");
+    const di=days.findIndex(d=>d.default);$("ngameday").selectedIndex=di>=0?di:0;
+    S.gd=$("ngameday").value;await loadSlates();
+  }catch(e){$("nerr").textContent="Could not reach the server."}
+})();
+})();

@@ -35,90 +35,30 @@ def load_pool(con, run_id: int, draft_group_id: int) -> list[dict]:
     return out
 
 
-def _solve(pool, score, lb, ub, prev, *, qb_stack, bring_back, no_opp_dst, max_per_team, min_salary):
-    n = len(pool)
-    rows, lo, hi = [], [], []  # each row: (dict col->coef)
-
-    def add(coefs, l, h):
-        rows.append(coefs)
-        lo.append(l)
-        hi.append(h)
-
-    idx = defaultdict(list)
-    for i, p in enumerate(pool):
-        idx[p["position"]].append(i)
-    one = lambda ids: {i: 1.0 for i in ids}
-
-    add(one(idx["QB"]), 1, 1)
-    add(one(idx["DST"]), 1, 1)
-    add(one(idx["RB"]), 2, 3)
-    add(one(idx["WR"]), 3, 4)
-    add(one(idx["TE"]), 1, 2)
-    add(one(idx["RB"] + idx["WR"] + idx["TE"]), 7, 7)
-    add({i: float(p["salary"]) for i, p in enumerate(pool)}, min_salary, CAP)
-
-    by_team = defaultdict(list)       # offensive players (incl QB) by team
-    for i, p in enumerate(pool):
-        if p["position"] in OFF:
-            by_team[p["team"]].append(i)
-    if max_per_team and max_per_team < 9:
-        for t, ids in by_team.items():
-            if len(ids) > max_per_team:
-                add(one(ids), 0, max_per_team)
-
-    # games: at least 2 distinct
+def add_game_rows(pool, first_var, add):
+    """At least 2 distinct games: one 0/1 var per game (<= sum of its players) from column first_var on.
+    Returns the new variable count (first_var when the pool has under 2 games)."""
     games = defaultdict(list)
     for i, p in enumerate(pool):
         games[p.get("game_id") or f"{p['team']}@{p.get('opp')}"].append(i)
-    if len(games) >= 2:
-        glist = list(games)
-        nv = n + len(glist)
-        for gi, g in enumerate(glist):
-            c = {j: -1.0 for j in games[g]}
-            c[n + gi] = 1.0
-            add(c, -np.inf, 0)  # g <= sum x
-        add({n + gi: 1.0 for gi in range(len(glist))}, 2, np.inf)
-    else:
-        nv = n
-
-    teams_qb = defaultdict(list)
-    for i in idx["QB"]:
-        teams_qb[pool[i]["team"]].append(i)
-    for t, qbs in teams_qb.items():
-        opp = {pool[i]["opp"] for i in qbs}
-        if qb_stack > 0:
-            mates = [i for i in by_team[t] if pool[i]["position"] in ("WR", "TE")]
-            c = {i: 1.0 for i in mates}
-            for q in qbs:
-                c[q] = -float(qb_stack)
-            add(c, 0, np.inf)
-        if bring_back > 0:
-            ot = next(iter(opp)) if opp else None
-            others = [i for i in by_team.get(ot, []) if pool[i]["position"] in SKILL]
-            c = {i: 1.0 for i in others}
-            for q in qbs:
-                c[q] = -float(bring_back)
-            add(c, 0, np.inf)
-    if no_opp_dst:
-        for d in idx["DST"]:
-            ot = pool[d]["opp"]
-            ids = by_team.get(ot, [])
-            if ids:
-                c = {i: 1.0 for i in ids}
-                c[d] = 9.0
-                add(c, -np.inf, 9)
-
-    A = lil_matrix((len(rows) + len(prev), nv))
-    lo2, hi2 = list(lo), list(hi)
-    for r, c in enumerate(rows):
-        for j, v in c.items():
-            A[r, j] = v
-    return A, lo2, hi2, nv
+    if len(games) < 2:
+        return first_var
+    glist = list(games)
+    for gi, g in enumerate(glist):
+        c = {j: -1.0 for j in games[g]}
+        c[first_var + gi] = 1.0
+        add(c, -np.inf, 0)  # g <= sum x
+    add({first_var + gi: 1.0 for gi in range(len(glist))}, 2, np.inf)
+    return first_var + len(glist)
 
 
-def optimize(pool, n=1, *, locks=(), excludes=(), max_exposure=1.0, min_unique=1, qb_stack=1,
-             bring_back=0, no_opp_dst=True, max_per_team=4, min_salary=0, randomness=0.0,
-             seed=None, exposures=None):
+def build_lineups(pool, n, roster, model, assemble, *, locks=(), excludes=(), max_exposure=1.0,
+                  min_unique=1, randomness=0.0, seed=None, exposures=None):
+    """Shared outer loop of the DK optimizers. One MILP per lineup: maximise the (perturbed) projection of
+    the y vars (one per pool row) under the exposure / lock / exclude bounds and the min-unique rows.
+    model(lb, ub) -> (rows, lo, hi, nv): the sport's constraint rows (list of {col: coef}) over nv columns,
+    the first len(pool) being y; extra columns are 0/1 integers. assemble(x, chosen) -> lineup dict.
+    Stops at the first infeasible lineup."""
     rng = np.random.default_rng(seed)
     locks, excludes = set(locks), set(excludes)
     exposures = exposures or {}
@@ -159,33 +99,109 @@ def optimize(pool, n=1, *, locks=(), excludes=(), max_exposure=1.0, min_unique=1
                 lb[i] = 1
         if (lb > ub).any():
             break
-        A, lo, hi, nv = _solve(pool, score, lb, ub, prev, qb_stack=qb_stack, bring_back=bring_back,
-                               no_opp_dst=no_opp_dst, max_per_team=max_per_team, min_salary=min_salary)
-        r0 = len(lo)
-        for j, L in enumerate(prev):
-            for i in L:
-                A[r0 + j, i] = 1.0
+        rows, lo, hi, nv = model(lb, ub)
+        rows, lo, hi = list(rows), list(lo), list(hi)
+        for L in prev:
+            rows.append({i: 1.0 for i in L})
             lo.append(0)
-            hi.append(9 - min_unique)
+            hi.append(roster - min_unique)
+        A = lil_matrix((len(rows), nv))
+        for r, c in enumerate(rows):
+            for j, v in c.items():
+                A[r, j] = v
         c = np.zeros(nv)
         c[:N] = -score
-        integ = np.ones(nv)
         bl = np.concatenate([lb, np.zeros(nv - N)])
         bu = np.concatenate([ub, np.ones(nv - N)])
         try:
-            res = milp(c, constraints=LinearConstraint(A.tocsr(), lo, hi), integrality=integ,
+            res = milp(c, constraints=LinearConstraint(A.tocsr(), lo, hi), integrality=np.ones(nv),
                        bounds=Bounds(bl, bu), options={"mip_rel_gap": 1e-6, "time_limit": 20})
         except Exception:
             break
         if res.x is None or res.status not in (0, 1):
             break
         chosen = [i for i in range(N) if res.x[i] > 0.5]
-        if len(chosen) != 9:
+        if len(chosen) != roster:
             break
         prev.append(chosen)
         counts[chosen] += 1
-        results.append(_build(pool, chosen))
+        results.append(assemble(res.x, chosen))
     return results
+
+
+def _solve(pool, *, qb_stack, bring_back, no_opp_dst, max_per_team, min_salary):
+    n = len(pool)
+    rows, lo, hi = [], [], []  # each row: (dict col->coef)
+
+    def add(coefs, l, h):
+        rows.append(coefs)
+        lo.append(l)
+        hi.append(h)
+
+    idx = defaultdict(list)
+    for i, p in enumerate(pool):
+        idx[p["position"]].append(i)
+    one = lambda ids: {i: 1.0 for i in ids}
+
+    add(one(idx["QB"]), 1, 1)
+    add(one(idx["DST"]), 1, 1)
+    add(one(idx["RB"]), 2, 3)
+    add(one(idx["WR"]), 3, 4)
+    add(one(idx["TE"]), 1, 2)
+    add(one(idx["RB"] + idx["WR"] + idx["TE"]), 7, 7)
+    add({i: float(p["salary"]) for i, p in enumerate(pool)}, min_salary, CAP)
+
+    by_team = defaultdict(list)       # offensive players (incl QB) by team
+    for i, p in enumerate(pool):
+        if p["position"] in OFF:
+            by_team[p["team"]].append(i)
+    if max_per_team and max_per_team < 9:
+        for t, ids in by_team.items():
+            if len(ids) > max_per_team:
+                add(one(ids), 0, max_per_team)
+
+    nv = add_game_rows(pool, n, add)
+
+    teams_qb = defaultdict(list)
+    for i in idx["QB"]:
+        teams_qb[pool[i]["team"]].append(i)
+    for t, qbs in teams_qb.items():
+        opp = {pool[i]["opp"] for i in qbs}
+        if qb_stack > 0:
+            mates = [i for i in by_team[t] if pool[i]["position"] in ("WR", "TE")]
+            c = {i: 1.0 for i in mates}
+            for q in qbs:
+                c[q] = -float(qb_stack)
+            add(c, 0, np.inf)
+        if bring_back > 0:
+            ot = next(iter(opp)) if opp else None
+            others = [i for i in by_team.get(ot, []) if pool[i]["position"] in SKILL]
+            c = {i: 1.0 for i in others}
+            for q in qbs:
+                c[q] = -float(bring_back)
+            add(c, 0, np.inf)
+    if no_opp_dst:
+        for d in idx["DST"]:
+            ot = pool[d]["opp"]
+            ids = by_team.get(ot, [])
+            if ids:
+                c = {i: 1.0 for i in ids}
+                c[d] = 9.0
+                add(c, -np.inf, 9)
+
+    return rows, lo, hi, nv
+
+
+def optimize(pool, n=1, *, locks=(), excludes=(), max_exposure=1.0, min_unique=1, qb_stack=1,
+             bring_back=0, no_opp_dst=True, max_per_team=4, min_salary=0, randomness=0.0,
+             seed=None, exposures=None):
+    def model(lb, ub):
+        return _solve(pool, qb_stack=qb_stack, bring_back=bring_back, no_opp_dst=no_opp_dst,
+                      max_per_team=max_per_team, min_salary=min_salary)
+
+    return build_lineups(pool, n, 9, model, lambda x, chosen: _build(pool, chosen), locks=locks,
+                         excludes=excludes, max_exposure=max_exposure, min_unique=min_unique,
+                         randomness=randomness, seed=seed, exposures=exposures)
 
 
 def _build(pool, chosen):

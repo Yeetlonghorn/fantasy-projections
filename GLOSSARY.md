@@ -95,6 +95,12 @@ The share of the Owner's generated lineups that contain a player.
 For one lineup, the sum of its players' exposures within the generated set: how much it overlaps the rest of the set.
 _Avoid_: lineup ownership (that's cumulative ownership)
 
+**Exclude team**:
+An optimizer setting (NBA): no player of that team appears in any generated lineup.
+
+**Classic (NBA)**:
+DraftKings' main NBA lineup format: 8 slots PG, SG, SF, PF, C, G (PG/SG), F (SF/PF), UTIL (any), $50,000 cap, players from at least two games. A player may fill any slot in his DK roster positions.
+
 **Ownership**:
 The share of the whole contest field that drafts a player. *Projected* comes from the field simulation; *actual* is DraftKings' "% Drafted" after lock.
 _Avoid_: exposure (that's our own lineups)

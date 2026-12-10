@@ -53,3 +53,8 @@
 | 2026-12-10 | Probe (QA) | #10 tests 3.13/3.9 | Haiku | 35k |
 | 2026-12-10 | /code-review | #10 diff review | (skill) | 63k |
 | 2026-12-10 | Pixel (Product) | #10 review fixes: no reload after background refresh ("New data: reload"), interval from API, import fpPoll(true) | Sonnet | 10k |
+| 2026-12-10 | Rook (DFS) | #11 NBA Classic engine (slot MILP), shared build loop with NFL, API tests | Sonnet | 61k |
+| 2026-12-10 | Pixel (Product) | #11 NBA optimizer page, saved locks/settings, screenshots, review fixes | Sonnet | 77k+ |
+| 2026-12-10 | Lint (QA) | #11 diff vs CLAUDE.md | Haiku | 63k |
+| 2026-12-10 | Probe (QA) | #11 tests 3.13/3.9, real-slate lineup validity | Haiku | 39k |
+| 2026-12-10 | /code-review | #11 diff review | (skill) | 72k |

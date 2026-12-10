@@ -4,9 +4,13 @@
 <label class="mut nfl-only">Week <select id="week"></select></label>
 <label class="mut nfl-only">Slate <select id="slate"></select></label>
 <button id="imp" class="nfl-only" title="Upload the salary CSV exported from draftkings.com">Import DK salaries (CSV)</button>
-<input type="file" id="impfile" class="nfl-only" accept=".csv,text/csv" hidden></header>
+<input type="file" id="impfile" class="nfl-only" accept=".csv,text/csv" hidden>
+<label class="mut nba-only">Game day <select id="ngameday"></select></label>
+<label class="mut nba-only">Slate <select id="nslate"></select></label>
+<button id="nimp" class="nba-only" title="Upload the salary CSV exported from draftkings.com">Import DK salaries (CSV)</button>
+<input type="file" id="nimpfile" class="nba-only" accept=".csv,text/csv" hidden></header>
 <div class="notice" id="notice" hidden></div>
-<div class="notice nba-only">The NBA optimizer isn't built yet. Switch to NFL in the header to build DraftKings lineups.</div>
+<div class="notice nba-only" id="nnotice" hidden></div>
 <main class="nfl-only"><div class="grid">
  <div class="panel"><h2>Player pool <span class="mut" id="pinfo"></span></h2>
   <div class="bar"><div class="pills" id="pills"></div><input id="q" placeholder="Search" size="16">
@@ -31,5 +35,29 @@
   <div class="panel" style="margin-top:10px"><h2>Exposure</h2><div class="scroll" style="max-height:40vh"><table><thead><tr><th class="l">Player</th><th class="l">Team</th><th>Sal</th><th>Proj</th><th>Count</th><th>%</th></tr></thead><tbody id="expo"></tbody></table></div></div>
  </div>
 </div>
-<div class="mut" id="esum" style="margin:.5em 0"></div><div class="cards" id="cards"></div></main><script src="sport.js"></script><script src="optimizer.js"></script><script src="refresh.js"></script>
+<div class="mut" id="esum" style="margin:.5em 0"></div><div class="cards" id="cards"></div></main><main class="nba-only"><div class="grid">
+ <div class="panel"><h2>Player pool <span class="mut" id="npinfo"></span></h2>
+  <div class="bar"><div class="pills" id="npills"></div><input id="nq" placeholder="Search" size="16">
+   <button id="nclear">Clear locks / excludes</button></div>
+  <div class="bar" id="nteams" title="Click a team to exclude all its players"></div>
+  <div class="mut" id="nleft" style="margin:4px 0" hidden></div>
+  <div class="scroll"><table><thead id="nthead"></thead><tbody id="ntbody"></tbody></table></div>
+ </div>
+ <div>
+  <div class="panel"><h2>Settings</h2>
+   <div class="settings">
+    <label>Lineups<input type="number" id="nn" value="10" min="1" max="150"></label>
+    <label>Min unique players<input type="number" id="nmin_unique" value="2" min="1" max="8"></label>
+    <label>Randomness (0-1)<input type="number" id="nrandomness" value="0.15" min="0" max="1" step="0.05"></label>
+    <label>Min salary ($, 0 = none)<input type="number" id="nmin_salary" value="0" min="0" max="50000" step="100"></label>
+    <label>Global max exposure %<input type="number" id="nmax_exposure" value="100" min="1" max="100"></label>
+   </div>
+   <button class="primary" id="ngo">Optimize</button> <button id="ncsv" disabled>Download DK CSV</button>
+   <span class="mut" id="nstatus"></span><div class="err" id="nerr"></div>
+  </div>
+  <div class="panel" style="margin-top:10px"><h2>Exposure</h2><div class="scroll" style="max-height:40vh"><table><thead><tr><th class="l">Player</th><th class="l">Team</th><th>Sal</th><th>Proj</th><th>Count</th><th>%</th></tr></thead><tbody id="nexpo"></tbody></table></div></div>
+ </div>
+</div>
+<div class="mut" id="nesum" style="margin:.5em 0"></div><div class="cards" id="ncards"></div></main>
+<script src="sport.js"></script><script src="optimizer.js"></script><script src="nba_optimizer.js"></script><script src="refresh.js"></script>
 </body></html>

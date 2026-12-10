@@ -649,6 +649,128 @@ def _exposure(lineups: list[dict]) -> list[dict]:
     return out
 
 
+# --------------------------------------------------------------------------- NBA optimizer (#11)
+class NbaOptimizeRequest(BaseModel):
+    """DK NBA Classic build. run_id None = the game day's latest run; the page sends the run it showed so a
+    background refresh between loading the pool and pressing Optimize does not change the numbers under it.
+    locks / excludes / exposures key on dk_player_id (player_id also accepted). exclude_teams = team
+    abbreviations whose players never appear. No strategy settings (ADR 0010)."""
+    game_day: str
+    draft_group_id: int
+    run_id: Optional[int] = None
+    n: int = Field(10, ge=1, le=150)
+    locks: List[Union[int, str]] = []
+    excludes: List[Union[int, str]] = []
+    exclude_teams: List[str] = []
+    exposures: Dict[str, float] = {}   # dk_player_id -> max exposure 0..1
+    max_exposure: float = Field(1.0, gt=0, le=1)
+    min_unique: int = Field(1, ge=1, le=8)
+    randomness: float = Field(0.0, ge=0, le=1)
+    min_salary: int = Field(0, ge=0, le=50000)
+    seed: Optional[int] = None
+
+
+def _nba_pool(game_day: str, draft_group_id: int, run_id: Optional[int]):
+    """(run_id, pool, left_out) of one slate; 404 when the slate or run is not on that game day."""
+    from fp.optimizer import nba as nbaopt
+    con = nba_db.connect()
+    try:
+        if con.execute("SELECT 1 FROM dk_slates WHERE draft_group_id=? AND game_day=?",
+                       (draft_group_id, game_day)).fetchone() is None:
+            raise HTTPException(404, f"no DK slate {draft_group_id} on {game_day}")
+        if run_id is None:
+            run_id = nba_db.latest_run_id(con, game_day)
+            if run_id is None:
+                raise HTTPException(404, f"no projections for {game_day} yet")
+        elif con.execute("SELECT 1 FROM projection_runs WHERE run_id=? AND game_day=?",
+                         (run_id, game_day)).fetchone() is None:
+            raise HTTPException(404, f"no run {run_id} for game day {game_day}")
+        pool, left_out = nbaopt.load_pool(con, run_id, draft_group_id)
+        return run_id, pool, left_out
+    finally:
+        con.close()
+
+
+@app.get("/api/nba/pool")
+def nba_pool(game_day: str, draft_group_id: int, run_id: Optional[int] = None):
+    """Player pool of one DK NBA slate for the optimizer. rows = salary rows with a projection in the run
+    (proj = fp_projections mean incl. the expected DD/TD bonus; sd, p10/p50/p90 = Floor/Median/Ceiling, minutes,
+    status, frozen = the game had tipped and the row is the frozen pre-tip one) plus dk_player_id, player_id, name,
+    position (DK listed), roster_positions (slots 'PG/SG/G/UTIL'), salary, team, opp, game_id, tip_utc, dk_status.
+    left_out = salary rows not in the pool [{dk_player_id, player_id, name, team, salary, reason 'OUT'|'no projection'}]."""
+    game_day = _game_day(game_day)
+    run_id, rows, left_out = _nba_pool(game_day, draft_group_id, run_id)
+    return {"game_day": game_day, "draft_group_id": draft_group_id, "run_id": run_id,
+            "rows": rows, "left_out": left_out}
+
+
+def _nba_run_optimize(req: NbaOptimizeRequest):
+    from fp.optimizer import nba as nbaopt
+    from fp import nba_teams
+    game_day = _game_day(req.game_day)
+    run_id, pool, left_out = _nba_pool(game_day, req.draft_group_id, req.run_id)
+    if not pool:
+        raise HTTPException(404, "empty player pool for that run / slate")
+    lookup: dict = {}
+    for p in pool:
+        lookup[str(p["dk_player_id"])] = p["dk_player_id"]
+        if p.get("player_id"):
+            lookup.setdefault(str(p["player_id"]), p["dk_player_id"])
+    gone: dict = {}
+    for x in left_out:
+        gone[str(x["dk_player_id"])] = x
+        if x.get("player_id"):
+            gone.setdefault(str(x["player_id"]), x)
+    for x in req.locks:
+        if str(x) in lookup:
+            continue
+        if str(x) in gone:
+            g = gone[str(x)]
+            raise HTTPException(422, f"{g['name']} is locked but is not in the player pool "
+                                     f"({g['reason']}). Unlock him and build again.")
+        raise HTTPException(422, f"Locked player {x} is not on this slate. Unlock him and build again.")
+    conv = lambda xs: tuple(lookup[str(x)] for x in xs if str(x) in lookup)
+    exposures = {lookup[str(k)]: (0.0, max(0.0, min(1.0, float(v))))
+                 for k, v in req.exposures.items() if str(k) in lookup}
+    teams = tuple(t for t in (nba_teams.norm_team(x) for x in req.exclude_teams) if t)
+    try:
+        lineups = nbaopt.optimize(
+            pool, n=req.n, locks=conv(req.locks), excludes=conv(req.excludes), exclude_teams=teams,
+            max_exposure=req.max_exposure, min_unique=req.min_unique, min_salary=req.min_salary,
+            randomness=req.randomness, seed=req.seed, exposures=exposures or None)
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(422, f"optimizer failed: {e}")
+    if not lineups:
+        raise HTTPException(422, "no feasible lineups with those settings")
+    return nbaopt, run_id, lineups
+
+
+@app.post("/api/nba/optimize")
+def nba_optimize(req: NbaOptimizeRequest):
+    """Lineups in slot order PG SG SF PF C G F UTIL (each player dict has slot), salary, proj, exposure_sum
+    (sum of the lineup's players' exposure %); exposure = per-player counts/pct; exposure_sum = {avg, min, max}
+    over the set (the "vs set average" figure); run_id = the run the numbers came from."""
+    _, run_id, lineups = _nba_run_optimize(req)
+    exposure = _exposure(lineups)
+    pct = {e["dk_player_id"]: e["pct"] for e in exposure}
+    for lu in lineups:
+        lu["exposure_sum"] = round(sum(pct[p["dk_player_id"]] for p in lu["players"]), 1)
+    sums = [lu["exposure_sum"] for lu in lineups]
+    summary = {"avg": round(sum(sums) / len(sums), 1), "min": min(sums), "max": max(sums)}
+    return {"n": len(lineups), "requested": req.n, "run_id": run_id, "lineups": lineups, "exposure": exposure,
+            "exposure_sum": summary}
+
+
+@app.post("/api/nba/optimize/csv")
+def nba_optimize_csv(req: NbaOptimizeRequest):
+    """DK NBA upload CSV: header PG,SG,SF,PF,C,G,F,UTIL then one row of DK player ids per lineup."""
+    nbaopt, _, lineups = _nba_run_optimize(req)
+    return Response(
+        nbaopt.to_dk_csv(lineups), media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="dk_nba_lineups_{req.draft_group_id}.csv"'},
+    )
+
+
 @app.get("/api/pool")
 def pool(run_id: int, draft_group_id: int):
     dk = _dk()
