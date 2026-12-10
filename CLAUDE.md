@@ -1,7 +1,8 @@
 # fantasy-projections
 
 Personal fantasy site for one Owner: market-based NFL projections (NBA next) and a DraftKings optimizer.
-Terms: `GLOSSARY.md`. Why things are the way they are: `docs/adr/`. What's built and next: `docs/backlog.md`.
+Terms: `GLOSSARY.md`. Why things are the way they are: `docs/adr/`.
+`GLOSSARY.md` is this repo's `CONTEXT.md` (for the domain-modeling / grill-with-docs skills): update it there, never create a `CONTEXT.md`; ADRs go in `docs/adr/` with the next number. What's built and next: `docs/backlog.md`.
 How the agent company works (roles, teams, budget): `docs/COMPANY.md`; your team's playbook and status: `docs/depts/`.
 
 ## Run and test
