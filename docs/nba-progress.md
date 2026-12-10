@@ -4,7 +4,7 @@ Coordinator: Atlas (CEO). One fresh ticket lead (Opus director) per ticket, one 
 Spec: issue #1. Design: `docs/nba-plan.md`. Branch: `wip` (never pushed to `main` in this run).
 
 ## Current state
-#4 (market-only projections) done on `wip` (see table): each NBA Refresh fetches RotoWire NBA props, game lines and team totals (raw gz under `data/raw/rotowire_nba/`), matches names to Sleeper ids, and writes a market-only projection run for the game day. The NBA table shows PTS..TOV, DK points and Market share; the games table shows spread, total and implied points. API v7. 201 tests pass on Python 3.11 and 3.9 (3.13: see #4 issue comment). Nothing pushed to `main`.
+#4 (market-only projections) done on `wip` (see table): each NBA Refresh fetches RotoWire NBA props, game lines and team totals (raw gz under `data/raw/rotowire_nba/`), matches names to Sleeper ids, and writes a market-only projection run for the game day. The NBA table shows PTS..TOV, DK points and Market share; the games table shows spread, total and implied points. API v7. 201 tests pass on Python 3.11, 3.13 and 3.9. Nothing pushed to `main`.
 The old `wip` snapshot (8bad71c) is kept on branch `wip-backup-8bad71c`.
 
 ## Order
@@ -16,7 +16,7 @@ The old `wip` snapshot (8bad71c) is kept on branch `wip-backup-8bad71c`.
 | #2 Sport-aware shell | done | e3c7f62 | yes |
 | #3 Game days | done | 39d557d | yes |
 | #5 Box scores + rates (+ backfill) | done | c12b69d | yes |
-| #4 Market-only projections | done | TBD | TBD |
+| #4 Market-only projections | done | a373142 | yes |
 
 ## BLOCKED questions
 - #4 (issue comment): (1) stats with no prop filled with per-minute rate x recent minutes until #6; (2) DK points mean without DD/TD bonus until #8; (3) prop distributions (NB sizes pts 20, reb 25, ast 20, 3PM 40, combos 22-25; Poisson STL/BLK/TOV); (4) team points sd 12 / margin sd 12; (5) RotoWire has no Circa NBA props (Circa weighs 3x only on game lines). All built with these provisional values.
