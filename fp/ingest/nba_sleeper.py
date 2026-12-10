@@ -20,7 +20,7 @@ def _now() -> str:
 
 
 def parse_players(data: dict) -> list[tuple]:
-    """Rows (player_id, full_name, search_name, position, team, status) for rostered, non-DEF players."""
+    """Rows (player_id, full_name, search_name, position, team, status, injury_status) for rostered, non-DEF players."""
     out = []
     for key, p in data.items():
         team = norm_team(p.get("team"))
@@ -31,7 +31,8 @@ def parse_players(data: dict) -> list[tuple]:
             continue
         fp_ = p.get("fantasy_positions") or [p.get("position")]
         pos = "/".join(x for x in _POS if x in fp_) or None
-        out.append((str(p.get("player_id") or key), name, search_name(name), pos, team, p.get("status")))
+        out.append((str(p.get("player_id") or key), name, search_name(name), pos, team, p.get("status"),
+                    p.get("injury_status") or None))
     return out
 
 
@@ -44,10 +45,10 @@ def load_players(con, data: dict) -> int:
     with con:
         rostered = con.execute("SELECT COUNT(*) FROM players WHERE team IS NOT NULL").fetchone()[0]
         con.executemany(
-            "INSERT INTO players(player_id, full_name, search_name, position, team, status, updated_at) "
-            "VALUES(?,?,?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET full_name=excluded.full_name, "
+            "INSERT INTO players(player_id, full_name, search_name, position, team, status, injury_status, updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET full_name=excluded.full_name, "
             "search_name=excluded.search_name, position=excluded.position, team=excluded.team, "
-            "status=excluded.status, updated_at=excluded.updated_at",
+            "status=excluded.status, injury_status=excluded.injury_status, updated_at=excluded.updated_at",
             [r + (now,) for r in rows])
         if len(rows) * 2 < rostered:  # suspiciously short payload: upsert only, do not un-roster
             return len(rows)

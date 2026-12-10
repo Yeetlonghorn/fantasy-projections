@@ -384,10 +384,10 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
     """DK points per player for one game day (players with props plus the 240-minute fill players, #4/#6).
     Each row: fp_projections columns (mean = DK points without DD/TD bonus, market_share 0-1 (0 = fill player),
     minutes = projected minutes, implied_minutes (from props, None for fill players), recent_minutes,
-    combo_minutes (check), minutes_source 'props'|'props-thin'|'props-position'|'recent'|'fill'; recent_minutes of a prop player = this season only) plus tip_utc, injury_status, one key per nba_db.STATS stat (mean or None = no number), sources
+    combo_minutes (check), minutes_source 'props'|'props-thin'|'props-position'|'recent'|'fill'|'out' (status OUT: 0 minutes, mean 0, no stats, market_share None; his minutes went to the fill players); recent_minutes of a prop player = this season only) plus status ('OUT'|'DOUBT'|'QUES'|'PROB'|'GTD'|'DTD'|None, as of the run), status_source ('rotowire'|'sleeper'|None), starter ('expected'|'confirmed'|None = RotoWire starter), props_pulled_at (when his props disappeared, None = still posted; a warning only), tip_utc, injury_status (Sleeper's players.status, not the #7 status), one key per nba_db.STATS stat (mean or None = no number), sources
     {stat: 'market'|'fill'} and n_books {stat: n}. unmatched = prop names not matched to a player:
     [{name, team, rows}], most rows first. teams = the run's team_minutes rows [{team, game_id, target_minutes,
-    minutes_sum, market_minutes, fill_scale, points_scale, implied_points, flag}] ([] when no run); flag = plain
+    minutes_sum, market_minutes, fill_scale, points_scale, implied_points, flag, out_minutes (team-recent minutes of the team's OUT players, given to the fill players)}] ([] when no run); flag = plain
     words when a team's 240-minute fill needed odd scaling or points scaling hit its clip."""
     game_day = _game_day(game_day)
     con = nba_db.connect()
@@ -417,7 +417,7 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
             r["n_books"] = {x["stat"]: x["n_books"] for x in mine if x["n_books"] is not None}
         teams = [] if run_id is None else [dict(r) for r in con.execute(
             """SELECT team, game_id, target_minutes, minutes_sum, market_minutes, fill_scale, points_scale,
-               implied_points, flag FROM team_minutes WHERE run_id=? ORDER BY team""", (run_id,))]
+               implied_points, flag, out_minutes FROM team_minutes WHERE run_id=? ORDER BY team""", (run_id,))]
         unmatched = [{"name": n, "team": t, "rows": k} for n, t, k in con.execute(
             """SELECT raw_name, team, COUNT(*) AS k FROM props WHERE game_day=? AND player_id IS NULL
                GROUP BY raw_name, team ORDER BY k DESC, raw_name""", (game_day,))]
@@ -432,7 +432,10 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
 def nba_players(game_day: str):
     """Players on teams playing on the game day: team, opp, tip, injury status, recent minutes (Minutes column)
     and per-minute rates from box-score history before the game day (season weights from NBA settings).
-    rate_source 'history' = own box scores, 'position' = position average (rookies), None = no history at all."""
+    rate_source 'history' = own box scores, 'position' = position average (rookies), None = no history at all.
+    Each row also has status/status_source/starter/injury (fp.nba_status.day_status right now: RotoWire first,
+    Sleeper fallback; injury = the source's own word) and props_pulled_at (None = props still posted)."""
+    from fp import nba_status
     from fp.model import nba_rates
     game_day = _game_day(game_day)
     con = nba_db.connect()
@@ -447,8 +450,13 @@ def nba_players(game_day: str):
         ids = [r["player_id"] for r in rows]
         rates = nba_rates.player_rates(con, game_day, cfg["season_weights"], ids)
         recent = nba_rates.recent_minutes(con, game_day, cfg["recent_games"], ids)
+        st = nba_status.day_status(con, game_day)
+        pulled = nba_status.pulled_props(con, game_day)
         for r in rows:
             r.update(rates[r["player_id"]])
+            s_ = st.get(r["player_id"]) or {}
+            r.update({"status": s_.get("status"), "status_source": s_.get("source"), "starter": s_.get("starter"),
+                      "injury": s_.get("injury"), "props_pulled_at": pulled.get(r["player_id"])})
             r["minutes"], r["minutes_games"] = recent[r["player_id"]]
         rows.sort(key=lambda r: (r["minutes"] is None, -(r["minutes"] or 0), r["name"]))
         return {"game_day": game_day, "season": nba_db.season_of(game_day), "settings": cfg, "rows": rows}

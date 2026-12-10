@@ -38,3 +38,8 @@
 | 2026-12-10 | Lint (QA) | #6 diff vs CLAUDE.md | Haiku | 57k |
 | 2026-12-10 | Probe (QA) | #6 tests 3.13/3.9, real-data minutes sanity | Haiku | 41k |
 | 2026-12-10 | /code-review | #6 diff review | (skill) | 66k |
+| 2026-12-10 | Swish (Data) | #7 RotoWire lineups parse/store/match/fetch, Sleeper injury_status, pulled-props rule, pipeline step, tests, out-count fix | Sonnet | 79k |
+| 2026-12-10 | Dime (Projections) | #7 OUT redistribution, status columns in runs, traded starters, API status fields, API tests | Sonnet | 72k |
+| 2026-12-10 | Pixel (Product) | #7 Status column, OUT rows, props-pulled chip, message line, screenshots | Sonnet | 57k |
+| 2026-12-10 | Lint (QA) | #7 diff vs CLAUDE.md | Haiku | 59k |
+| 2026-12-10 | /code-review | #7 diff review | (skill) | 95k |

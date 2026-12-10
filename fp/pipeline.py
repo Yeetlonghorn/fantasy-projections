@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover
 from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
-VERSION = 9  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 10  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}
@@ -136,7 +136,8 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
 
 # Rough share of NBA refresh time per step (progress percentage).
 _NBA_WEIGHTS = {"sleeper nba players": 3, "espn nba schedule": 7, "espn nba box scores": 10,
-                "dk nba salaries": 4, "rotowire nba odds": 6, "nba projections": 4}
+                "dk nba salaries": 4, "rotowire nba odds": 6, "rotowire nba lineups": 2,
+                "nba projections": 4}
 
 # Daily box-score ingest looks this many days back for final games without a box score; older history
 # comes from the backfill (python -m fp.ingest.nba_backfill).
@@ -158,7 +159,7 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
     game_day None = today's ET date for the schedule window, then the default game day once the schedule is in.
     Returns the new run_id, or None when nothing could be projected."""
     from fp.ingest.nba_draftkings import DraftKingsBlocked
-    from fp.ingest import nba_draftkings, nba_espn, nba_rotowire, nba_sleeper
+    from fp.ingest import nba_draftkings, nba_espn, nba_lineups, nba_rotowire, nba_sleeper
     from fp.model import nba_project
     lk, st = _LOCKS["nba"], _STATUS["nba"]
     if not lk.acquire(blocking=False):
@@ -203,6 +204,7 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
             slate = (odds or {}).get("slate_days") or []
             if slate and game_day not in slate:  # RotoWire serves one slate; it may still be the previous day's
                 log(f"[note] RotoWire's odds are for {', '.join(slate)}, not game day {game_day}")
+            step("rotowire nba lineups", nba_lineups.fetch, con, game_day)
             run_id = step("nba projections", nba_project.build_market_run, con, game_day)
         finally:
             con.close()

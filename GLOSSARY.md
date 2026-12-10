@@ -36,6 +36,16 @@ A player's NBA stat per minute played from box-score history before the game day
 The average minutes of a player's last few NBA games played (setting, default 5); the table's Minutes column until implied minutes arrive.
 _Avoid_: projected minutes
 
+**Status** (NBA):
+Whether a player is expected to play on a game day: from his entry on RotoWire's lineups page, else his Sleeper injury status. OUT means 0 minutes; Doubtful, Questionable, Probable, GTD and DTD are shown only.
+_Avoid_: injury status (that's Sleeper's own field, one of the two sources)
+
+**OUT minutes**:
+An OUT player's recent minutes with his team, handed to his teammates without props (favouring his positions) before the 240-minute fill.
+
+**Pulled props**:
+A player's props that disappeared from the books before tip-off; his last props are kept, so the projection does not change, and the page warns.
+
 **Market share**:
 The fraction of a player's projected points that came from market data (0–1).
 

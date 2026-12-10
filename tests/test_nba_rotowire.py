@@ -273,3 +273,60 @@ def test_fetch_fallback_day_is_asked_day(con, monkeypatch, tmp_path):
     out = rw.fetch(con, game_day="2026-12-12", now=EARLY)
     assert con.execute("SELECT game_id, game_day FROM props").fetchone()[:] == ("2026-12-12_BOS_NYK", "2026-12-12")
     assert out["slate_days"] == ["2026-12-10"]
+
+
+# ---- pulled props rule (#7) -------------------------------------------------------------------
+
+def _pp(gid, fetched, line, sid, name):
+    return (fetched, DAY, gid, None, sid, name, "AAA", "pts", "dk", line, -110, -110)
+
+
+def _pulled(con, gid):
+    return sorted(tuple(r) for r in con.execute(
+        "SELECT raw_name, line, pulled_at FROM props WHERE game_id=?", (gid,)))
+
+
+T2 = datetime(2026, 12, 10, 18, 0, tzinfo=timezone.utc)
+T3 = datetime(2026, 12, 10, 19, 0, tzinfo=timezone.utc)
+
+
+def test_store_props_pulled_player_keeps_rows_with_pulled_at(con):
+    _put_game(con, A, FUTURE)
+    rw.store_props(con, [_pp(A, "t1", 1.5, "1", "One"), _pp(A, "t1", 2.5, "2", "Two")], [DAY], now=EARLY)
+    rw.store_props(con, [_pp(A, "t2", 9.5, "2", "Two")], [DAY], now=T2)
+    assert _pulled(con, A) == [("One", 1.5, T2.isoformat(timespec="seconds")), ("Two", 9.5, None)]
+
+
+def test_store_props_first_pulled_time_is_kept(con):
+    _put_game(con, A, FUTURE)
+    rw.store_props(con, [_pp(A, "t1", 1.5, "1", "One"), _pp(A, "t1", 2.5, "2", "Two")], [DAY], now=EARLY)
+    rw.store_props(con, [_pp(A, "t2", 9.5, "2", "Two")], [DAY], now=T2)
+    rw.store_props(con, [_pp(A, "t3", 9.6, "2", "Two")], [DAY], now=T3)
+    assert _pulled(con, A) == [("One", 1.5, T2.isoformat(timespec="seconds")), ("Two", 9.6, None)]
+
+
+def test_store_props_pulled_player_back_gets_fresh_rows_only(con):
+    _put_game(con, A, FUTURE)
+    rw.store_props(con, [_pp(A, "t1", 1.5, "1", "One"), _pp(A, "t1", 2.5, "2", "Two")], [DAY], now=EARLY)
+    rw.store_props(con, [_pp(A, "t2", 9.5, "2", "Two")], [DAY], now=T2)
+    rw.store_props(con, [_pp(A, "t3", 7.5, "1", "One"), _pp(A, "t3", 9.6, "2", "Two")], [DAY], now=T3)
+    assert _pulled(con, A) == [("One", 7.5, None), ("Two", 9.6, None)]
+
+
+def test_store_props_pulled_key_without_source_id_and_tipped_untouched(con):
+    _put_game(con, A, PAST)
+    _put_game(con, B, FUTURE)
+    rw.store_props(con, [_pp(A, "t1", 1.5, "1", "One"), _pp(A, "t1", 2.5, "2", "Two"),
+                         _pp(B, "t1", 3.5, None, "Three"), _pp(B, "t1", 4.5, None, "Four")], [DAY], now=EARLY)
+    rw.store_props(con, [_pp(A, "t2", 9.5, "2", "Two"), _pp(B, "t2", 8.5, None, "Four")], [DAY], now=NOW)
+    assert _pulled(con, A) == [("One", 1.5, None), ("Two", 2.5, None)]  # tipped: no pulled_at, no change
+    assert _pulled(con, B) == [("Four", 8.5, None), ("Three", 3.5, NOW.isoformat(timespec="seconds"))]
+
+
+def test_store_props_game_missing_from_fetch_is_deleted_not_pulled(con):
+    _put_game(con, A, FUTURE)
+    _put_game(con, B, FUTURE)
+    rw.store_props(con, [_pp(A, "t1", 1.5, "1", "One"), _pp(B, "t1", 2.5, "2", "Two")], [DAY], now=EARLY)
+    rw.store_props(con, [_pp(B, "t2", 9.5, "2", "Two")], [DAY], now=T2)
+    assert _pulled(con, A) == []
+    assert _pulled(con, B) == [("Two", 9.5, None)]

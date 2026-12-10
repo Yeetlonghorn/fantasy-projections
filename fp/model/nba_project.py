@@ -17,6 +17,13 @@ What is market and what is fill:
   is needed). A team with no final game this season yet (opening night) falls back to each player's recent
   minutes from any season.
 - A player without box-score history gets rates from his position (labeled in minutes_source 'props-position').
+- OUT (#7, fp.nba_status; numbers PROVISIONAL, see fp.model.nba_minutes): a player whose status is OUT on a playing
+  team is dropped from the prop players and the fill pool, gets 0 minutes (minutes_source 'out', mean 0, no stats),
+  and his team-recent minutes go to the team's fill players (same-position players first) before the fill. Prop
+  players' minutes do not change. An OUT player with no props, no team-recent minutes and no RotoWire starter slot
+  (long-term injured) gets no row. A RotoWire starter with no single-stat prop who is not in his team's pool (just
+  traded) joins it with his this-season recent minutes from any team. status, status_source, starter and
+  props_pulled_at are stored on every row; pulled props change nothing in the numbers.
 DK points here have no double/triple-double bonus; the simulation (#8) adds it.
 """
 from __future__ import annotations
@@ -25,7 +32,7 @@ import datetime as dt
 import sqlite3
 from typing import Dict, List, Optional
 
-from fp import nba_db, nba_markets
+from fp import nba_db, nba_markets, nba_status
 from fp.model import nba_minutes, nba_props, nba_rates, nba_team
 
 
@@ -92,14 +99,17 @@ def build_market_run(con: sqlite3.Connection, game_day: str) -> Optional[int]:
     for r in con.execute("SELECT player_id, full_name, position, team FROM players"):
         if r["team"] in team_game:
             info[r["player_id"]] = r
-    prop_ids = sorted(p for p in single if p in info)
+    st = nba_status.day_status(con, game_day)
+    pulled = nba_status.pulled_props(con, game_day)
+    out_set = {pid for pid in info if nba_status.is_out(st.get(pid))}
+    prop_ids = sorted(p for p in single if p in info and p not in out_set)
+    settings = nba_db.get_settings(con)
 
-    # Team-recent minutes and the fill pool, per playing team.
-    fill_recent: Dict[str, Dict[str, float]] = {}   # team -> {player_id: R_team}
+    # Team-recent minutes of everyone on a playing team (prop, fill and OUT players alike), per playing team.
+    team_recent: Dict[str, Dict[str, float]] = {}   # team -> {player_id: R_team}
     by_team: Dict[str, List[str]] = {}
     for pid, r in info.items():
-        if pid not in single:
-            by_team.setdefault(r["team"], []).append(pid)
+        by_team.setdefault(r["team"], []).append(pid)
     for team in team_game:
         last5 = _team_days(con, team, game_day, 5)
         cands = by_team.get(team, [])
@@ -110,18 +120,33 @@ def build_market_run(con: sqlite3.Connection, game_day: str) -> Optional[int]:
                 if mins.get(pid, 0.0) > 0:
                     pool[pid] = mins[pid] / len(last5)
         else:
-            settings0 = nba_db.get_settings(con)
-            for pid, (m, _n) in nba_rates.recent_minutes(con, game_day, settings0["recent_games"], cands).items():
+            for pid, (m, _n) in nba_rates.recent_minutes(con, game_day, settings["recent_games"], cands).items():
                 if m:
                     pool[pid] = m
-        fill_recent[team] = pool
+        team_recent[team] = pool
+
+    # RotoWire starters (not OUT) with no single-stat prop and no team-recent minutes (just traded): this season's
+    # recent minutes from any team put them in the pool.
+    joiners = [pid for pid, r in info.items() if pid not in out_set and pid not in single
+               and st.get(pid, {}).get("starter") is not None and pid not in team_recent[r["team"]]]
+    for pid, m in _season_recent(con, game_day, settings["recent_games"], joiners).items():
+        if m:
+            team_recent[info[pid]["team"]][pid] = m
+
+    fill_recent: Dict[str, Dict[str, float]] = {}   # team -> fill pool {player_id: R_team}
+    out_recent: Dict[str, Dict[str, float]] = {}    # team -> {OUT player_id: R_team}
+    for team in team_game:
+        fill_recent[team] = {p: m for p, m in team_recent[team].items() if p not in single and p not in out_set}
+        out_recent[team] = {p: team_recent[team].get(p, 0.0) for p in by_team.get(team, []) if p in out_set}
+    # OUT players that would have been projected get a zero row.
+    out_rows = sorted(p for p in out_set if p in single or team_recent[info[p]["team"]].get(p, 0.0) > 0
+                      or st[p].get("starter") is not None)
 
     fill_ids = sorted(p for pool in fill_recent.values() for p in pool)
     ids = sorted(set(prop_ids) | set(fill_ids))
     if not ids:
         return None
 
-    settings = nba_db.get_settings(con)
     rates = nba_rates.player_rates(con, game_day, settings["season_weights"], ids)
     recent = _season_recent(con, game_day, settings["recent_games"], prop_ids)
     implied_pts = {}
@@ -154,7 +179,9 @@ def build_market_run(con: sqlite3.Connection, game_day: str) -> Optional[int]:
     team_info = {}
     for team in team_game:
         prop_min = sum((proj[p]["minutes"] or 0.0) for p in prop_ids if info[p]["team"] == team)
-        mins, scale, total, flag = nba_minutes.team_fill(fill_recent[team], prop_min)
+        base = nba_minutes.redistribute_out(fill_recent[team], out_recent[team],
+                                            {p: info[p]["position"] for p in info if info[p]["team"] == team})
+        mins, scale, total, flag = nba_minutes.team_fill(base, prop_min)
         team_info[team] = {"prop_min": prop_min, "scale": scale, "flag": flag, "fill": mins}
         for pid, m in mins.items():
             rate = (rates.get(pid) or {}).get("rates")
@@ -190,6 +217,15 @@ def build_market_run(con: sqlite3.Connection, game_day: str) -> Optional[int]:
 
     stat_rows = []
     fp_rows = []
+    def status_cols(pid):
+        s_ = st.get(pid) or {}
+        return (s_.get("status"), s_.get("source"), s_.get("starter"), pulled.get(pid))
+
+    for pid in out_rows:
+        p = info[pid]
+        gid, opp = team_game[p["team"]]
+        fp_rows.append((pid, "dk", p["full_name"], p["position"], p["team"], opp, gid, 0.0, None, None, None, "out",
+                        0.0, None) + status_cols(pid))
     for pid in sorted(proj):
         d, p = proj[pid], info[pid]
         means = means_of[pid]
@@ -206,7 +242,7 @@ def build_market_run(con: sqlite3.Connection, game_day: str) -> Optional[int]:
         share = (round(mkt / total, 3) if total > 0 else 1.0) if d["prop"] else 0.0
         gid, opp = team_game[p["team"]]
         fp_rows.append((pid, "dk", p["full_name"], p["position"], p["team"], opp, gid, d["minutes"], d["implied"],
-                        d["recent"], d["combo_min"], d["source"], nba_markets.dk_points(means), share))
+                        d["recent"], d["combo_min"], d["source"], nba_markets.dk_points(means), share) + status_cols(pid))
 
     team_rows = []
     flagged = 0
@@ -215,11 +251,12 @@ def build_market_run(con: sqlite3.Connection, game_day: str) -> Optional[int]:
         fill_sum = sum(ti["fill"].values())
         flagged += 1 if ti["flag"] else 0
         team_rows.append((team_game[team][0], team, nba_minutes.TEAM_MINUTES, ti["prop_min"] + fill_sum,
-                          ti["prop_min"], ti["scale"], ti["points_scale"], ti["implied"], ti["flag"]))
+                          ti["prop_min"], ti["scale"], ti["points_scale"], ti["implied"], ti["flag"],
+                          sum(out_recent[team].values())))
 
     n_props = len(prop_ids)
-    notes = "implied minutes + 240 fill (#6): %d with props, %d filled, %d teams flagged" % (
-        n_props, len(fill_ids), flagged)
+    notes = "implied minutes + 240 fill (#6): %d with props, %d filled, %d teams flagged, %d OUT" % (
+        n_props, len(fill_ids), flagged, len(out_rows))
     created = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with con:
         cur = con.execute("INSERT INTO projection_runs (game_day, created_at, notes) VALUES (?,?,?)",
@@ -230,10 +267,10 @@ def build_market_run(con: sqlite3.Connection, game_day: str) -> Optional[int]:
             [(run_id,) + r for r in stat_rows])
         con.executemany(
             "INSERT INTO fp_projections (run_id, player_id, scoring, name, position, team, opp, game_id, minutes, "
-            "implied_minutes, recent_minutes, combo_minutes, minutes_source, mean, market_share) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [(run_id,) + r for r in fp_rows])
+            "implied_minutes, recent_minutes, combo_minutes, minutes_source, mean, market_share, "
+            "status, status_source, starter, props_pulled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [(run_id,) + r for r in fp_rows])
         con.executemany(
             "INSERT INTO team_minutes (run_id, game_id, team, target_minutes, minutes_sum, market_minutes, "
-            "fill_scale, points_scale, implied_points, flag) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "fill_scale, points_scale, implied_points, flag, out_minutes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             [(run_id,) + r for r in team_rows])
     return run_id

@@ -4,7 +4,8 @@ Props page embeds one `data: [...]` JSON array per market table plus an all-mark
 carries all books (`{book}_{mkt}` line, `{book}_{mkt}Over/Under` prices). Game lines come from the
 games-by-market JSON (2 rows per game, one per team). Both endpoints return the current slate (no params).
 Raw responses are saved gzip-compressed under data/raw/rotowire_nba/, overwritten per game day.
-Keep rule (nba-plan): a game that has tipped never loses rows; only untipped games are replaced.
+Keep rule (nba-plan): a game that has tipped never loses rows; only untipped games are replaced, except that a
+player whose props vanish from a game still on the page keeps his rows with props.pulled_at set (#7).
 
 CLI: python -m fp.ingest.nba_rotowire [--props FILE --games FILE]
 """
@@ -254,7 +255,10 @@ def _delete_untipped(con, table: str, where: str, args: tuple, tipped: Set[str])
 
 
 def store_props(con, rows: list, game_days: List[str], now: Optional[datetime] = None) -> int:
-    """Replace the props of the given game days for games that have not tipped. Returns rows inserted."""
+    """Replace the props of the given game days for games that have not tipped. Returns rows inserted.
+    Pulled rule (#7): in an untipped game that still has rows in this fetch, a player who had rows and has none in the new fetch keeps his old
+    rows, with pulled_at = this fetch's time where it is still NULL (the first pull time stays). A game missing
+    entirely from the fetch (or with no game_id) is replaced as before: its rows are deleted."""
     days = sorted(set(game_days))
     if not days:
         return 0
@@ -262,8 +266,22 @@ def store_props(con, rows: list, game_days: List[str], now: Optional[datetime] =
     old = {r[0] for r in con.execute("SELECT DISTINCT game_id FROM props WHERE " + where, args)}
     tipped = _tipped_games(con, old, {r[2] for r in rows}, now)
     rows = [r for r in rows if r[2] not in tipped]
+    pulled_at = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+    present = {(r[2], r[4] or "%s|%s" % (r[5], r[6])) for r in rows}
+    live = {r[2] for r in rows}  # games with at least one row in this fetch
+    keep = []  # rowids of pulled players' old rows
+    for rid, gid, sid, name, team in con.execute(
+            "SELECT rowid, game_id, source_id, raw_name, team FROM props WHERE " + where, args).fetchall():
+        if gid not in tipped and gid in live and (gid, sid or "%s|%s" % (name, team)) not in present:
+            keep.append(rid)
     with con:
-        _delete_untipped(con, "props", where, args, tipped)
+        con.execute("CREATE TEMP TABLE IF NOT EXISTS _pulled(rid INTEGER PRIMARY KEY)")
+        con.execute("DELETE FROM _pulled")
+        con.executemany("INSERT INTO _pulled (rid) VALUES (?)", [(i,) for i in keep])
+        _delete_untipped(con, "props", where + " AND rowid NOT IN (SELECT rid FROM _pulled)", args, tipped)
+        con.execute("UPDATE props SET pulled_at=? WHERE pulled_at IS NULL AND rowid IN (SELECT rid FROM _pulled)",
+                    (pulled_at,))
+        con.execute("DROP TABLE _pulled")
         con.executemany(
             "INSERT INTO props (fetched_at, game_day, game_id, player_id, source_id, raw_name, team, market,"
             " book, line, over_price, under_price) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)

@@ -31,6 +31,9 @@ tbody tr:hover{background:var(--panel2)}
 .pos.QB{background:var(--QB)}.pos.RB{background:var(--RB)}.pos.WR{background:var(--WR)}.pos.TE{background:var(--TE)}.pos.DST{background:var(--DST)}.pos.K{background:var(--K)}.pos.LB{background:var(--LB)}.pos.DB{background:var(--DB)}
 .inj{font-size:10px;font-weight:700;border-radius:3px;padding:0 4px;margin-left:6px;background:var(--warn);color:#000}
 .inj.Out,.inj.IR,.inj.Doubtful{background:var(--bad);color:#fff}
+.inj.warn{background:var(--warn);color:#000}
+.out{color:var(--bad);font-weight:700}
+.st{font-size:10px;color:var(--mut);margin-left:3px}.st.on{font-weight:700;color:var(--fg,inherit)}
 .proj{font-weight:700;color:#fff}
 .mut{color:var(--mut)}
 .mkt{display:inline-block;width:46px;height:7px;background:var(--line);border-radius:4px;vertical-align:middle;overflow:hidden}

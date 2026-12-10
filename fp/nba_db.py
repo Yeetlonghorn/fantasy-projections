@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS players (
     position     TEXT,                      -- PG SG SF PF C (Sleeper may list several)
     team         TEXT,                      -- canonical, NULL if free agent
     espn_id      TEXT,
-    status       TEXT,
+    status       TEXT,                      -- Sleeper roster status (ACT, TWO-WAY, ...), not injuries
+    injury_status TEXT,                     -- Sleeper injury_status as given (Out, GTD, DTD, IR, ...), NULL = none (#7)
     updated_at   TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_players_search ON players(search_name);
@@ -128,7 +129,10 @@ CREATE TABLE IF NOT EXISTS props (
     book         TEXT NOT NULL,
     line         REAL,
     over_price   INTEGER,
-    under_price  INTEGER
+    under_price  INTEGER,
+    pulled_at    TEXT                       -- #7: set when a re-fetch no longer had any prop of this player for
+                                            -- this untipped game; the rows are kept (projection unchanged) and the
+                                            -- page warns. A player whose props come back gets fresh rows.
 );
 CREATE INDEX IF NOT EXISTS ix_props_day ON props(game_day, player_id, market);
 
@@ -198,14 +202,35 @@ CREATE TABLE IF NOT EXISTS dk_salaries (
 );
 CREATE INDEX IF NOT EXISTS ix_dk_salaries_player ON dk_salaries(player_id);
 
+-- RotoWire NBA lineups (#7): one row per player listed on a game's lineup card (the five starters, then the
+-- "may not play" list; a starter who is also in that list is one row with starter = 1). Same keep rule as props:
+-- a re-fetch replaces the rows of games that have not tipped; tipped games keep their last pre-tip rows forever.
+-- player_id NULL = unmatched (raw_name/team kept). Who's OUT is resolved in fp/nba_status.py.
+CREATE TABLE IF NOT EXISTS lineups (
+    fetched_at   TEXT NOT NULL,
+    game_day     TEXT NOT NULL,
+    game_id      TEXT,
+    team         TEXT NOT NULL,
+    player_id    TEXT,
+    source_id    TEXT,                      -- RotoWire player id (same ids as props.source_id)
+    raw_name     TEXT NOT NULL,
+    position     TEXT,                      -- card slot: PG SG SF PF C for starters, G F C in the may-not-play list
+    starter      INTEGER NOT NULL,          -- 1 = one of the five
+    lineup       TEXT,                      -- the team card's status: 'expected' | 'confirmed' (other words lowercased)
+    injury       TEXT,                      -- RotoWire tag as shown: Out, OFS, Doubt, Ques, Prob; NULL = none
+    play_pct     INTEGER                    -- RotoWire play probability class: 0, 25, 50, 75, 100
+);
+CREATE INDEX IF NOT EXISTS ix_lineups_day ON lineups(game_day, player_id);
+
 -- Team minutes per run (#6): the 240-minute fill. target_minutes = 240 + expected overtime minutes;
 -- minutes_sum = sum of the team's projected minutes; market_minutes = players with props (kept as is);
 -- fill_scale = factor on the recent minutes of players without props; points_scale = factor on fill players'
 -- stats toward the team's implied points (NULL = no implied points); flag = plain-words reason, NULL = fine.
+-- out_minutes (#7) = team-recent minutes of the team's OUT players, handed to the fill players.
 CREATE TABLE IF NOT EXISTS team_minutes (
     run_id INTEGER NOT NULL, team TEXT NOT NULL, game_id TEXT,
     target_minutes REAL NOT NULL, minutes_sum REAL NOT NULL, market_minutes REAL NOT NULL,
-    fill_scale REAL, points_scale REAL, implied_points REAL, flag TEXT,
+    fill_scale REAL, points_scale REAL, implied_points REAL, flag TEXT, out_minutes REAL,
     PRIMARY KEY (run_id, team)
 );
 
@@ -213,11 +238,14 @@ CREATE TABLE IF NOT EXISTS team_minutes (
 -- imply (NULL without single-stat props); recent_minutes = last-N average; combo_minutes = combos' check;
 -- minutes_source 'props' (implied blended with recent) | 'props-position' (implied from position-average rates, no
 -- history) | 'props-thin' (implied, little history and no recent minutes this season) | 'recent' (props imply no
--- minutes) | 'fill' (team-recent minutes scaled by the team fill) | NULL (no minutes).
+-- minutes) | 'fill' (team-recent minutes scaled by the team fill) | 'out' (#7: status OUT, 0 minutes) | NULL (no
+-- minutes). status/status_source/starter (#7) = fp.nba_status at run time (kept with the run, so a tipped game's
+-- pre-tip status stays); props_pulled_at = when the player's props disappeared (warning only).
 CREATE TABLE IF NOT EXISTS fp_projections (
     run_id INTEGER NOT NULL, player_id TEXT NOT NULL, scoring TEXT NOT NULL,
     name TEXT, position TEXT, team TEXT, opp TEXT, game_id TEXT,
     minutes REAL, implied_minutes REAL, recent_minutes REAL, combo_minutes REAL, minutes_source TEXT,
+    status TEXT, status_source TEXT, starter TEXT, props_pulled_at TEXT,
     mean REAL NOT NULL, sd REAL, p10 REAL, p50 REAL, p90 REAL,
     market_share REAL,
     frozen_run_id INTEGER,
@@ -261,7 +289,13 @@ _ADDED_COLUMNS: Dict[str, List[Tuple[str, str]]] = {
     "games": [("season", "INTEGER"), ("season_type", "INTEGER")],
     # #6: implied minutes and the 240-minute fill.
     "fp_projections": [("implied_minutes", "REAL"), ("recent_minutes", "REAL"), ("combo_minutes", "REAL"),
-                       ("minutes_source", "TEXT")],
+                       ("minutes_source", "TEXT"),
+                       # #7: who's OUT and pulled props.
+                       ("status", "TEXT"), ("status_source", "TEXT"), ("starter", "TEXT"),
+                       ("props_pulled_at", "TEXT")],
+    "players": [("injury_status", "TEXT")],
+    "props": [("pulled_at", "TEXT")],
+    "team_minutes": [("out_minutes", "REAL")],
 }
 
 

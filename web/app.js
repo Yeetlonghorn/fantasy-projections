@@ -79,8 +79,19 @@ async function initNba(){
   const dk=$("nbadk"),ss=$("nbaslate"),LSK=d=>"fp.nbaSlate."+d;
   const errT=async r=>{try{const j=await r.json();return j.detail||r.status}catch(e){return r.status}};
   const STATS=["pts","reb","ast","fg3m","stl","blk","tov"];
-  const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["injury_status","Status","l"],["minutes","Minutes","r"],["pts","PTS","r"],["reb","REB","r"],["ast","AST","r"],["fg3m","3PM","r"],["stl","STL","r"],["blk","BLK","r"],["tov","TOV","r"],["mean","DK points","r"],["salary","Salary","r"],["value","Value","r"],["market_share","Market share","r"]];
-  const hide=s=>!s||["act","active"].includes(String(s).toLowerCase())?"":s;
+  const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["status","Status","l"],["minutes","Minutes","r"],["pts","PTS","r"],["reb","REB","r"],["ast","AST","r"],["fg3m","3PM","r"],["stl","STL","r"],["blk","BLK","r"],["tov","TOV","r"],["mean","DK points","r"],["salary","Salary","r"],["value","Value","r"],["market_share","Market share","r"]];
+  const STL={OUT:"OUT",DOUBT:"Doubtful",QUES:"Questionable",PROB:"Probable"},STR=["OUT","DOUBT","QUES","GTD","DTD","PROB"];
+  const stRank=r=>{if(!r.status)return 99;const i=STR.indexOf(r.status);return i<0?50:i};
+  const isOut=r=>r.minutes_source==="out"||r.status==="OUT";
+  const stTip=r=>{const inj=r._run?(r.status?STL[r.status]||r.status:"no tag"):r.injury||"no tag",sp=r.starter==="confirmed"?" · confirmed starter":r.starter==="expected"?" · expected starter":"";
+    if(r.status_source==="rotowire")return "RotoWire lineups: "+inj+sp;
+    if(r.status_source==="sleeper")return "Sleeper injury status: "+(r._run?STL[r.status]||r.status:r.injury||r.status);
+    return "No injury news"+sp};
+  const stCell=r=>{const t=r.status?`<span${r.status==="OUT"?' class="out"':""}>${esc(STL[r.status]||r.status)}</span>`:"";
+    const sc=r.starter?` <span class="st${r.starter==="confirmed"?" on":""}">S</span>`:"";
+    return `<td class="l" title="${esc(stTip(r))}">${t}${sc}</td>`};
+  const pulledChip=r=>{if(!r.props_pulled_at)return "";const d=new Date(r.props_pulled_at),w=isNaN(d)?r.props_pulled_at:d.toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+    return ` <span class="inj warn" title="${esc("This player's props disappeared at "+w+". Projection unchanged (warning only).")}">props pulled</span>`};
   const f1=v=>v==null?"–":Number(v).toFixed(1);
   const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
   const DKT="DraftKings Classic points from the stats shown; double-double/triple-double bonus comes with the simulation";
@@ -88,18 +99,19 @@ async function initNba(){
     const q=$("nbaq").value.trim().toLowerCase();
     let rows=(sal?pl.filter(r=>sal.has(r.game_id)):pl).filter(r=>!q||(r.name||"").toLowerCase().includes(q)||(r.team||"").toLowerCase().includes(q));
     const k=psort,nul=v=>v==null||v==="";
-    rows=rows.map((r,i)=>[r,i]).sort((a,b)=>{const x=a[0][k],y=b[0][k];
+    rows=rows.map((r,i)=>[r,i]).sort((a,b)=>{const x=k==="status"?(a[0].status?stRank(a[0]):null):a[0][k],y=k==="status"?(b[0].status?stRank(b[0]):null):b[0][k];
       if(nul(x)||nul(y)){if(nul(x)&&nul(y)){if(k==="mean"){const mx=a[0].minutes,my=b[0].minutes;if(!nul(mx)&&!nul(my)&&mx!==my)return my-mx;if(nul(mx)!==nul(my))return nul(mx)?1:-1}return a[1]-b[1]}return nul(x)?1:-1}
       return (typeof x==="number"?x-y:String(x).localeCompare(String(y)))*pdir||a[1]-b[1]}).map(a=>a[0]);
     if(!pl.length){$("nbaptable").innerHTML="";return}
-    const tipMin="Projected minutes. Players with props: implied minutes from their props blended with recent minutes. Others: recent minutes scaled so each team adds up to 240 (plus expected overtime). Hover a cell for details.";
+    const tipMin="Projected minutes. Players with props: implied minutes from their props blended with recent minutes. Others: recent minutes scaled so each team adds up to 240 (plus expected overtime). Hover a cell for details. OUT players get 0; their recent minutes go to teammates without props, favouring the same position.";
     const minTip=r=>{const s=r.minutes_source;
+      if(isOut(r))return "OUT: 0 minutes; his recent minutes went to teammates without props";
       if(!s)return r.minutes==null?"No games played yet":"Average of the last "+r.minutes_games+" games played";
       const X=f1(r.minutes),R=f1(r.recent_minutes);
       if(s==="props"||s==="props-position"||s==="props-thin")return `Projected ${X} min: implied by props ${f1(r.implied_minutes)} min`+(r.combo_minutes==null?"":` (combos: ${f1(r.combo_minutes)} min)`)+(s==="props-thin"||r.recent_minutes==null?"":` blended with recent minutes ${R}`)+(s==="props-position"?" · implied from position-average rates (no box-score history): rough":"")+(s==="props-thin"?" · few box-score minutes behind the rates and no games this season: rough":"");
       if(s==="recent")return `Projected ${X} min: recent minutes (props did not imply minutes)`;
       const t=tm[r.team]||{};
-      return `No props: recent minutes ${R} (last 5 team games, DNPs count 0) scaled ×${t.fill_scale==null?"?":Number(t.fill_scale).toFixed(2)} to fill the team to ${f1(t.target_minutes)} minutes`};
+      return `No props: recent minutes ${R} (last 5 team games, DNPs count 0) scaled ×${t.fill_scale==null?"?":Number(t.fill_scale).toFixed(2)} to fill the team to ${f1(t.target_minutes)} minutes`+(t.out_minutes>0?` (includes ${f1(t.out_minutes)} OUT minutes from teammates)`:"")};
     const teamCell=r=>{const t=tm[r.team];return esc(r.team)+(t&&t.flag?` <span class="inj flag" title="${esc("Minutes check: "+t.flag)}">!</span>`:"")};
     const cell=(r,s)=>{const v=r[s];if(v==null)return `<td>–</td>`;
       const src=(r.sources||{})[s];
@@ -107,7 +119,7 @@ async function initNba(){
       if(src==="market"){const n=(r.n_books||{})[s];return `<td title="Prop consensus, ${n==null?"?":n} book${n===1?"":"s"}">${f1(v)}</td>`}
       return `<td>${f1(v)}</td>`};
     $("nbaptable").innerHTML=`<table><thead><tr>`+COLS.map(c=>`<th class="${c[2]==="l"?"l":""}${psort===c[0]?" on":""}" data-k="${c[0]}"${!sal&&(c[0]==="salary"||c[0]==="value")?` title="Pick a slate to see salaries"`:c[0]==="minutes"?` title="${esc(tipMin)}"`:c[0]==="mean"?` title="${esc(DKT)}"`:""}>${c[1]}${psort===c[0]?(pdir>0?" ▲":" ▼"):""}</th>`).join("")+`</tr></thead><tbody>`+
-      (rows.length?rows.map(r=>`<tr><td class="l">${esc(r.name)}${sal&&r.dkpos?` <span class="mut sm" title="DK roster slots: ${esc(r.dkslots)}">${esc(r.dkpos)}</span>`:r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}</td><td class="l">${teamCell(r)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tipFmt(r.tip_utc))}</td><td class="l">${esc(hide(r.injury_status))}</td><td title="${esc(minTip(r))}">${f1(r.minutes)}</td>`+STATS.map(s=>cell(r,s)).join("")+`<td title="${esc(DKT)}">${f1(r.mean)}</td><td>${sal&&r.salary!=null?"$"+r.salary.toLocaleString("en-US"):"–"}</td><td>${sal&&r.value!=null?r.value.toFixed(2):"–"}</td><td>${r.market_share==null?"–":Math.round(r.market_share*100)+"%"}</td></tr>`).join(""):`<tr><td class="l mut" colspan="${COLS.length}">No match.</td></tr>`)+"</tbody></table>";
+      (rows.length?rows.map(r=>`<tr${isOut(r)?' class="mut"':""}><td class="l">${esc(r.name)}${pulledChip(r)}${sal&&r.dkpos?` <span class="mut sm" title="DK roster slots: ${esc(r.dkslots)}">${esc(r.dkpos)}</span>`:r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}</td><td class="l">${teamCell(r)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tipFmt(r.tip_utc))}</td>${stCell(r)}<td title="${esc(minTip(r))}">${f1(isOut(r)?0:r.minutes)}</td>`+STATS.map(s=>cell(r,s)).join("")+`<td title="${esc(DKT)}">${f1(r.mean)}</td><td>${sal&&r.salary!=null?"$"+r.salary.toLocaleString("en-US"):"–"}</td><td>${sal&&r.value!=null?r.value.toFixed(2):"–"}</td><td>${r.market_share==null?"–":Math.round(r.market_share*100)+"%"}</td></tr>`).join(""):`<tr><td class="l mut" colspan="${COLS.length}">No match.</td></tr>`)+"</tbody></table>";
     $("nbaptable").querySelectorAll("th").forEach(h=>h.onclick=()=>{const k=h.dataset.k;if(psort===k)pdir=-pdir;else{psort=k;pdir=COLS.find(c=>c[0]===k)[2]==="r"?-1:1}drawPl()});
   };
   $("nbaq").oninput=drawPl;
@@ -193,7 +205,7 @@ async function initNba(){
       const by={};(j.rows||[]).forEach(p=>{by[p.player_id]=p});
       pl=(pj.rows||[]).map(r=>{const p=by[r.player_id];
         if(!p)return r;
-        const o=Object.assign({},r);STATS.concat(["mean","market_share","sources","n_books","minutes","implied_minutes","recent_minutes","combo_minutes","minutes_source"]).forEach(k=>{o[k]=p[k]});return o});
+        const o=Object.assign({},r);STATS.concat(["mean","market_share","sources","n_books","minutes","implied_minutes","recent_minutes","combo_minutes","minutes_source","status","status_source","starter","props_pulled_at"]).forEach(k=>{o[k]=p[k]});o._run=true;return o});
       plSet=pj.settings||{};tm={};(j.teams||[]).forEach(t=>{tm[t.team]=t});
       $("nbaq").hidden=!pl.length;
       await loadSlates(gd);
@@ -203,16 +215,15 @@ async function initNba(){
       if(j.rows&&j.rows.length){
         const when=j.created_at&&!isNaN(new Date(j.created_at))?new Date(j.created_at).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
         const um=j.unmatched||[];
-        const np=j.rows.filter(x=>x.minutes_source!=="fill").length;
+        const np=j.rows.filter(x=>x.minutes_source!=="fill"&&x.minutes_source!=="out").length,no=j.rows.filter(x=>x.minutes_source==="out").length,npp=j.rows.filter(x=>x.props_pulled_at).length;
         const fl=(j.teams||[]).filter(t=>t.flag);
-        m.textContent=j.rows.length+" players projected ("+np+" with props)"+(when?" · updated "+when:"");
+        m.textContent=j.rows.length+" players projected ("+np+" with props)"+(no?" · "+no+" OUT (0 minutes)":"")+(npp?" · "+npp+" with props pulled":"")+(!j.rows.some(x=>x.status_source)||j.rows.some(x=>x.status_source==="rotowire")?"":" · RotoWire lineups not loaded for this day: statuses from Sleeper")+(when?" · updated "+when:"");
         const tt=[];
         if(um.length){m.textContent+=" · "+um.length+" prop names not matched";
           tt.push(um.slice(0,30).map(u=>u.name+" ("+(u.team||"?")+")").join(", ")+(um.length>30?", …":""))}
         if(fl.length){m.textContent+=" · "+fl.length+" team"+(fl.length===1?"":"s")+" flagged for minutes scaling";
           tt.push(fl.map(t=>t.team+": "+t.flag).join("\n"))}
         m.title=tt.join("\n");
-        m.textContent+=" · Injuries are not handled yet: players out tonight may still show minutes.";
         if(noHist)m.textContent+=" "+histNote;
       }else{m.title="";m.textContent=noHist?histNote:"No NBA projections for this game day yet."}
       dkSuf="";dkMsg();

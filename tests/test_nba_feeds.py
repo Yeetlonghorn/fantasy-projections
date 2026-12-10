@@ -522,3 +522,15 @@ def test_backfill_retries_then_succeeds(net, tmp_path, monkeypatch):
     c = nba_db.connect(tmp_path / "bf3.db")
     nba_backfill.run(c, seasons=0, until="2026-12-08", start="2026-12-08", pace=0, out=lambda s: None)
     assert 5 in sleeps and _count(c, "games") == 2
+
+
+def test_sleeper_injury_status_stored_and_updated(con):
+    p = {"player_id": "9", "full_name": "A B", "team": "BOS", "position": "PG", "fantasy_positions": ["PG"],
+         "status": "ACT", "injury_status": "Out"}
+    q = {"player_id": "8", "full_name": "C D", "team": "BOS", "position": "C", "fantasy_positions": ["C"],
+         "status": "ACT", "injury_status": None}
+    nba_sleeper.load_players(con, {"9": p, "8": q})
+    got = lambda: dict(con.execute("SELECT player_id, injury_status FROM players").fetchall())  # noqa: E731
+    assert got() == {"9": "Out", "8": None}
+    nba_sleeper.load_players(con, {"9": dict(p, injury_status=None), "8": dict(q, injury_status="GTD")})
+    assert got() == {"9": None, "8": "GTD"}

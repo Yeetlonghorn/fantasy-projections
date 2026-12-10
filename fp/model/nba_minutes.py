@@ -8,6 +8,11 @@ Every constant below is PROVISIONAL, pending the Owner (and the backtest, #14).
   * Team fill (players without a single-stat prop): their team-recent minutes scaled by one factor so the team
     sums to T = 240 + 25 * P_OT (each player capped at min(1.5 x his team-recent minutes, 40)); the scale is
     floored at 0.5. Odd needs are flagged in plain words, never hidden.
+  * OUT players (#7, PROVISIONAL): a player whose status is OUT plays 0 minutes; his team-recent minutes m are
+    handed to the team's fill players before the fill above: SAME_POSITION_SHARE (0.5) x m to the fill players
+    sharing one of his positions (in proportion to their team-recent minutes), the rest to all fill players in
+    proportion to team-recent minutes (all of m when nobody shares a position). Players with props keep their
+    own minutes; the fill's caps and flags apply to the resulting base minutes.
   * Points: fill players' pts and fg3m move halfway toward the team's implied points, clipped 0.85-1.15.
 """
 from __future__ import annotations
@@ -33,6 +38,7 @@ FILL_SCALE_FLOOR = 0.5
 FLAG_SCALE_HIGH = 1.5       # flag a team whose needed scale is outside [FLAG_SCALE_LOW, FLAG_SCALE_HIGH]
 FLAG_SCALE_LOW = 0.67
 FLAG_SUM_TOLERANCE = 0.5    # flag when the team sum misses the target by more than this many minutes
+SAME_POSITION_SHARE = 0.5   # share of an OUT player's minutes that go to fill players at his position (#7)
 POINTS_PULL = 0.5           # share of the gap to the implied points closed by the fill players
 POINTS_CLIP = (0.85, 1.15)
 
@@ -119,6 +125,37 @@ def team_fill(team_recent: Dict[str, float], prop_minutes: float,
     elif total > target + FLAG_SUM_TOLERANCE:
         parts.append("%.0f of %.1f minutes (scale floored at %.1fx)" % (total, target, FILL_SCALE_FLOOR))
     return minutes, scale, total, ("; ".join(parts) if parts else None)
+
+
+def redistribute_out(team_recent: Dict[str, float], out_minutes: Dict[str, float],
+                     positions: Dict[str, Optional[str]]) -> Dict[str, float]:
+    """Base minutes of each fill player = his team-recent minutes + his share of every OUT player's minutes (see
+    module docstring). positions = player -> Sleeper position text like 'PG/SG'. {} when there are no fill players."""
+    if not team_recent:
+        return {}
+    base = dict(team_recent)
+
+    def pos(p: str) -> set:
+        return {x.strip().upper() for x in (positions.get(p) or "").split("/") if x.strip()}
+
+    def give(players: List[str], amount: float) -> None:
+        tot = sum(team_recent[p] for p in players)
+        for p in players:
+            base[p] += amount * team_recent[p] / tot
+
+    everyone = sorted(team_recent)
+    for out_pid in sorted(out_minutes):
+        m = out_minutes[out_pid]
+        if m <= 0:
+            continue
+        mine = pos(out_pid)
+        same = [p for p in everyone if mine & pos(p)]
+        if same:
+            give(same, SAME_POSITION_SHARE * m)
+            give(everyone, (1.0 - SAME_POSITION_SHARE) * m)
+        else:
+            give(everyone, m)
+    return base
 
 
 def points_scale(implied_points: Optional[float], prop_points: float,
