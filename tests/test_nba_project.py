@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import pytest
+
+from fp import nba_db, nba_markets
+from fp.model import nba_project, nba_props
+
+DAY = "2026-12-10"
+
+
+@pytest.fixture
+def con(tmp_path):
+    c = nba_db.connect(tmp_path / "nba.db")
+    c.executemany("INSERT INTO players (player_id, full_name, search_name, position, team, status) VALUES (?,?,?,?,?,?)", [
+        ("A", "Alpha Guard", "alpha guard", "PG", "NYK", "Active"),
+        ("B", "Beta Rookie", "beta rookie", "SG", "NYK", "Active"),
+        ("C", "Gamma Combo", "gamma combo", "C", "BOS", "Active"),
+        ("D", "Delta Off", "delta off", "SF", "MIA", "Active"),
+        ("E", "Eps Full", "eps full", "PF", "BOS", "Active"),
+    ])
+    c.executemany("INSERT INTO games (game_id, game_day, away_team, home_team, season, season_type, status) "
+                  "VALUES (?,?,?,?,?,?,?)", [
+        ("2026-11-20_NYK_MIA", "2026-11-20", "NYK", "MIA", 2027, 2, "final"),
+        ("2026-12-01_NYK_BOS", "2026-12-01", "NYK", "BOS", 2027, 2, "final"),
+        ("2026-12-10_BOS_NYK", DAY, "BOS", "NYK", 2027, 2, "scheduled"),
+    ])
+    # A: 30 min (15 pts, 3 reb, 6 ast) and 20 min (5 pts, 1 reb, 0 ast); other stats 0.
+    for gid, mins, pts, reb, ast in (("2026-11-20_NYK_MIA", 30, 15, 3, 6), ("2026-12-01_NYK_BOS", 20, 5, 1, 0)):
+        c.execute("INSERT INTO box_scores (game_id, espn_player_id, player_id, name, team, starter, played, minutes, "
+                  "pts, reb, ast, fg3m, stl, blk, tov) VALUES (?,?,?,?,?,1,1,?,?,?,?,0,0,0,0)",
+                  (gid, "1", "A", "x", "NYK", mins, pts, reb, ast))
+    c.commit()
+    return c
+
+
+def prop(con, pid, market, line=20.5, over=-110, under=-110, book="dk"):
+    con.execute("INSERT INTO props (fetched_at, game_day, player_id, raw_name, market, book, line, over_price, under_price) "
+                "VALUES (?,?,?,?,?,?,?,?,?)", ("2026-12-10T12:00:00Z", DAY, pid, "n", market, book, line, over, under))
+    con.commit()
+
+
+def stats(con, run, pid):
+    return {r["stat"]: r for r in con.execute(
+        "SELECT * FROM stat_projections WHERE run_id=? AND player_id=?", (run, pid))}
+
+
+def test_all_seven_props_is_pure_market(con):
+    for m in nba_db.STATS:
+        prop(con, "E", m, line=5.5)
+    cons = nba_props.consensus(con, DAY)
+    run = nba_project.build_market_run(con, DAY)
+    st = stats(con, run, "E")
+    assert set(st) == set(nba_db.STATS)
+    assert all(r["source"] == "market" and r["n_books"] == 1 for r in st.values())
+    fp = con.execute("SELECT * FROM fp_projections WHERE run_id=? AND player_id='E'", (run,)).fetchone()
+    want = nba_markets.dk_points({m: cons[("E", m)]["mean"] for m in nba_db.STATS})
+    assert fp["mean"] == pytest.approx(want)
+    assert fp["market_share"] == 1.0
+    assert fp["scoring"] == "dk" and fp["name"] == "Eps Full" and fp["team"] == "BOS" and fp["opp"] == "NYK"
+    assert fp["game_id"] == "2026-12-10_BOS_NYK" and fp["sd"] is None and fp["frozen_run_id"] is None
+    assert fp["minutes"] is None
+
+
+def test_pts_only_fills_other_stats(con):
+    prop(con, "A", "pts", line=18.5)
+    pts_mean = nba_props.consensus(con, DAY)[("A", "pts")]["mean"]
+    run = nba_project.build_market_run(con, DAY)
+    st = stats(con, run, "A")
+    assert st["pts"]["source"] == "market"
+    # recent minutes = (30+20)/2 = 25; reb rate = 4/50 per minute -> 2.0; ast = 6/50*25 = 3.0
+    assert st["reb"]["source"] == "fill" and st["reb"]["n_books"] is None
+    assert st["reb"]["mean"] == pytest.approx(2.0)
+    assert st["ast"]["mean"] == pytest.approx(3.0)
+    assert st["stl"]["mean"] == pytest.approx(0.0)
+    fp = con.execute("SELECT * FROM fp_projections WHERE run_id=? AND player_id='A'", (run,)).fetchone()
+    assert fp["minutes"] == pytest.approx(25.0)
+    assert fp["mean"] == pytest.approx(pts_mean + 1.25 * 2.0 + 1.5 * 3.0)
+    want_share = pts_mean / (pts_mean + 1.25 * 2.0 + 1.5 * 3.0)
+    assert fp["market_share"] == pytest.approx(round(want_share, 3))
+    assert fp["market_share"] < 1.0
+
+
+def test_props_without_history_only_market_stats(con):
+    prop(con, "B", "pts", line=10.5)
+    run = nba_project.build_market_run(con, DAY)
+    assert set(stats(con, run, "B")) == {"pts"}
+    fp = con.execute("SELECT * FROM fp_projections WHERE run_id=? AND player_id='B'", (run,)).fetchone()
+    assert fp["minutes"] is None and fp["market_share"] == 1.0
+
+
+def test_combo_only_unmatched_and_no_game_ignored(con):
+    prop(con, "C", "pts_reb", line=25.5)          # combo only
+    prop(con, "D", "pts", line=15.5)              # MIA has no game
+    prop(con, None, "pts", line=15.5)             # unmatched
+    prop(con, "B", "pts", line=10.5)
+    prop(con, "B", "pts_reb", line=15.5)
+    run = nba_project.build_market_run(con, DAY)
+    ids = {r[0] for r in con.execute("SELECT player_id FROM fp_projections WHERE run_id=?", (run,))}
+    assert ids == {"B"}
+    assert "pts_reb" in stats(con, run, "B")
+    assert stats(con, run, "B")["pts_reb"]["source"] == "market"
+    notes = con.execute("SELECT notes FROM projection_runs WHERE run_id=?", (run,)).fetchone()[0]
+    assert notes.startswith("market-only (#4): 1 players with props, 1 combo-only skipped")
+    assert not stats(con, run, "C")
+
+
+def test_no_props_returns_none_and_writes_nothing(con):
+    prop(con, None, "pts")
+    assert nba_project.build_market_run(con, DAY) is None
+    assert con.execute("SELECT COUNT(*) FROM projection_runs").fetchone()[0] == 0
+    assert con.execute("SELECT COUNT(*) FROM fp_projections").fetchone()[0] == 0
+
+
+def test_each_call_new_run(con):
+    prop(con, "B", "pts")
+    r1 = nba_project.build_market_run(con, DAY)
+    r2 = nba_project.build_market_run(con, DAY)
+    assert r2 > r1
+    row = con.execute("SELECT game_day, created_at FROM projection_runs WHERE run_id=?", (r2,)).fetchone()
+    assert row["game_day"] == DAY and len(row["created_at"]) >= 19

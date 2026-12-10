@@ -10,4 +10,5 @@
 - Next: NBA table, NBA optimizer, late-swap builder per `docs/nba-plan.md`.
 - Next (approved): save all settings in browser local storage + "Reset to original" button.
 - NBA game days (#3): game-day picker with game counts + games table with tip times and status.
+- NBA market-only table (#4): games table gains Spread/Total/Implied; players table gains PTS/REB/AST/3PM/STL/BLK/TOV, DK points, Market share (fill stats muted), default sort DK points, run/unmatched message line. Screenshots `docs/screenshots/nba4_table.png`, `nba4_narrow.png`.
 - NBA players table (#5): under the games table, Player/Team/Opp/Tip/Status/Minutes (recent minutes, tooltip) with search and sortable headers, from `/api/nba/players`. API v6.

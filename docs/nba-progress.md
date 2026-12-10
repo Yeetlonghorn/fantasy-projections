@@ -4,7 +4,7 @@ Coordinator: Atlas (CEO). One fresh ticket lead (Opus director) per ticket, one 
 Spec: issue #1. Design: `docs/nba-plan.md`. Branch: `wip` (never pushed to `main` in this run).
 
 ## Current state
-#5 (box scores + rates) done on `wip` (see table): ESPN box scores (every player-game incl. DNPs, team totals) are ingested on each NBA Refresh for final games of the last 14 days, and a paced, cached, resumable backfill of this season + 3 previous is running. Rates and recent minutes are served by `/api/nba/players`; the NBA page shows a players table with a Minutes column (recent minutes). API v6. 156 tests pass on Python 3.11, 3.13 and 3.9. Nothing pushed to `main`.
+#4 (market-only projections) done on `wip` (see table): each NBA Refresh fetches RotoWire NBA props, game lines and team totals (raw gz under `data/raw/rotowire_nba/`), matches names to Sleeper ids, and writes a market-only projection run for the game day. The NBA table shows PTS..TOV, DK points and Market share; the games table shows spread, total and implied points. API v7. 201 tests pass on Python 3.11 and 3.9 (3.13: see #4 issue comment). Nothing pushed to `main`.
 The old `wip` snapshot (8bad71c) is kept on branch `wip-backup-8bad71c`.
 
 ## Order
@@ -16,8 +16,10 @@ The old `wip` snapshot (8bad71c) is kept on branch `wip-backup-8bad71c`.
 | #2 Sport-aware shell | done | e3c7f62 | yes |
 | #3 Game days | done | 39d557d | yes |
 | #5 Box scores + rates (+ backfill) | done | c12b69d | yes |
+| #4 Market-only projections | done | TBD | TBD |
 
 ## BLOCKED questions
+- #4 (issue comment): (1) stats with no prop filled with per-minute rate x recent minutes until #6; (2) DK points mean without DD/TD bonus until #8; (3) prop distributions (NB sizes pts 20, reb 25, ast 20, 3PM 40, combos 22-25; Poisson STL/BLK/TOV); (4) team points sd 12 / margin sd 12; (5) RotoWire has no Circa NBA props (Circa weighs 3x only on game lines). All built with these provisional values.
 - #5 (issue comment): default season weights [1, .5, .25, .125]; recent minutes = last 5 games played; backfill scope = this season + 2023-24..2025-26; shrink small samples toward position average? All built with the provisional values (settings or one-line changes).
 
 ## Backfill
@@ -51,5 +53,10 @@ Stop: `kill $(cat data/nba_backfill.pid)`. HTTP 403 stops it with "STOPPED" (ADR
 - #5 Season weights/recent games are settings via `GET/PUT /api/nba/settings` only; no settings UI yet.
 - #5 Quill not used: the two empty-state messages were written by the ticket lead and built by Pixel.
 
+- #4 Shared contracts: `fp/nba_markets.py` (MARKETS = STATS + combos pts_reb_ast/pts_reb/pts_ast/reb_ast/stl_blk; DK_SCORING; `dk_points` linear; `dk_bonus` DD +1.5, TD +3 on top = 4.5) and NBA `props`, `game_lines`, `team_totals` tables in `fp/nba_db.py` (keyed by game_day/game_id). stat_projections.source = 'market' | 'fill'; combos are check rows (not summed).
+- #4 RotoWire NBA (`fp/ingest/nba_rotowire.py`): props page + games-by-market JSON serve only the current slate (no date param); gameDate is ET. Props carry all books per row (`{book}_{mkt}`); Circa has NBA game lines but no props/team totals. Keep rule: untipped games' rows are replaced on re-ingest; tipped games keep their last pre-tip rows forever (and a first fetch after tip stores nothing for that game). A page whose JSON tables don't all decode raises and stores nothing. Matching: alias 'rotowire' by RotoWire playerID, then search_name+team, then unique name; 9,817/9,817 real rows matched on 2026-12-10. Blocks (403/429) raise once and point to `python -m fp.ingest.nba_rotowire --props FILE --games FILE` (ADR 0006).
+- #4 Math: `fp/model/nba_props.py` (push-excluded NB/Poisson solve, reuses `props.consensus_from_rows(markets=, solve=)`; pts 24.5 at -110/-110 -> 25.08), `fp/model/nba_team.py` (implied points: de-vigged team total, else total/2 -/+ spread/2, per team). `fp/model/nba_project.py` `build_market_run` = the run; pipeline steps 'rotowire nba odds' and 'nba projections' in `run_nba` (returns run_id; logs when RotoWire's slate is another day).
+- #4 Known gaps: the backfill had reached only Nov 2023 when #4 was built and current-season box scores were missing in the live db, so fills (STL/BLK/TOV for most players) and Minutes came from thin, old history (e.g. SGA 2.9 STL fill from 21 games in 2023-24). Players with props but no history show only market stats ('–' for the rest, Market share 100%, DK points understated). No turnover props were posted when fixtures were saved (fixture rows hand-made). No freeze yet (#8), but runs for tipped games are rebuilt from kept pre-tip props and pre-day rates, so they don't move.
+
 ## Next action
-Start the ticket lead for #4 (market-only projections: RotoWire NBA props, de-vig/consensus with Poisson, means per `nba_db.STATS`). Check the backfill finished (`tail -1 data/nba_backfill.log`); if it stopped, run the resume command above. Known cosmetic leftover: on the NFL optimizer at 1300px the "Import DK salaries (CSV)" button wraps to a second header row.
+Start the ticket lead for #9 (DK NBA salaries/slates: Swish fetch, Vault CSV import). Check the backfill (`tail -1 data/nba_backfill.log`; at #4's end it was at 2024-01-26, still running, PID in data/nba_backfill.pid); if it stopped, run the resume command above. After it finishes, run one NBA Refresh so current-season box scores load (rates/fills for #4 were thin). Owner answers to the #4 and #5 BLOCKED questions may change provisional values. Known cosmetic leftover: on the NFL optimizer at 1300px the "Import DK salaries (CSV)" button wraps to a second header row.

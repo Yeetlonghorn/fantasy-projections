@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS projection_runs (
 );
 
 -- Freeze rule (ADR 0005): once a game tips off, later runs copy its rows from the last run before tip.
+-- stat: nba_markets.MARKETS (combos are check rows, not summed). source: 'market' (prop consensus, n_books)
+-- or 'fill' (per-minute rate x minutes, no prop for that stat).
 CREATE TABLE IF NOT EXISTS stat_projections (
     run_id INTEGER NOT NULL, player_id TEXT NOT NULL, stat TEXT NOT NULL,
     mean REAL NOT NULL, sd REAL, source TEXT NOT NULL, n_books INTEGER,
@@ -110,6 +112,53 @@ CREATE TABLE IF NOT EXISTS settings (
     key          TEXT PRIMARY KEY,
     value        TEXT NOT NULL
 );
+
+-- RotoWire NBA player props (#4), one row per (player, market, book, line, fetch). market: fp.nba_markets.MARKETS.
+-- player_id NULL = unmatched (raw_name/team kept and reported). A re-ingest replaces the rows of games that
+-- have not tipped; tipped games keep their last pre-tip rows forever (nba-plan History).
+CREATE TABLE IF NOT EXISTS props (
+    fetched_at   TEXT NOT NULL,
+    game_day     TEXT NOT NULL,
+    game_id      TEXT,
+    player_id    TEXT,
+    source_id    TEXT,                      -- RotoWire playerID
+    raw_name     TEXT NOT NULL,
+    team         TEXT,
+    market       TEXT NOT NULL,
+    book         TEXT NOT NULL,
+    line         REAL,
+    over_price   INTEGER,
+    under_price  INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_props_day ON props(game_day, player_id, market);
+
+-- Game lines per book (#4). spread_home < 0 = home favored. Same keep-pre-tip rule as props.
+CREATE TABLE IF NOT EXISTS game_lines (
+    game_id      TEXT NOT NULL,
+    book         TEXT NOT NULL,
+    fetched_at   TEXT NOT NULL,
+    spread_home  REAL,
+    spread_home_price INTEGER,
+    spread_away_price INTEGER,
+    total        REAL,
+    over_price   INTEGER,
+    under_price  INTEGER,
+    home_ml      INTEGER,
+    away_ml      INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_game_lines ON game_lines(game_id, fetched_at);
+
+-- Team points lines per book (#4). Same keep-pre-tip rule as props.
+CREATE TABLE IF NOT EXISTS team_totals (
+    game_id      TEXT NOT NULL,
+    team         TEXT NOT NULL,
+    book         TEXT NOT NULL,
+    fetched_at   TEXT NOT NULL,
+    line         REAL NOT NULL,
+    over_price   INTEGER,
+    under_price  INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_team_totals ON team_totals(game_id, team);
 
 -- DK points per player. scoring = 'dk'.
 CREATE TABLE IF NOT EXISTS fp_projections (

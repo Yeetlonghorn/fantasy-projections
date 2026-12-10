@@ -17,6 +17,8 @@ def no_nba_network(monkeypatch):
     monkeypatch.setattr(nba_espn, "fetch_schedule", lambda con, center, back=2, ahead=6: 0)
     monkeypatch.setattr(nba_espn, "fetch_box_scores", lambda con, since, pace=0.5: 0, raising=False)
     monkeypatch.setattr(nba_espn, "match_espn_players", lambda con: 0, raising=False)
+    from fp.ingest import nba_rotowire
+    monkeypatch.setattr(nba_rotowire, "fetch", lambda con, game_day=None, now=None: {})
     from fp import pipeline
     monkeypatch.setitem(pipeline.status("nba"), "last_ok", None)  # no stale state from an earlier test
     monkeypatch.setitem(pipeline.status("nba"), "last_error", None)
@@ -80,7 +82,8 @@ def test_game_days_newest_first_with_game_counts_and_runs(client, dbs):
 def test_nba_projections_empty_until_a_run_exists(client, dbs):
     _seed(dbs[1])
     j = client.get("/api/nba/projections", params={"game_day": "2026-12-10"}).json()
-    assert j == {"game_day": "2026-12-10", "run_id": None, "rows": []}
+    assert j == {"game_day": "2026-12-10", "run_id": None, "created_at": None, "notes": None, "rows": [],
+                 "unmatched": []}
     assert client.get("/api/nba/projections", params={"game_day": "12/10/2026"}).status_code == 400
 
 
@@ -236,7 +239,7 @@ def test_nba_refresh_ingests_players_and_schedule_and_picks_the_default_day(dbs,
     monkeypatch.setattr(pipeline, "today_et", lambda: "2026-12-10")
     pipeline.run_nba(log=lambda *a: None)
     st = pipeline.status("nba")
-    assert calls == ["players", ("schedule", "2026-12-10"), ("box", "2026-11-26")]
+    assert calls == ["players", ("schedule", "2026-12-10"), ("box", "2026-11-26")]  # odds: patched to a no-op
     assert st["last_error"] is None and st["game_day"] == "2026-12-11"
     con = nba_db.connect()
     try:
@@ -395,3 +398,138 @@ def test_an_old_unsettled_backfilled_game_does_not_pull_the_default_back(client,
     ])
     days = client.get("/api/nba/game_days").json()
     assert [d["game_day"] for d in days if d["default"]] == ["2026-12-10"]
+
+
+# --------------------------------------------------------------------------- #4 market-only projections
+def _market_day(nba):
+    """A seeded game day: two games, one projection run (Brunson all-market, Bridges with one filled stat),
+    game lines with and without team totals, one unmatched prop name."""
+    from fp import nba_db
+    con = nba_db.connect(nba)
+    con.executemany("INSERT INTO games (game_id, game_day, tip_utc, away_team, home_team, status) VALUES (?,?,?,?,?,?)", [
+        ("2026-12-10_NYK_CHA", "2026-12-10", "2026-12-11T00:00:00Z", "NYK", "CHA", "scheduled"),
+        ("2026-12-10_OKC_PHX", "2026-12-10", "2026-12-11T03:00:00Z", "OKC", "PHX", "scheduled"),
+    ])
+    con.executemany("INSERT INTO players (player_id, full_name, search_name, position, team, status) VALUES (?,?,?,?,?,?)", [
+        ("1", "Jalen Brunson", "jalen brunson", "PG", "NYK", None),
+        ("2", "Mikal Bridges", "mikal bridges", "SG/SF", "NYK", "Questionable"),
+    ])
+    con.execute("INSERT INTO projection_runs (run_id, game_day, created_at, notes) "
+                "VALUES (7, '2026-12-10', '2026-12-10T18:00:00+00:00', 'market-only')")
+    con.executemany(
+        "INSERT INTO fp_projections (run_id, player_id, scoring, name, position, team, opp, game_id, minutes, mean,"
+        " market_share) VALUES (?,?,?,?,?,?,?,?,?,?,?)", [
+            (7, "1", "dk", "Jalen Brunson", "PG", "NYK", "CHA", "2026-12-10_NYK_CHA", 35.0, 46.0, 1.0),
+            (7, "2", "dk", "Mikal Bridges", "SG/SF", "NYK", "CHA", "2026-12-10_NYK_CHA", 33.0, 30.0, 0.9),
+        ])
+    stats = [(7, "1", s, m, "market", 6) for s, m in
+             (("pts", 27.0), ("reb", 3.5), ("ast", 7.0), ("fg3m", 2.6), ("stl", 0.9), ("blk", 0.2), ("tov", 2.8),
+              ("pts_reb_ast", 37.4))]
+    stats += [(7, "2", "pts", 17.5, "market", 5), (7, "2", "tov", 1.4, "fill", None)]
+    con.executemany("INSERT INTO stat_projections (run_id, player_id, stat, mean, source, n_books) VALUES (?,?,?,?,?,?)",
+                    stats)
+    con.executemany(
+        "INSERT INTO props (fetched_at, game_day, game_id, player_id, source_id, raw_name, team, market, book, line,"
+        " over_price, under_price) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [
+            ("2026-12-10T17:00:00+00:00", "2026-12-10", "2026-12-10_NYK_CHA", "1", "11", "Jalen Brunson", "NYK",
+             "pts", "fanduel", 26.5, -110, -110),
+            ("2026-12-10T17:00:00+00:00", "2026-12-10", "2026-12-10_NYK_CHA", None, "99", "Moussa Diabaté", "CHA",
+             "reb", "fanduel", 6.5, -110, -110),
+            ("2026-12-10T17:00:00+00:00", "2026-12-10", "2026-12-10_NYK_CHA", None, "99", "Moussa Diabaté", "CHA",
+             "pts", "fanduel", 8.5, -110, -110),
+        ])
+    # NYK@CHA: team totals for both teams; OKC@PHX: spread + total only (PHX +9.5, total 228).
+    con.executemany(
+        "INSERT INTO game_lines (game_id, book, fetched_at, spread_home, spread_home_price, spread_away_price, total,"
+        " over_price, under_price, home_ml, away_ml) VALUES (?,?,?,?,?,?,?,?,?,?,?)", [
+            ("2026-12-10_NYK_CHA", "fanduel", "2026-12-10T17:00:00+00:00", 4.5, -110, -110, 208.0, -110, -110, 160, -190),
+            ("2026-12-10_OKC_PHX", "fanduel", "2026-12-10T17:00:00+00:00", 9.5, -110, -110, 228.0, -110, -110, 350, -450),
+        ])
+    con.executemany(
+        "INSERT INTO team_totals (game_id, team, book, fetched_at, line, over_price, under_price) VALUES (?,?,?,?,?,?,?)", [
+            ("2026-12-10_NYK_CHA", "NYK", "fanduel", "2026-12-10T17:00:00+00:00", 106.5, -110, -110),
+            ("2026-12-10_NYK_CHA", "CHA", "fanduel", "2026-12-10T17:00:00+00:00", 101.5, -110, -110),
+        ])
+    con.commit()
+    con.close()
+
+
+def test_projections_rows_carry_stat_means_sources_dk_points_and_market_share(client, dbs):
+    _market_day(dbs[1])
+    j = client.get("/api/nba/projections", params={"game_day": "2026-12-10"}).json()
+    assert j["run_id"] == 7 and j["created_at"] == "2026-12-10T18:00:00+00:00"
+    rows = {r["player_id"]: r for r in j["rows"]}
+    assert [r["name"] for r in j["rows"]] == ["Jalen Brunson", "Mikal Bridges"]  # DK points, highest first
+    b = rows["1"]
+    assert (b["team"], b["opp"], b["tip_utc"], b["mean"], b["market_share"], b["minutes"]) == (
+        "NYK", "CHA", "2026-12-11T00:00:00Z", 46.0, 1.0, 35.0)
+    assert {s: b[s] for s in ("pts", "reb", "ast", "fg3m", "stl", "blk", "tov")} == {
+        "pts": 27.0, "reb": 3.5, "ast": 7.0, "fg3m": 2.6, "stl": 0.9, "blk": 0.2, "tov": 2.8}
+    assert b["sources"]["pts"] == "market" and b["n_books"]["pts"] == 6
+    assert "pts_reb_ast" not in b["sources"]  # combos are a check, not table columns
+    m = rows["2"]
+    assert m["injury_status"] == "Questionable"
+    assert (m["pts"], m["tov"], m["reb"]) == (17.5, 1.4, None)  # no number for a stat with no prop and no fill
+    assert m["sources"] == {"pts": "market", "tov": "fill"}
+
+
+def test_projections_report_unmatched_prop_names(client, dbs):
+    _market_day(dbs[1])
+    j = client.get("/api/nba/projections", params={"game_day": "2026-12-10"}).json()
+    assert j["unmatched"] == [{"name": "Moussa Diabaté", "team": "CHA", "rows": 2}]
+    assert client.get("/api/nba/projections", params={"game_day": "2026-12-11"}).json()["unmatched"] == []
+
+
+def test_games_carry_lines_and_implied_points(client, dbs):
+    _market_day(dbs[1])
+    gs = {g["game_id"]: g for g in client.get("/api/nba/games", params={"game_day": "2026-12-10"}).json()["games"]}
+    g = gs["2026-12-10_NYK_CHA"]  # team totals at even prices: implied = the line
+    assert (g["spread_home"], g["total"]) == (4.5, 208.0)
+    assert (round(g["away_implied"], 2), round(g["home_implied"], 2)) == (106.5, 101.5)
+    assert (g["away_implied_source"], g["home_implied_source"]) == ("team_total", "team_total")
+    g = gs["2026-12-10_OKC_PHX"]  # no team totals: home = 228/2 - 9.5/2, away = 228/2 + 9.5/2
+    assert (round(g["home_implied"], 2), round(g["away_implied"], 2)) == (109.25, 118.75)
+    assert g["home_implied_source"] == "spread_total"
+
+
+def test_games_without_lines_have_no_implied_points(client, dbs):
+    _games(dbs[1], [("2026-12-10_HOU_LAC", "2026-12-10", "2026-12-11T03:30:00Z", "HOU", "LAC", "scheduled", None, None)])
+    g = client.get("/api/nba/games", params={"game_day": "2026-12-10"}).json()["games"][0]
+    assert g["away_implied"] is None and g["home_implied"] is None and g["total"] is None
+
+
+def test_nba_refresh_fetches_odds_for_the_default_day_then_builds_a_market_run(dbs, monkeypatch):
+    from fp import nba_db, pipeline
+    from fp.ingest import nba_espn, nba_rotowire
+    from fp.model import nba_project
+    calls = []
+
+    def schedule(con, center, back=2, ahead=6):
+        con.execute("INSERT INTO games (game_id, game_day, tip_utc, away_team, home_team, status) VALUES "
+                    "('2026-12-11_SAS_BOS', '2026-12-11', '2026-12-12T01:00:00Z', 'SAS', 'BOS', 'scheduled')")
+        con.commit()
+        return 1
+    monkeypatch.setattr(nba_espn, "fetch_schedule", schedule)
+    monkeypatch.setattr(nba_rotowire, "fetch", lambda con, game_day=None, now=None:
+                        calls.append(("odds", game_day)) or {"props": 0, "unmatched": 0})
+    monkeypatch.setattr(nba_project, "build_market_run", lambda con, game_day:
+                        calls.append(("run", game_day)) or 42)
+    monkeypatch.setattr(pipeline, "today_et", lambda: "2026-12-10")
+    assert pipeline.run_nba(log=lambda *a: None) == 42
+    assert calls == [("odds", "2026-12-11"), ("run", "2026-12-11")]
+    st = pipeline.status("nba")
+    assert st["last_error"] is None and st["last_ok"] and st["game_day"] == "2026-12-11"
+
+
+def test_nba_refresh_still_builds_a_run_when_odds_fail(dbs, monkeypatch):
+    from fp import pipeline
+    from fp.ingest import nba_rotowire
+    from fp.model import nba_project
+
+    def blocked(con, game_day=None, now=None):
+        raise RuntimeError("RotoWire blocked automated access (HTTP 403)")
+    monkeypatch.setattr(nba_rotowire, "fetch", blocked)
+    monkeypatch.setattr(nba_project, "build_market_run", lambda con, game_day: 5)
+    monkeypatch.setattr(pipeline, "today_et", lambda: "2026-12-10")
+    assert pipeline.run_nba(log=lambda *a: None) == 5  # props saved by an earlier refresh still project
+    assert "rotowire nba odds" in pipeline.status("nba")["last_error"]

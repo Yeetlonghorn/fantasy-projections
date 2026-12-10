@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover
 from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
-VERSION = 6  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 7  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}
@@ -135,7 +135,8 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
 
 
 # Rough share of NBA refresh time per step (progress percentage).
-_NBA_WEIGHTS = {"sleeper nba players": 3, "espn nba schedule": 7, "espn nba box scores": 10}
+_NBA_WEIGHTS = {"sleeper nba players": 3, "espn nba schedule": 7, "espn nba box scores": 10,
+                "rotowire nba odds": 6, "nba projections": 4}
 
 # Daily box-score ingest looks this many days back for final games without a box score; older history
 # comes from the backfill (python -m fp.ingest.nba_backfill).
@@ -152,10 +153,12 @@ def _nba_box_scores(con, game_day: str) -> int:
 
 
 def run_nba(game_day: str | None = None, *, log=print) -> int | None:
-    """NBA pipeline: Sleeper players, ESPN schedule around the game day, box scores of recent final games.
-    Projections arrive with later tickets.
-    game_day None = today's ET date for the schedule window, then the default game day once the schedule is in."""
-    from fp.ingest import nba_espn, nba_sleeper
+    """NBA pipeline: Sleeper players, ESPN schedule around the game day, box scores of recent final games,
+    RotoWire props/lines/team totals, then a market-only projection run (#4) for the game day.
+    game_day None = today's ET date for the schedule window, then the default game day once the schedule is in.
+    Returns the new run_id, or None when nothing could be projected."""
+    from fp.ingest import nba_espn, nba_rotowire, nba_sleeper
+    from fp.model import nba_project
     lk, st = _LOCKS["nba"], _STATUS["nba"]
     if not lk.acquire(blocking=False):
         log("[skip] an NBA refresh is already running")
@@ -188,15 +191,20 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
             step("espn nba schedule", nba_espn.fetch_schedule, con, asked or today_et())
             step("espn nba box scores", _nba_box_scores, con, today_et())
             game_day = asked or nba_db.default_game_day(con) or today_et()
+            st.update(game_day=game_day)
+            odds = step("rotowire nba odds", nba_rotowire.fetch, con, game_day)
+            slate = (odds or {}).get("slate_days") or []
+            if slate and game_day not in slate:  # RotoWire serves one slate; it may still be the previous day's
+                log(f"[note] RotoWire's odds are for {', '.join(slate)}, not game day {game_day}")
+            run_id = step("nba projections", nba_project.build_market_run, con, game_day)
         finally:
             con.close()
-        st.update(game_day=game_day)
-        log(f"NBA game day {game_day}: projections not built yet")
+        log(f"NBA game day {game_day}: " + (f"run {run_id}" if run_id else "no players with props yet"))
         if failed:
             st.update(last_error="failed: " + ", ".join(failed) + " (see console)")
         else:
             st.update(last_ok=datetime.now(timezone.utc).isoformat(timespec="seconds"))
-        return None
+        return run_id
     except Exception as e:
         st.update(last_error=repr(e))
         log(f"[FAIL] NBA pipeline: {e!r}")

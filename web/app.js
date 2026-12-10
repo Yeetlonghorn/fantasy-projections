@@ -75,24 +75,35 @@ function ui(){
 }
 async function initNba(){
   const m=$("nbamsg"),sel=$("gameday");
-  let pl=[],plSet={},psort=null,pdir=1;
-  const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["injury_status","Status","l"],["minutes","Minutes","r"]];
-  const hide=s=>!s||s==="Active"?"":s;
+  let pl=[],plSet={},psort="mean",pdir=-1;
+  const STATS=["pts","reb","ast","fg3m","stl","blk","tov"];
+  const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["injury_status","Status","l"],["minutes","Minutes","r"],["pts","PTS","r"],["reb","REB","r"],["ast","AST","r"],["fg3m","3PM","r"],["stl","STL","r"],["blk","BLK","r"],["tov","TOV","r"],["mean","DK points","r"],["market_share","Market share","r"]];
+  const hide=s=>!s||["act","active"].includes(String(s).toLowerCase())?"":s;
+  const f1=v=>v==null?"–":Number(v).toFixed(1);
+  const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
+  const DKT="DraftKings Classic points from the stats shown; double-double/triple-double bonus comes with the simulation";
   const drawPl=()=>{
     const q=$("nbaq").value.trim().toLowerCase();
     let rows=pl.filter(r=>!q||(r.name||"").toLowerCase().includes(q)||(r.team||"").toLowerCase().includes(q));
-    if(psort){const k=psort,nul=v=>v==null||v==="";
-      rows=rows.map((r,i)=>[r,i]).sort((a,b)=>{const x=a[0][k],y=b[0][k];
-        if(nul(x)||nul(y))return nul(x)&&nul(y)?a[1]-b[1]:nul(x)?1:-1;
-        return (typeof x==="number"?x-y:String(x).localeCompare(String(y)))*pdir||a[1]-b[1]}).map(a=>a[0])}
+    const k=psort,nul=v=>v==null||v==="";
+    rows=rows.map((r,i)=>[r,i]).sort((a,b)=>{const x=a[0][k],y=b[0][k];
+      if(nul(x)||nul(y)){if(nul(x)&&nul(y)){if(k==="mean"){const mx=a[0].minutes,my=b[0].minutes;if(!nul(mx)&&!nul(my)&&mx!==my)return my-mx;if(nul(mx)!==nul(my))return nul(mx)?1:-1}return a[1]-b[1]}return nul(x)?1:-1}
+      return (typeof x==="number"?x-y:String(x).localeCompare(String(y)))*pdir||a[1]-b[1]}).map(a=>a[0]);
     if(!pl.length){$("nbaptable").innerHTML="";return}
-    const tip=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
     const tipMin=`Recent minutes: average of the last ${plSet.recent_games} games played. Implied minutes from props come later.`;
-    $("nbaptable").innerHTML=`<table><thead><tr>`+COLS.map(c=>`<th class="${c[2]==="l"?"l":""}${psort===c[0]?" on":""}" data-k="${c[0]}"${c[0]==="minutes"?` title="${esc(tipMin)}"`:""}>${c[1]}${psort===c[0]?(pdir>0?" ▲":" ▼"):""}</th>`).join("")+`</tr></thead><tbody>`+
-      (rows.length?rows.map(r=>`<tr><td class="l">${esc(r.name)}${r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}</td><td class="l">${esc(r.team)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tip(r.tip_utc))}</td><td class="l">${esc(hide(r.injury_status))}</td><td title="${esc(r.minutes==null?"No games played yet":"Average of the last "+r.minutes_games+" games played")}">${r.minutes==null?"–":esc(Number(r.minutes).toFixed(1))}</td></tr>`).join(""):`<tr><td class="l mut" colspan="6">No match.</td></tr>`)+"</tbody></table>";
-    $("nbaptable").querySelectorAll("th").forEach(h=>h.onclick=()=>{const k=h.dataset.k;if(psort===k)pdir=-pdir;else{psort=k;pdir=k==="minutes"?-1:1}drawPl()});
+    const cell=(r,s)=>{const v=r[s];if(v==null)return `<td>–</td>`;
+      const src=(r.sources||{})[s];
+      if(src==="fill")return `<td class="mut" title="No prop: per-minute rate × recent minutes">${f1(v)}</td>`;
+      if(src==="market"){const n=(r.n_books||{})[s];return `<td title="Prop consensus, ${n==null?"?":n} book${n===1?"":"s"}">${f1(v)}</td>`}
+      return `<td>${f1(v)}</td>`};
+    $("nbaptable").innerHTML=`<table><thead><tr>`+COLS.map(c=>`<th class="${c[2]==="l"?"l":""}${psort===c[0]?" on":""}" data-k="${c[0]}"${c[0]==="minutes"?` title="${esc(tipMin)}"`:c[0]==="mean"?` title="${esc(DKT)}"`:""}>${c[1]}${psort===c[0]?(pdir>0?" ▲":" ▼"):""}</th>`).join("")+`</tr></thead><tbody>`+
+      (rows.length?rows.map(r=>`<tr><td class="l">${esc(r.name)}${r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}</td><td class="l">${esc(r.team)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tipFmt(r.tip_utc))}</td><td class="l">${esc(hide(r.injury_status))}</td><td title="${esc(r.minutes==null?"No games played yet":"Average of the last "+r.minutes_games+" games played")}">${f1(r.minutes)}</td>`+STATS.map(s=>cell(r,s)).join("")+`<td title="${esc(DKT)}">${f1(r.mean)}</td><td>${r.market_share==null?"–":Math.round(r.market_share*100)+"%"}</td></tr>`).join(""):`<tr><td class="l mut" colspan="${COLS.length}">No match.</td></tr>`)+"</tbody></table>";
+    $("nbaptable").querySelectorAll("th").forEach(h=>h.onclick=()=>{const k=h.dataset.k;if(psort===k)pdir=-pdir;else{psort=k;pdir=COLS.find(c=>c[0]===k)[2]==="r"?-1:1}drawPl()});
   };
   $("nbaq").oninput=drawPl;
+  const spread=g=>{const x=g.spread_home;if(x==null)return "–";const a=Math.abs(x).toFixed(1);return x<0?g.home_team+" -"+a:x>0?g.away_team+" -"+a:"PK"};
+  const srcT={team_total:"from team total",spread_total:"from spread + total"};
+  const implied=g=>g.away_implied==null||g.home_implied==null?"–":`<span title="${esc(srcT[g.away_implied_source]||"")}">${esc(g.away_team)} ${f1(g.away_implied)}</span> · <span title="${esc(srcT[g.home_implied_source]||"")}">${esc(g.home_team)} ${f1(g.home_implied)}</span>`;
   try{
     const days=await (await fetch("/api/nba/game_days")).json();
     if(!days.length){sel.innerHTML="<option>None yet</option>";sel.disabled=true;
@@ -100,23 +111,39 @@ async function initNba(){
     sel.innerHTML=days.map(d=>`<option value="${esc(d.game_day)}">${new Date(d.game_day+"T12:00:00").toLocaleDateString([],{weekday:"short",month:"short",day:"numeric"})} · ${d.games} game${d.games===1?"":"s"}</option>`).join("");
     const di=days.findIndex(d=>d.default);sel.selectedIndex=di>=0?di:0;
     const go=async()=>{try{
-      const gr=await fetch("/api/nba/games?game_day="+encodeURIComponent(sel.value));
+      const gd=encodeURIComponent(sel.value);
+      const gr=await fetch("/api/nba/games?game_day="+gd);
       if(!gr.ok)throw new Error(gr.status);
       const gs=(await gr.json()).games||[];
-      $("nbagames").innerHTML=gs.length?`<table><tr><th class="l">Tip</th><th class="l">Game</th><th class="l">Status</th></tr>`+gs.map(g=>{
+      $("nbagames").innerHTML=gs.length?`<table><tr><th class="l">Tip</th><th class="l">Game</th><th class="l">Status</th><th class="l">Spread</th><th>Total</th><th class="l">Implied</th></tr>`+gs.map(g=>{
         const sc=g.away_score==null||g.home_score==null?"":" "+g.away_score+"-"+g.home_score;
         const stt={scheduled:"Scheduled",in_progress:"Live"+sc,final:"Final"+sc,postponed:"Postponed",canceled:"Canceled"}[g.status]||g.status;
-        return `<tr><td class="l">${esc(g.tip_utc&&!isNaN(new Date(g.tip_utc))?new Date(g.tip_utc).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD")}</td><td class="l">${esc(g.away_team)} @ ${esc(g.home_team)}</td><td class="l">${esc(stt)}</td></tr>`}).join("")+"</table>":"No games on this day.";
-      const pr=await fetch("/api/nba/players?game_day="+encodeURIComponent(sel.value));
+        return `<tr><td class="l">${esc(tipFmt(g.tip_utc))}</td><td class="l">${esc(g.away_team)} @ ${esc(g.home_team)}</td><td class="l">${esc(stt)}</td><td class="l">${esc(spread(g))}</td><td>${f1(g.total)}</td><td class="l">${implied(g)}</td></tr>`}).join("")+"</table>":"No games on this day.";
+      const pr=await fetch("/api/nba/players?game_day="+gd);
       if(!pr.ok)throw new Error(pr.status);
       const pj=await pr.json();
-      pl=pj.rows||[];plSet=pj.settings||{};
+      const qr=await fetch("/api/nba/projections?game_day="+gd);
+      const j=qr.ok?await qr.json():{rows:[],unmatched:[]};
+      const histNote="No box-score history yet, so Minutes is empty. It fills in after the one-time history download (python -m fp.ingest.nba_backfill, a few hours) or as games finish.";
+      const by={};(j.rows||[]).forEach(p=>{by[p.player_id]=p});
+      pl=(pj.rows||[]).map(r=>{const p=by[r.player_id];
+        if(!p)return r;
+        const o=Object.assign({},r);STATS.concat(["mean","market_share","sources","n_books"]).forEach(k=>{o[k]=p[k]});return o});
+      plSet=pj.settings||{};
       $("nbaq").hidden=!pl.length;
       drawPl();
       if(!pl.length){m.textContent="No players for this game day yet. Refresh loads the NBA rosters.";return}
-      if(pl.every(r=>r.minutes==null)){m.textContent="No box-score history yet, so Minutes is empty. It fills in after the one-time history download (python -m fp.ingest.nba_backfill, a few hours) or as games finish.";return}
-      const j=await (await fetch("/api/nba/projections?game_day="+encodeURIComponent(sel.value))).json();
-      m.textContent=j.rows&&j.rows.length?j.rows.length+" players projected; the NBA table comes in a later update.":"No NBA projections for this game day yet.";
+      const noHist=pl.every(r=>r.minutes==null);
+      if(!qr.ok){m.title="";m.textContent="Could not load NBA projections (error "+qr.status+")."+(noHist?" "+histNote:"");return}
+      if(j.rows&&j.rows.length){
+        const when=j.created_at&&!isNaN(new Date(j.created_at))?new Date(j.created_at).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
+        const um=j.unmatched||[];
+        m.textContent=j.rows.length+" players with props projected"+(when?" · updated "+when:"");
+        if(um.length){m.textContent+=" · "+um.length+" prop names not matched";
+          m.title=um.slice(0,30).map(u=>u.name+" ("+(u.team||"?")+")").join(", ")+(um.length>30?", …":"")}
+        else m.title="";
+        if(noHist)m.textContent+=". "+histNote;
+      }else{m.title="";m.textContent=noHist?histNote:"No NBA projections for this game day yet."}
     }catch(e){$("nbagames").innerHTML="";$("nbaptable").innerHTML="";$("nbaq").hidden=true;m.textContent="Could not reach the server."}};
     sel.onchange=go;go();
   }catch(e){m.textContent="Could not reach the server."}

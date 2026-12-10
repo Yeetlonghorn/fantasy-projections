@@ -122,12 +122,15 @@ def book_weight(book: str) -> float:
     return BOOK_WEIGHTS.get((book or "").lower().replace(" ", "").replace("_", ""), 1.0)
 
 
-def consensus_from_rows(rows, extra_markets=()) -> dict:
+def consensus_from_rows(rows, extra_markets=(), markets=None, solve=None) -> dict:
     """rows: iterables of dicts with player_id, market, book, fetched_at, line, over_price, under_price.
+    markets / solve replace MARKETS / solve_mean (the NBA module passes its own).
     Returns {(player_id, market): {'mean', 'n_books', 'books': {book: mean}}}."""
+    allowed = MARKETS if markets is None else markets
+    solve = solve or solve_mean
     latest: dict = {}
     for r in rows:
-        if not r["player_id"] or (r["market"] not in MARKETS and r["market"] not in extra_markets):
+        if not r["player_id"] or (r["market"] not in allowed and r["market"] not in extra_markets):
             continue
         k = (r["player_id"], r["market"], r["book"])
         if k not in latest or r["fetched_at"] > latest[k][0]:
@@ -146,7 +149,7 @@ def consensus_from_rows(rows, extra_markets=()) -> dict:
                 best = (line, p)
         if best is None:
             continue
-        m = solve_mean(market, best[0], best[1])
+        m = solve(market, best[0], best[1])
         if m is not None and math.isfinite(m):
             per_pm[(pid, market)][book] = m
     out = {}

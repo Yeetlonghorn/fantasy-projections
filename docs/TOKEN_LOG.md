@@ -20,3 +20,10 @@
 | 2026-12-10 | Lint (QA) | #5 diff vs CLAUDE.md | Haiku | 62k |
 | 2026-12-10 | Probe (QA) | #5 tests 3.13/3.9, data sanity | Haiku | 37k |
 | 2026-12-10 | /code-review | #5 diff review | (skill) | 69k |
+| 2026-12-10 | Swish (Data) | #4 RotoWire NBA props/lines/team totals ingest, matching, keep-pre-tip rule, parser tests, review fixes | Sonnet | 74k |
+| 2026-12-10 | Poisson (Projections) | #4 NBA prop distributions, consensus reuse, implied team points, review fix | Sonnet | 61k |
+| 2026-12-10 | Dime (Projections) | #4 market-only projection run (market + rate fill, DK points, market share) | Sonnet | 46k |
+| 2026-12-10 | Pixel (Product) | #4 NBA table (stats, DK points, market share), games lines/implied, screenshots, ACT + review fixes | Sonnet | 54k |
+| 2026-12-10 | Lint (QA) | #4 diff vs CLAUDE.md | Haiku | 50k |
+| 2026-12-10 | /code-review | #4 diff review | (skill) | 89k |
+| 2026-12-10 | Probe (QA) | #4 tests 3.13, click-through, data sanity | Haiku | 49k |

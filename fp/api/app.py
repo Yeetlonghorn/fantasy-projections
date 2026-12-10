@@ -357,13 +357,21 @@ def _game_day(s: str) -> str:
 
 @app.get("/api/nba/games")
 def nba_games(game_day: str):
-    """One game day's games in tip-off order. tip_utc is ISO UTC; status scheduled/in_progress/final/postponed/canceled."""
+    """One game day's games in tip-off order. tip_utc is ISO UTC; status scheduled/in_progress/final/postponed/canceled.
+    Lines (consensus of RotoWire books): spread_home (< 0 = home favored), total, away/home_implied points with
+    away/home_implied_source 'team_total' (de-vigged team total) or 'spread_total' (total/2 -/+ spread/2); None = no lines."""
+    from fp.model import nba_team
     game_day = _game_day(game_day)
     con = nba_db.connect()
     try:
         games = [dict(r) for r in con.execute(
             """SELECT game_id, tip_utc, away_team, home_team, status, away_score, home_score
                FROM games WHERE game_day=? ORDER BY tip_utc, away_team""", (game_day,))]
+        implied = nba_team.day_implied(con, game_day)
+        for g in games:
+            imp = implied.get(g["game_id"]) or {}
+            for k in ("spread_home", "total", "away_implied", "home_implied", "away_source", "home_source"):
+                g[k.replace("_source", "_implied_source")] = imp.get(k)
         return {"game_day": game_day, "games": games}
     finally:
         con.close()
@@ -371,7 +379,11 @@ def nba_games(game_day: str):
 
 @app.get("/api/nba/projections")
 def nba_projections(game_day: str, run_id: Optional[int] = None):
-    """DK points per player for one game day. Empty until NBA projections exist (#4 onwards)."""
+    """DK points per player for one game day (players with props, #4 market-only).
+    Each row: fp_projections columns (mean = DK points without DD/TD bonus, market_share 0-1, minutes = recent
+    minutes) plus tip_utc, injury_status, one key per nba_db.STATS stat (mean or None = no number), sources
+    {stat: 'market'|'fill'} and n_books {stat: n}. unmatched = prop names not matched to a player:
+    [{name, team, rows}], most rows first."""
     game_day = _game_day(game_day)
     con = nba_db.connect()
     try:
@@ -380,9 +392,29 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
         elif con.execute("SELECT 1 FROM projection_runs WHERE run_id=? AND game_day=?",
                          (run_id, game_day)).fetchone() is None:
             raise HTTPException(404, f"no run {run_id} for game day {game_day}")
+        run = con.execute("SELECT created_at, notes FROM projection_runs WHERE run_id=?", (run_id,)).fetchone() \
+            if run_id is not None else None
         rows = [] if run_id is None else [dict(r) for r in con.execute(
-            "SELECT * FROM fp_projections WHERE run_id=? AND scoring='dk' ORDER BY mean DESC, name", (run_id,))]
-        return {"game_day": game_day, "run_id": run_id, "rows": rows}
+            """SELECT f.*, g.tip_utc, p.status AS injury_status FROM fp_projections f
+               LEFT JOIN games g ON g.game_id = f.game_id LEFT JOIN players p ON p.player_id = f.player_id
+               WHERE f.run_id=? AND f.scoring='dk' ORDER BY f.mean DESC, f.name""", (run_id,))]
+        stats: dict = {}
+        if run_id is not None:
+            marks = ",".join("?" * len(nba_db.STATS))
+            for r in con.execute(f"SELECT player_id, stat, mean, source, n_books FROM stat_projections "
+                                 f"WHERE run_id=? AND stat IN ({marks})", (run_id, *nba_db.STATS)):
+                stats.setdefault(r["player_id"], []).append(r)
+        for r in rows:
+            mine = stats.get(r["player_id"], [])
+            r.update({s: None for s in nba_db.STATS})
+            r.update({x["stat"]: x["mean"] for x in mine})
+            r["sources"] = {x["stat"]: x["source"] for x in mine}
+            r["n_books"] = {x["stat"]: x["n_books"] for x in mine if x["n_books"] is not None}
+        unmatched = [{"name": n, "team": t, "rows": k} for n, t, k in con.execute(
+            """SELECT raw_name, team, COUNT(*) AS k FROM props WHERE game_day=? AND player_id IS NULL
+               GROUP BY raw_name, team ORDER BY k DESC, raw_name""", (game_day,))]
+        return {"game_day": game_day, "run_id": run_id, "created_at": run["created_at"] if run else None,
+                "notes": run["notes"] if run else None, "rows": rows, "unmatched": unmatched}
     finally:
         con.close()
 
