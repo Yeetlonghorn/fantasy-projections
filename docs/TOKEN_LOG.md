@@ -78,3 +78,4 @@
 | 2026-12-10 | /code-review | #12 diff review (5 findings, all fixed) | (skill) | 69k |
 | 2026-12-10 | Rook (DFS) | #12 review fixes (lock+exclude error, moved_to/moved_from) | Sonnet | 4k |
 | 2026-12-10 | Pixel (Product) | #12 review fixes (own Keep toggle instead of optimizer locks, move labels, dead code) | Sonnet | 12k |
+| 2026-12-10 | Claude Opus 5.5 (docs) | NBA run wrap-up: dept Status, backlog, nba-progress header | Opus | ~40k |
