@@ -6,3 +6,4 @@
 
 ## Status
 - 102 tests passing on 3.13 and 3.9.
+- 2026-12-09: Culture added (docs/COMPANY.md). Directors verify every worker report: diff, claim, skipped, and number check (data/projection work only). Agent files now named after active roster workers (scout, vault, poisson, gauss, euler, rook, pixel, quill, lint, probe), each with the worker culture block.

@@ -93,5 +93,12 @@ A team lead role the CEO plays itself (a *hat*), not a separate agent.
 **Worker**:
 A subagent started for one task from a written brief; it has no memory of the conversation and ends when done.
 
+**Culture**:
+How agents act when no rule covers the situation; rules win if the two conflict.
+
+**Blocked report**:
+A worker's report that ends with `BLOCKED:` and the question it would otherwise have had to guess at.
+_Avoid_: best guess
+
 **Team file**:
 `docs/depts/<team>.md`: a team's playbook and current Status, the memory that outlives sessions.
