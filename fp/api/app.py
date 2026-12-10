@@ -1,6 +1,7 @@
 """FastAPI app: projections, DK slates, optimizer. Run: uvicorn fp.api.app:app"""
 from __future__ import annotations
 
+import sqlite3
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Union
@@ -13,6 +14,7 @@ except ImportError:  # pragma: no cover
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from fp import db, nba_db
@@ -473,6 +475,88 @@ def nba_save_settings(body: NbaSettings):
         return nba_db.save_settings(con, vals)
     finally:
         con.close()
+
+
+@app.get("/api/nba/slates")
+def nba_slates(game_day: str):
+    """DraftKings slates of one game day, biggest first (games desc, then start). players = salary rows,
+    matched = rows with a player id; locked = the slate's first game has tipped, finished = its last game has.
+    default = first slate not finished, else the first. blocked = the plain-words reason the last refresh
+    could not download salaries from DraftKings (None = no block)."""
+    from fp import pipeline
+    game_day = _game_day(game_day)
+    now = datetime.now(timezone.utc)
+    con = nba_db.connect()
+    try:
+        out = []
+        for r in con.execute(
+                """SELECT s.draft_group_id, s.label, s.source, s.games, s.start_utc,
+                          COUNT(k.dk_player_id) AS players, COUNT(k.player_id) AS matched,
+                          MIN(k.tip_utc) AS first_tip, MAX(k.tip_utc) AS last_tip
+                   FROM dk_slates s LEFT JOIN dk_salaries k ON k.draft_group_id = s.draft_group_id
+                   WHERE s.game_day=? GROUP BY s.draft_group_id
+                   ORDER BY s.games DESC, s.start_utc, s.draft_group_id""", (game_day,)):
+            d = dict(r)
+            first, last = _parse_utc(d.pop("first_tip")), _parse_utc(d.pop("last_tip"))
+            d["locked"] = bool(first and first <= now)
+            d["finished"] = bool(last and last <= now)
+            out.append(d)
+        dflt = next((s for s in out if not s["finished"]), out[0] if out else None)
+        for s in out:
+            s["default"] = s is dflt
+        return {"game_day": game_day, "slates": out, "blocked": pipeline.status("nba").get("dk_blocked")}
+    finally:
+        con.close()
+
+
+@app.get("/api/nba/salaries")
+def nba_salaries(game_day: str, draft_group_id: int):
+    """One DK slate's salary rows, highest salary first: player_id (None = not matched), dk_player_id, name, team,
+    opp, position (DK listed, 'PG/SG'), roster_positions ('PG/SG/G/UTIL'), salary, dk_status, game_id, tip_utc.
+    game_ids = the slate's games; unmatched = DK names with no player id [{name, team}]. 404 = slate not on that day."""
+    game_day = _game_day(game_day)
+    con = nba_db.connect()
+    try:
+        sl = con.execute("SELECT label FROM dk_slates WHERE draft_group_id=? AND game_day=?",
+                         (draft_group_id, game_day)).fetchone()
+        if sl is None:
+            raise HTTPException(404, f"no DK slate {draft_group_id} on {game_day}")
+        rows = [dict(r) for r in con.execute(
+            """SELECT player_id, dk_player_id, name, team, opp, position, roster_positions, salary, dk_status,
+                      game_id, tip_utc FROM dk_salaries WHERE draft_group_id=? ORDER BY salary DESC, name""",
+            (draft_group_id,))]
+        game_ids = sorted({r["game_id"] for r in rows if r["game_id"]})
+        unmatched = [{"name": r["name"], "team": r["team"]} for r in rows if r["player_id"] is None]
+        return {"game_day": game_day, "draft_group_id": draft_group_id, "label": sl["label"],
+                "game_ids": game_ids, "rows": rows,
+                "unmatched": unmatched}
+    finally:
+        con.close()
+
+
+@app.post("/api/nba/slates/import")
+async def nba_import_slate(request: Request, label: Optional[str] = None):
+    """Body = a DraftKings NBA salary CSV (DKSalaries.csv, Content-Type text/csv). Returns {draft_group_id,
+    game_day, label, rows, games, matched, kept}; kept = the slate had already started, so its earlier salaries stay.
+    400 = empty or not a salary CSV. Salaries do not change projections, so nothing is recomputed."""
+    raw = await request.body()
+    if not raw.strip():
+        raise HTTPException(400, "empty CSV")
+    text = raw.decode("utf-8-sig", errors="replace")
+    from fp.ingest import nba_draftkings
+
+    def work():
+        con = nba_db.connect()
+        try:
+            return nba_draftkings.import_salary_csv(con, text, label)
+        finally:
+            con.close()
+    try:
+        return await run_in_threadpool(work)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try the import again in a minute.")
 
 
 # --------------------------------------------------------------------------- optimizer

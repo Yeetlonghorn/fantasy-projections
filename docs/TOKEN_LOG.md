@@ -27,3 +27,8 @@
 | 2026-12-10 | Lint (QA) | #4 diff vs CLAUDE.md | Haiku | 50k |
 | 2026-12-10 | /code-review | #4 diff review | (skill) | 89k |
 | 2026-12-10 | Probe (QA) | #4 tests 3.13, click-through, data sanity | Haiku | 49k |
+| 2026-12-10 | Vault (Data) | #9 DK NBA CSV parser, slate store + keep rule, matching, CSV import | Sonnet | 54k |
+| 2026-12-10 | Swish (Data) | #9 DK NBA lobby/CSV fetch, block handling, pipeline step, live fetch, review fixes | Sonnet | 64k |
+| 2026-12-10 | Pixel (Product) | #9 slates/salaries/import API, slate selector, Salary + Value columns, import button, screenshots, review fixes | Sonnet | 82k |
+| 2026-12-10 | Lint (QA) | #9 diff vs CLAUDE.md | Haiku | 72k |
+| 2026-12-10 | /code-review | #9 diff review | (skill) | 71k |

@@ -18,14 +18,14 @@ except ImportError:  # pragma: no cover
 from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
-VERSION = 7  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 8  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}
 _STATUS = {sp: {"sport": sp, "running": False, "last_ok": None, "last_error": None, "last_run_id": None,
                 "started": None, "step": None, "progress": 0} for sp in SPORTS}
 _STATUS["nfl"].update(season=None, week=None)
-_STATUS["nba"].update(game_day=None)
+_STATUS["nba"].update(game_day=None, dk_blocked=None)
 # NFL names kept for existing callers.
 _lock = _LOCKS["nfl"]
 STATUS: dict = _STATUS["nfl"]
@@ -136,7 +136,7 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
 
 # Rough share of NBA refresh time per step (progress percentage).
 _NBA_WEIGHTS = {"sleeper nba players": 3, "espn nba schedule": 7, "espn nba box scores": 10,
-                "rotowire nba odds": 6, "nba projections": 4}
+                "dk nba salaries": 4, "rotowire nba odds": 6, "nba projections": 4}
 
 # Daily box-score ingest looks this many days back for final games without a box score; older history
 # comes from the backfill (python -m fp.ingest.nba_backfill).
@@ -157,16 +157,18 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
     RotoWire props/lines/team totals, then a market-only projection run (#4) for the game day.
     game_day None = today's ET date for the schedule window, then the default game day once the schedule is in.
     Returns the new run_id, or None when nothing could be projected."""
-    from fp.ingest import nba_espn, nba_rotowire, nba_sleeper
+    from fp.ingest.nba_draftkings import DraftKingsBlocked
+    from fp.ingest import nba_draftkings, nba_espn, nba_rotowire, nba_sleeper
     from fp.model import nba_project
     lk, st = _LOCKS["nba"], _STATUS["nba"]
     if not lk.acquire(blocking=False):
         log("[skip] an NBA refresh is already running")
         return None
     st.update(running=True, started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-              progress=0, step="starting", last_error=None)
+              progress=0, step="starting", last_error=None, dk_blocked=None)
     done: list[str] = []
     failed: list[str] = []
+    blocked: list[str] = []
 
     def step(name, fn, *a):
         st["step"] = name
@@ -176,8 +178,12 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
             log(f"[ok]   {name}: {out} ({time.time() - t:.1f}s)")
             return out
         except Exception as e:  # one broken source shouldn't kill the run
-            failed.append(name)
-            log(f"[FAIL] {name}: {e!r}")
+            if isinstance(e, DraftKingsBlocked):
+                blocked.append(str(e))
+                log(f"[FAIL] {name}: {e}")
+            else:
+                failed.append(name)
+                log(f"[FAIL] {name}: {e!r}")
             return None
         finally:
             done.append(name)
@@ -192,6 +198,7 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
             step("espn nba box scores", _nba_box_scores, con, today_et())
             game_day = asked or nba_db.default_game_day(con) or today_et()
             st.update(game_day=game_day)
+            step("dk nba salaries", nba_draftkings.fetch, con, game_day)
             odds = step("rotowire nba odds", nba_rotowire.fetch, con, game_day)
             slate = (odds or {}).get("slate_days") or []
             if slate and game_day not in slate:  # RotoWire serves one slate; it may still be the previous day's
@@ -200,9 +207,13 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
         finally:
             con.close()
         log(f"NBA game day {game_day}: " + (f"run {run_id}" if run_id else "no players with props yet"))
-        if failed:
-            st.update(last_error="failed: " + ", ".join(failed) + " (see console)")
-        else:
+        st["dk_blocked"] = blocked[0] if blocked else None
+        if blocked or failed:
+            msg = [blocked[0]] if blocked else []
+            if failed:
+                msg.append("failed: " + ", ".join(failed) + " (see console)")
+            st.update(last_error="; ".join(msg))
+        if not failed:  # a DK block is the expected state (ADR 0006), not a failed refresh
             st.update(last_ok=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         return run_id
     except Exception as e:

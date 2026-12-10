@@ -19,6 +19,8 @@ def no_nba_network(monkeypatch):
     monkeypatch.setattr(nba_espn, "match_espn_players", lambda con: 0, raising=False)
     from fp.ingest import nba_rotowire
     monkeypatch.setattr(nba_rotowire, "fetch", lambda con, game_day=None, now=None: {})
+    from fp.ingest import nba_draftkings
+    monkeypatch.setattr(nba_draftkings, "fetch", lambda con, game_day, now=None, pace=1.0: {"slates": 0, "rows": 0})
     from fp import pipeline
     monkeypatch.setitem(pipeline.status("nba"), "last_ok", None)  # no stale state from an earlier test
     monkeypatch.setitem(pipeline.status("nba"), "last_error", None)
@@ -533,3 +535,104 @@ def test_nba_refresh_still_builds_a_run_when_odds_fail(dbs, monkeypatch):
     monkeypatch.setattr(pipeline, "today_et", lambda: "2026-12-10")
     assert pipeline.run_nba(log=lambda *a: None) == 5  # props saved by an earlier refresh still project
     assert "rotowire nba odds" in pipeline.status("nba")["last_error"]
+
+
+# --------------------------------------------------------------------------- #9 DK salaries and slates
+def _dk_day(nba):
+    """Two Classic slates on 2026-12-10 (8:00pm ET tips) and one import on the 9th, seeded through SQL."""
+    from fp import nba_db
+    con = nba_db.connect(nba)
+    con.executemany("INSERT INTO players (player_id, full_name, search_name, team) VALUES (?,?,?,?)",
+                    [("p1", "Ann Guard", "ann guard", "MIA"), ("p2", "Bo Center", "bo center", "ORL")])
+    con.executemany("INSERT INTO dk_slates (draft_group_id, game_day, label, source, games, start_utc, fetched_at)"
+                    " VALUES (?,?,?,?,?,?,?)", [
+                        (500, "2026-12-10", "Main", "lobby", 2, "2026-12-11T00:00:00Z", "2026-12-10T15:00:00Z"),
+                        (501, "2026-12-10", "Turbo", "lobby", 1, "2026-12-11T00:00:00Z", "2026-12-10T15:00:00Z"),
+                        (-9, "2026-12-09", "Imported", "import", 1, "2026-12-10T00:30:00Z", "2026-12-09T15:00:00Z")])
+    rows = [
+        (500, 1, "p1", "Ann Guard", "PG/SG", "PG/SG/G/UTIL", 7400, "MIA", "ORL", "2026-12-10_MIA_ORL", "Q"),
+        (500, 2, "p2", "Bo Center", "C", "C/UTIL", 6000, "ORL", "MIA", "2026-12-10_MIA_ORL", ""),
+        (500, 3, None, "Cy Unknown", "SF/PF", "SF/PF/F/UTIL", 3000, "DEN", "LAL", "2026-12-10_LAL_DEN", ""),
+        (501, 11, "p1", "Ann Guard", "PG/SG", "PG/SG/G/UTIL", 7400, "MIA", "ORL", "2026-12-10_MIA_ORL", "Q"),
+        (-9, 21, None, "Old Guy", "PG", "PG/G/UTIL", 5000, "BOS", "NYK", "2026-12-09_BOS_NYK", ""),
+    ]
+    con.executemany("""INSERT INTO dk_salaries (draft_group_id, dk_player_id, player_id, name, position,
+                       roster_positions, salary, team, opp, game_id, game_day, tip_utc, dk_avg_pts, dk_status,
+                       fetched_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,'2026-12-10T15:00:00Z')""",
+                    [r[:10] + (r[9][:10], "2026-12-11T00:00:00Z", r[10]) for r in rows])
+    con.commit()
+    con.close()
+
+
+def test_slates_of_a_game_day_biggest_first_with_a_default(client, dbs):
+    _dk_day(dbs[1])
+    j = client.get("/api/nba/slates", params={"game_day": "2026-12-10"}).json()
+    assert j["game_day"] == "2026-12-10" and j["blocked"] is None
+    got = [(s["draft_group_id"], s["label"], s["source"], s["games"], s["players"], s["matched"], s["default"])
+           for s in j["slates"]]
+    assert got == [(500, "Main", "lobby", 2, 3, 2, True), (501, "Turbo", "lobby", 1, 1, 1, False)]
+    s = j["slates"][0]
+    assert s["start_utc"] == "2026-12-11T00:00:00Z" and s["locked"] in (True, False)
+    j9 = client.get("/api/nba/slates", params={"game_day": "2026-12-09"}).json()
+    assert [x["draft_group_id"] for x in j9["slates"]] == [-9]
+    assert client.get("/api/nba/slates", params={"game_day": "2026-12-12"}).json()["slates"] == []
+    assert client.get("/api/nba/slates", params={"game_day": "bad"}).status_code == 400
+
+
+def test_default_slate_skips_a_slate_that_has_finished(client, dbs):
+    _dk_day(dbs[1])
+    from fp import nba_db
+    con = nba_db.connect(dbs[1])
+    con.execute("UPDATE dk_salaries SET tip_utc='2020-01-01T00:00:00Z' WHERE draft_group_id=500")
+    con.commit()
+    con.close()
+    sl = client.get("/api/nba/slates", params={"game_day": "2026-12-10"}).json()["slates"]
+    by = {s["draft_group_id"]: s for s in sl}
+    assert by[500]["locked"] and by[500]["finished"] and not by[500]["default"]
+    assert by[501]["default"]
+
+
+def test_salaries_of_a_slate_with_roster_positions(client, dbs):
+    _dk_day(dbs[1])
+    j = client.get("/api/nba/salaries", params={"game_day": "2026-12-10", "draft_group_id": 500}).json()
+    assert j["draft_group_id"] == 500 and sorted(j["game_ids"]) == ["2026-12-10_LAL_DEN", "2026-12-10_MIA_ORL"]
+    ann = next(r for r in j["rows"] if r["name"] == "Ann Guard")
+    assert {k: ann[k] for k in ("player_id", "team", "position", "roster_positions", "salary", "dk_status",
+                                "game_id")} == {
+        "player_id": "p1", "team": "MIA", "position": "PG/SG", "roster_positions": "PG/SG/G/UTIL",
+        "salary": 7400, "dk_status": "Q", "game_id": "2026-12-10_MIA_ORL"}
+    assert j["unmatched"] == [{"name": "Cy Unknown", "team": "DEN"}]
+    assert client.get("/api/nba/salaries", params={"game_day": "2026-12-09", "draft_group_id": 500}
+                      ).status_code == 404
+
+
+def test_import_dk_salary_csv_for_nba(client, dbs, monkeypatch):
+    from pathlib import Path
+    from fp.ingest import nba_draftkings
+    monkeypatch.setattr(nba_draftkings, "RAW", dbs[1].parent / "raw")  # keep test imports out of data/raw
+    text = (Path(__file__).parent / "fixtures" / "nba" / "dk_nba_salaries_158098.csv").read_bytes()
+    r = client.post("/api/nba/slates/import", params={"label": "DKSalaries"}, content=text,
+                    headers={"Content-Type": "text/csv"})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["game_day"] == "2026-12-10" and j["rows"] == 141 and j["games"] == 4 and j["label"] == "DKSalaries"
+    sl = client.get("/api/nba/slates", params={"game_day": "2026-12-10"}).json()["slates"]
+    assert [(s["draft_group_id"], s["source"], s["players"]) for s in sl] == [(j["draft_group_id"], "import", 141)]
+    bad = client.post("/api/nba/slates/import", content=b"a,b\n1,2\n", headers={"Content-Type": "text/csv"})
+    assert bad.status_code == 400 and "salary CSV" in bad.json()["detail"]
+    assert client.post("/api/nba/slates/import", content=b"  ").status_code == 400
+
+
+def test_a_dk_block_during_refresh_is_reported_plainly(client, dbs, monkeypatch):
+    from fp import pipeline
+    from fp.ingest import nba_draftkings
+
+    def blocked(con, game_day, now=None, pace=1.0):
+        raise nba_draftkings.DraftKingsBlocked(nba_draftkings.BLOCKED_MSG)
+    monkeypatch.setattr(nba_draftkings, "fetch", blocked)
+    monkeypatch.setitem(pipeline.status("nba"), "dk_blocked", None)
+    pipeline.run_nba("2026-12-10", log=lambda *a: None)
+    st = client.get("/api/status", params={"sport": "nba"}).json()
+    assert nba_draftkings.BLOCKED_MSG in st["last_error"]
+    j = client.get("/api/nba/slates", params={"game_day": "2026-12-10"}).json()
+    assert j["blocked"] == nba_draftkings.BLOCKED_MSG and j["slates"] == []

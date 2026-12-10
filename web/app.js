@@ -75,16 +75,18 @@ function ui(){
 }
 async function initNba(){
   const m=$("nbamsg"),sel=$("gameday");
-  let pl=[],plSet={},psort="mean",pdir=-1;
+  let pl=[],plSet={},psort="mean",pdir=-1,sal=null,slates=[],dkSuf="",dkTitle0="";
+  const dk=$("nbadk"),ss=$("nbaslate"),LSK=d=>"fp.nbaSlate."+d;
+  const errT=async r=>{try{const j=await r.json();return j.detail||r.status}catch(e){return r.status}};
   const STATS=["pts","reb","ast","fg3m","stl","blk","tov"];
-  const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["injury_status","Status","l"],["minutes","Minutes","r"],["pts","PTS","r"],["reb","REB","r"],["ast","AST","r"],["fg3m","3PM","r"],["stl","STL","r"],["blk","BLK","r"],["tov","TOV","r"],["mean","DK points","r"],["market_share","Market share","r"]];
+  const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["injury_status","Status","l"],["minutes","Minutes","r"],["pts","PTS","r"],["reb","REB","r"],["ast","AST","r"],["fg3m","3PM","r"],["stl","STL","r"],["blk","BLK","r"],["tov","TOV","r"],["mean","DK points","r"],["salary","Salary","r"],["value","Value","r"],["market_share","Market share","r"]];
   const hide=s=>!s||["act","active"].includes(String(s).toLowerCase())?"":s;
   const f1=v=>v==null?"–":Number(v).toFixed(1);
   const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
   const DKT="DraftKings Classic points from the stats shown; double-double/triple-double bonus comes with the simulation";
   const drawPl=()=>{
     const q=$("nbaq").value.trim().toLowerCase();
-    let rows=pl.filter(r=>!q||(r.name||"").toLowerCase().includes(q)||(r.team||"").toLowerCase().includes(q));
+    let rows=(sal?pl.filter(r=>sal.has(r.game_id)):pl).filter(r=>!q||(r.name||"").toLowerCase().includes(q)||(r.team||"").toLowerCase().includes(q));
     const k=psort,nul=v=>v==null||v==="";
     rows=rows.map((r,i)=>[r,i]).sort((a,b)=>{const x=a[0][k],y=b[0][k];
       if(nul(x)||nul(y)){if(nul(x)&&nul(y)){if(k==="mean"){const mx=a[0].minutes,my=b[0].minutes;if(!nul(mx)&&!nul(my)&&mx!==my)return my-mx;if(nul(mx)!==nul(my))return nul(mx)?1:-1}return a[1]-b[1]}return nul(x)?1:-1}
@@ -96,11 +98,66 @@ async function initNba(){
       if(src==="fill")return `<td class="mut" title="No prop: per-minute rate × recent minutes">${f1(v)}</td>`;
       if(src==="market"){const n=(r.n_books||{})[s];return `<td title="Prop consensus, ${n==null?"?":n} book${n===1?"":"s"}">${f1(v)}</td>`}
       return `<td>${f1(v)}</td>`};
-    $("nbaptable").innerHTML=`<table><thead><tr>`+COLS.map(c=>`<th class="${c[2]==="l"?"l":""}${psort===c[0]?" on":""}" data-k="${c[0]}"${c[0]==="minutes"?` title="${esc(tipMin)}"`:c[0]==="mean"?` title="${esc(DKT)}"`:""}>${c[1]}${psort===c[0]?(pdir>0?" ▲":" ▼"):""}</th>`).join("")+`</tr></thead><tbody>`+
-      (rows.length?rows.map(r=>`<tr><td class="l">${esc(r.name)}${r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}</td><td class="l">${esc(r.team)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tipFmt(r.tip_utc))}</td><td class="l">${esc(hide(r.injury_status))}</td><td title="${esc(r.minutes==null?"No games played yet":"Average of the last "+r.minutes_games+" games played")}">${f1(r.minutes)}</td>`+STATS.map(s=>cell(r,s)).join("")+`<td title="${esc(DKT)}">${f1(r.mean)}</td><td>${r.market_share==null?"–":Math.round(r.market_share*100)+"%"}</td></tr>`).join(""):`<tr><td class="l mut" colspan="${COLS.length}">No match.</td></tr>`)+"</tbody></table>";
+    $("nbaptable").innerHTML=`<table><thead><tr>`+COLS.map(c=>`<th class="${c[2]==="l"?"l":""}${psort===c[0]?" on":""}" data-k="${c[0]}"${!sal&&(c[0]==="salary"||c[0]==="value")?` title="Pick a slate to see salaries"`:c[0]==="minutes"?` title="${esc(tipMin)}"`:c[0]==="mean"?` title="${esc(DKT)}"`:""}>${c[1]}${psort===c[0]?(pdir>0?" ▲":" ▼"):""}</th>`).join("")+`</tr></thead><tbody>`+
+      (rows.length?rows.map(r=>`<tr><td class="l">${esc(r.name)}${sal&&r.dkpos?` <span class="mut sm" title="DK roster slots: ${esc(r.dkslots)}">${esc(r.dkpos)}</span>`:r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}</td><td class="l">${esc(r.team)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tipFmt(r.tip_utc))}</td><td class="l">${esc(hide(r.injury_status))}</td><td title="${esc(r.minutes==null?"No games played yet":"Average of the last "+r.minutes_games+" games played")}">${f1(r.minutes)}</td>`+STATS.map(s=>cell(r,s)).join("")+`<td title="${esc(DKT)}">${f1(r.mean)}</td><td>${sal&&r.salary!=null?"$"+r.salary.toLocaleString("en-US"):"–"}</td><td>${sal&&r.value!=null?r.value.toFixed(2):"–"}</td><td>${r.market_share==null?"–":Math.round(r.market_share*100)+"%"}</td></tr>`).join(""):`<tr><td class="l mut" colspan="${COLS.length}">No match.</td></tr>`)+"</tbody></table>";
     $("nbaptable").querySelectorAll("th").forEach(h=>h.onclick=()=>{const k=h.dataset.k;if(psort===k)pdir=-pdir;else{psort=k;pdir=COLS.find(c=>c[0]===k)[2]==="r"?-1:1}drawPl()});
   };
   $("nbaq").oninput=drawPl;
+  const noDk="No DraftKings salaries for this game day yet. Refresh downloads them; if DraftKings blocks the download, export the salary CSV from a DraftKings NBA contest and use Import DK salaries.";
+  const dkMsg=()=>{ // append the unmatched-DK-names note to the message line (replacing an earlier one)
+    if(dkSuf&&m.textContent.endsWith(dkSuf)){m.textContent=m.textContent.slice(0,-dkSuf.length);m.title=dkTitle0}
+    dkSuf="";dkTitle0=m.title;
+    if(sal&&sal.um.length){dkSuf=" · "+sal.um.length+" DK names not matched";m.textContent+=dkSuf;
+      const t=sal.um.slice(0,30).map(u=>u.name+" ("+(u.team||"?")+")").join(", ")+(sal.um.length>30?", …":"");
+      m.title=(m.title?m.title+"\n":"")+"DK: "+t}};
+  const applySlate=async(gd)=>{
+    sal=null;pl.forEach(r=>{r.salary=r.value=r.dkpos=r.dkslots=null});
+    const v=ss.value;
+    if(v&&v!=="all"&&!ss.options[ss.selectedIndex].disabled){
+      const r=await fetch("/api/nba/salaries?game_day="+gd+"&draft_group_id="+encodeURIComponent(v));
+      if(!r.ok){try{localStorage.removeItem(LSK(sel.value))}catch(e){}
+        ss.value="all";dk.textContent="Could not load salaries for this slate (error "+r.status+").";dk.hidden=false;
+        drawPl();dkMsg();return}
+      {const j=await r.json(),by={};
+        j.rows.forEach(x=>{if(x.player_id)by[x.player_id]=x});
+        pl.forEach(p=>{const x=by[p.player_id];if(!x)return;p.salary=x.salary;p.dkpos=x.position;p.dkslots=x.roster_positions;
+          p.value=p.mean!=null&&x.salary>0?p.mean/(x.salary/1000):null});
+        sal=new Set(j.game_ids);sal.um=j.unmatched||[]}
+    }
+    drawPl();dkMsg()};
+  const loadSlates=async(gd)=>{
+    const r=await fetch("/api/nba/slates?game_day="+gd);
+    const j=r.ok?await r.json():{slates:[],blocked:null};
+    slates=j.slates||[];
+    if(!slates.length){ss.innerHTML='<option disabled selected>No DK slates</option>';ss.disabled=true;
+      dk.textContent=j.blocked||noDk;dk.hidden=false;return applySlate(gd)}
+    ss.disabled=false;dk.hidden=true;dk.textContent="";
+    ss.innerHTML=slates.map(s=>`<option value="${s.draft_group_id}">${esc(s.label)} · ${s.games} game${s.games===1?"":"s"} · ${esc(tipFmt(s.start_utc))}${s.locked?" · started":""}</option>`).join("")+'<option value="all">All games</option>';
+    let want=null;try{want=localStorage.getItem(LSK(sel.value))}catch(e){}
+    const d=slates.find(s=>s.default);
+    const ok=want&&[].some.call(ss.options,o=>o.value===want);
+    ss.value=ok?want:d?String(d.draft_group_id):"all";
+    return applySlate(gd)};
+  ss.onchange=async()=>{try{localStorage.setItem(LSK(sel.value),ss.value)}catch(e){}
+    try{await applySlate(encodeURIComponent(sel.value))}catch(e){m.textContent="Could not reach the server."}};
+  $("nbaimp").onclick=()=>$("nbaimpfile").click();
+  $("nbaimpfile").onchange=async()=>{
+    const f=$("nbaimpfile").files[0];if(!f)return;
+    const b=$("nbaimp");b.disabled=true;b.textContent="Importing…";
+    try{
+      const r=await fetch("/api/nba/slates/import?label="+encodeURIComponent(f.name.replace(/\.csv$/i,"")),
+        {method:"POST",headers:{"Content-Type":"text/csv"},body:await f.text()});
+      if(!r.ok){dk.textContent="Import failed: "+await errT(r);dk.hidden=false;return}
+      const j=await r.json();
+      try{localStorage.setItem(LSK(j.game_day),String(j.draft_group_id))}catch(e){}
+      const i=[].findIndex.call(sel.options,o=>o.value===j.game_day);
+      if(i<0){const wd=new Date(j.game_day+"T12:00:00").toLocaleDateString([],{weekday:"short",month:"short",day:"numeric"});
+        dk.textContent=`Imported ${j.label} — ${j.rows} players for ${wd}. That day isn't in the Game day list yet; it appears once the schedule includes it.`;dk.hidden=false;return}
+      sel.selectedIndex=i;
+      await sel.onchange();
+      dk.textContent=`Imported ${j.label} — ${j.rows} players`+(j.kept?" (slate already started: kept the earlier salaries)":"");dk.hidden=false;
+    }catch(e){dk.textContent="Import failed: "+e;dk.hidden=false}
+    finally{b.disabled=false;b.textContent="Import DK salaries (CSV)";$("nbaimpfile").value=""}};
   const spread=g=>{const x=g.spread_home;if(x==null)return "–";const a=Math.abs(x).toFixed(1);return x<0?g.home_team+" -"+a:x>0?g.away_team+" -"+a:"PK"};
   const srcT={team_total:"from team total",spread_total:"from spread + total"};
   const implied=g=>g.away_implied==null||g.home_implied==null?"–":`<span title="${esc(srcT[g.away_implied_source]||"")}">${esc(g.away_team)} ${f1(g.away_implied)}</span> · <span title="${esc(srcT[g.home_implied_source]||"")}">${esc(g.home_team)} ${f1(g.home_implied)}</span>`;
@@ -131,7 +188,7 @@ async function initNba(){
         const o=Object.assign({},r);STATS.concat(["mean","market_share","sources","n_books"]).forEach(k=>{o[k]=p[k]});return o});
       plSet=pj.settings||{};
       $("nbaq").hidden=!pl.length;
-      drawPl();
+      await loadSlates(gd);
       if(!pl.length){m.textContent="No players for this game day yet. Refresh loads the NBA rosters.";return}
       const noHist=pl.every(r=>r.minutes==null);
       if(!qr.ok){m.title="";m.textContent="Could not load NBA projections (error "+qr.status+")."+(noHist?" "+histNote:"");return}
@@ -144,6 +201,7 @@ async function initNba(){
         else m.title="";
         if(noHist)m.textContent+=". "+histNote;
       }else{m.title="";m.textContent=noHist?histNote:"No NBA projections for this game day yet."}
+      dkSuf="";dkMsg();
     }catch(e){$("nbagames").innerHTML="";$("nbaptable").innerHTML="";$("nbaq").hidden=true;m.textContent="Could not reach the server."}};
     sel.onchange=go;go();
   }catch(e){m.textContent="Could not reach the server."}

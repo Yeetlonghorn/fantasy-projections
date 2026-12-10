@@ -9,7 +9,7 @@ Conventions:
   * timestamps = ISO-8601 UTC strings.
   * season     = ESPN season year = the year the season ends (2026-27 -> 2027); see season_of().
   * stats      = STATS keys (pts reb ast fg3m stl blk tov), the DraftKings NBA counting stats.
-Tables for feeds (props, odds, lineups, DK salaries) are added by the tickets that ingest them.
+Tables for feeds (props, odds, lineups) are added by the tickets that ingest them; DK slates/salaries: #9.
 """
 from __future__ import annotations
 
@@ -159,6 +159,44 @@ CREATE TABLE IF NOT EXISTS team_totals (
     under_price  INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_team_totals ON team_totals(game_id, team);
+
+-- DraftKings NBA Classic slates (#9), one row per draft group. Fetched from the DK lobby (source 'lobby',
+-- real DraftGroupId) or imported from a DK salary CSV (source 'import', synthetic negative id; ADR 0006).
+-- label = DK's name for the slate ('Main', 'Turbo', 'Night', ...) or the import label. start_utc = first tip.
+CREATE TABLE IF NOT EXISTS dk_slates (
+    draft_group_id INTEGER PRIMARY KEY,
+    game_day     TEXT NOT NULL,             -- ET date of the slate's games
+    label        TEXT NOT NULL,
+    source       TEXT NOT NULL,             -- 'lobby' | 'import'
+    games        INTEGER NOT NULL,          -- distinct games in the salary rows
+    start_utc    TEXT,
+    fetched_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_dk_slates_day ON dk_slates(game_day);
+
+-- DK NBA salaries per slate (#9). dk_player_id = DK's draftable ID (per draft group). position = DK listed
+-- position ('PG/SG'); roster_positions = the lineup slots the player may fill ('PG/SG/G/UTIL').
+-- player_id NULL = not matched to a Sleeper id. Keep rule: once a slate's first game has tipped, its rows are
+-- never replaced or deleted (nba-plan History); before that a re-fetch/re-import replaces the slate's rows.
+CREATE TABLE IF NOT EXISTS dk_salaries (
+    draft_group_id   INTEGER NOT NULL,
+    dk_player_id     INTEGER NOT NULL,
+    player_id        TEXT,
+    name             TEXT NOT NULL,
+    position         TEXT NOT NULL,
+    roster_positions TEXT NOT NULL,
+    salary           INTEGER NOT NULL,
+    team             TEXT NOT NULL,
+    opp              TEXT,
+    game_id          TEXT,
+    game_day         TEXT,
+    tip_utc          TEXT,
+    dk_avg_pts       REAL,
+    dk_status        TEXT,                  -- DK CSV 'Status' (OUT, Q, ...), '' = none
+    fetched_at       TEXT NOT NULL,
+    PRIMARY KEY (draft_group_id, dk_player_id)
+);
+CREATE INDEX IF NOT EXISTS ix_dk_salaries_player ON dk_salaries(player_id);
 
 -- DK points per player. scoring = 'dk'.
 CREATE TABLE IF NOT EXISTS fp_projections (
