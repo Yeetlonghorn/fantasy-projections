@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover
 from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
-VERSION = 10  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 11  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}

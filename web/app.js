@@ -79,7 +79,7 @@ async function initNba(){
   const dk=$("nbadk"),ss=$("nbaslate"),LSK=d=>"fp.nbaSlate."+d;
   const errT=async r=>{try{const j=await r.json();return j.detail||r.status}catch(e){return r.status}};
   const STATS=["pts","reb","ast","fg3m","stl","blk","tov"];
-  const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["status","Status","l"],["minutes","Minutes","r"],["pts","PTS","r"],["reb","REB","r"],["ast","AST","r"],["fg3m","3PM","r"],["stl","STL","r"],["blk","BLK","r"],["tov","TOV","r"],["mean","DK points","r"],["salary","Salary","r"],["value","Value","r"],["market_share","Market share","r"]];
+  const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["status","Status","l"],["minutes","Minutes","r"],["pts","PTS","r"],["reb","REB","r"],["ast","AST","r"],["fg3m","3PM","r"],["stl","STL","r"],["blk","BLK","r"],["tov","TOV","r"],["mean","DK points","r"],["p10","Floor","r"],["p50","Median","r"],["p90","Ceiling","r"],["salary","Salary","r"],["value","Value","r"],["market_share","Market share","r"]];
   const STL={OUT:"OUT",DOUBT:"Doubtful",QUES:"Questionable",PROB:"Probable"},STR=["OUT","DOUBT","QUES","GTD","DTD","PROB"];
   const stRank=r=>{if(!r.status)return 99;const i=STR.indexOf(r.status);return i<0?50:i};
   const isOut=r=>r.minutes_source==="out"||r.status==="OUT";
@@ -94,7 +94,9 @@ async function initNba(){
     return ` <span class="inj warn" title="${esc("This player's props disappeared at "+w+". Projection unchanged (warning only).")}">props pulled</span>`};
   const f1=v=>v==null?"–":Number(v).toFixed(1);
   const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
-  const DKT="DraftKings Classic points from the stats shown; double-double/triple-double bonus comes with the simulation";
+  const PTIP={p10:"10th percentile of simulated DK points (a bad night)",p50:"50th percentile (a typical night)",p90:"90th percentile (a great night)"};
+  const dkTip=r=>DKT+(r.bonus>0.05?" · includes +"+r.bonus.toFixed(1)+" expected DD/TD bonus":"");
+  const DKT="DraftKings Classic points: average of 5,000 simulated games (minutes first, then stats), including the expected double-double/triple-double bonus";
   const drawPl=()=>{
     const q=$("nbaq").value.trim().toLowerCase();
     let rows=(sal?pl.filter(r=>sal.has(r.game_id)):pl).filter(r=>!q||(r.name||"").toLowerCase().includes(q)||(r.team||"").toLowerCase().includes(q));
@@ -118,8 +120,8 @@ async function initNba(){
       if(src==="fill")return `<td class="mut" title="No prop: per-minute rate × projected minutes">${f1(v)}</td>`;
       if(src==="market"){const n=(r.n_books||{})[s];return `<td title="Prop consensus, ${n==null?"?":n} book${n===1?"":"s"}">${f1(v)}</td>`}
       return `<td>${f1(v)}</td>`};
-    $("nbaptable").innerHTML=`<table><thead><tr>`+COLS.map(c=>`<th class="${c[2]==="l"?"l":""}${psort===c[0]?" on":""}" data-k="${c[0]}"${!sal&&(c[0]==="salary"||c[0]==="value")?` title="Pick a slate to see salaries"`:c[0]==="minutes"?` title="${esc(tipMin)}"`:c[0]==="mean"?` title="${esc(DKT)}"`:""}>${c[1]}${psort===c[0]?(pdir>0?" ▲":" ▼"):""}</th>`).join("")+`</tr></thead><tbody>`+
-      (rows.length?rows.map(r=>`<tr${isOut(r)?' class="mut"':""}><td class="l">${esc(r.name)}${pulledChip(r)}${sal&&r.dkpos?` <span class="mut sm" title="DK roster slots: ${esc(r.dkslots)}">${esc(r.dkpos)}</span>`:r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}</td><td class="l">${teamCell(r)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tipFmt(r.tip_utc))}</td>${stCell(r)}<td title="${esc(minTip(r))}">${f1(isOut(r)?0:r.minutes)}</td>`+STATS.map(s=>cell(r,s)).join("")+`<td title="${esc(DKT)}">${f1(r.mean)}</td><td>${sal&&r.salary!=null?"$"+r.salary.toLocaleString("en-US"):"–"}</td><td>${sal&&r.value!=null?r.value.toFixed(2):"–"}</td><td>${r.market_share==null?"–":Math.round(r.market_share*100)+"%"}</td></tr>`).join(""):`<tr><td class="l mut" colspan="${COLS.length}">No match.</td></tr>`)+"</tbody></table>";
+    $("nbaptable").innerHTML=`<table><thead><tr>`+COLS.map(c=>`<th class="${c[2]==="l"?"l":""}${psort===c[0]?" on":""}" data-k="${c[0]}"${!sal&&(c[0]==="salary"||c[0]==="value")?` title="Pick a slate to see salaries"`:c[0]==="minutes"?` title="${esc(tipMin)}"`:c[0]==="mean"?` title="${esc(DKT)}"`:PTIP[c[0]]?` title="${esc(PTIP[c[0]])}"`:""}>${c[1]}${psort===c[0]?(pdir>0?" ▲":" ▼"):""}</th>`).join("")+`</tr></thead><tbody>`+
+      (rows.length?rows.map(r=>`<tr${isOut(r)?' class="mut"':""}><td class="l">${esc(r.name)}${pulledChip(r)}${sal&&r.dkpos?` <span class="mut sm" title="DK roster slots: ${esc(r.dkslots)}">${esc(r.dkpos)}</span>`:r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}</td><td class="l">${teamCell(r)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tipFmt(r.tip_utc))}</td>${stCell(r)}<td title="${esc(minTip(r))}">${f1(isOut(r)?0:r.minutes)}</td>`+STATS.map(s=>cell(r,s)).join("")+`<td title="${esc(dkTip(r))}">${f1(r.mean)}${r.frozen_run_id!=null?` <span class="lock" title="Frozen at tip-off (numbers from run ${esc(r.frozen_run_id)})">🔒</span>`:""}</td><td>${f1(r.p10)}</td><td>${f1(r.p50)}</td><td>${f1(r.p90)}</td><td>${sal&&r.salary!=null?"$"+r.salary.toLocaleString("en-US"):"–"}</td><td>${sal&&r.value!=null?r.value.toFixed(2):"–"}</td><td>${r.market_share==null?"–":Math.round(r.market_share*100)+"%"}</td></tr>`).join(""):`<tr><td class="l mut" colspan="${COLS.length}">No match.</td></tr>`)+"</tbody></table>";
     $("nbaptable").querySelectorAll("th").forEach(h=>h.onclick=()=>{const k=h.dataset.k;if(psort===k)pdir=-pdir;else{psort=k;pdir=COLS.find(c=>c[0]===k)[2]==="r"?-1:1}drawPl()});
   };
   $("nbaq").oninput=drawPl;
@@ -205,7 +207,7 @@ async function initNba(){
       const by={};(j.rows||[]).forEach(p=>{by[p.player_id]=p});
       pl=(pj.rows||[]).map(r=>{const p=by[r.player_id];
         if(!p)return r;
-        const o=Object.assign({},r);STATS.concat(["mean","market_share","sources","n_books","minutes","implied_minutes","recent_minutes","combo_minutes","minutes_source","status","status_source","starter","props_pulled_at"]).forEach(k=>{o[k]=p[k]});o._run=true;return o});
+        const o=Object.assign({},r);STATS.concat(["mean","market_share","sources","n_books","minutes","implied_minutes","recent_minutes","combo_minutes","minutes_source","status","status_source","starter","props_pulled_at","p10","p50","p90","sd","bonus","frozen_run_id"]).forEach(k=>{o[k]=p[k]});o._run=true;return o});
       plSet=pj.settings||{};tm={};(j.teams||[]).forEach(t=>{tm[t.team]=t});
       $("nbaq").hidden=!pl.length;
       await loadSlates(gd);
@@ -216,8 +218,9 @@ async function initNba(){
         const when=j.created_at&&!isNaN(new Date(j.created_at))?new Date(j.created_at).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
         const um=j.unmatched||[];
         const np=j.rows.filter(x=>x.minutes_source!=="fill"&&x.minutes_source!=="out").length,no=j.rows.filter(x=>x.minutes_source==="out").length,npp=j.rows.filter(x=>x.props_pulled_at).length;
+        const nfz=j.rows.filter(x=>x.frozen_run_id!=null).length;
         const fl=(j.teams||[]).filter(t=>t.flag);
-        m.textContent=j.rows.length+" players projected ("+np+" with props)"+(no?" · "+no+" OUT (0 minutes)":"")+(npp?" · "+npp+" with props pulled":"")+(!j.rows.some(x=>x.status_source)||j.rows.some(x=>x.status_source==="rotowire")?"":" · RotoWire lineups not loaded for this day: statuses from Sleeper")+(when?" · updated "+when:"");
+        m.textContent=j.rows.length+" players projected ("+np+" with props)"+(no?" · "+no+" OUT (0 minutes)":"")+(npp?" · "+npp+" with props pulled":"")+(!j.rows.some(x=>x.status_source)||j.rows.some(x=>x.status_source==="rotowire")?"":" · RotoWire lineups not loaded for this day: statuses from Sleeper")+(nfz?" · "+nfz+" frozen at tip-off":"")+(when?" · updated "+when:"");
         const tt=[];
         if(um.length){m.textContent+=" · "+um.length+" prop names not matched";
           tt.push(um.slice(0,30).map(u=>u.name+" ("+(u.team||"?")+")").join(", ")+(um.length>30?", …":""))}

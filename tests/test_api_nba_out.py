@@ -1,6 +1,8 @@
 """NBA #7: who's OUT, checked through the HTTP API over a seeded game day (same seed as the #6 tests)."""
 from __future__ import annotations
 
+import datetime as dt
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -94,7 +96,7 @@ def _seed(path, extra_props=(), extra_roster=(), setup=None, lineups=(), sleeper
         setup(con)
         con.commit()
     from fp.model import nba_project
-    run_id = nba_project.build_market_run(con, DAY)
+    run_id = nba_project.build_market_run(con, DAY, now=dt.datetime(2026, 12, 10, 17, tzinfo=dt.timezone.utc))
     con.close()
     return run_id
 
@@ -188,7 +190,7 @@ def test_an_earlier_runs_status_is_kept_after_the_lineups_change(client, nba):
     con = nba_db.connect(nba)
     con.execute("UPDATE lineups SET injury=NULL WHERE player_id='X1'")
     con.commit()
-    second = nba_project.build_market_run(con, DAY)
+    second = nba_project.build_market_run(con, DAY, now=dt.datetime(2026, 12, 10, 18, tzinfo=dt.timezone.utc))
     con.close()
     assert second != first
     _, old, _ = _get(client, run_id=first)

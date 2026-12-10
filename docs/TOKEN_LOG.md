@@ -43,3 +43,8 @@
 | 2026-12-10 | Pixel (Product) | #7 Status column, OUT rows, props-pulled chip, message line, screenshots | Sonnet | 57k |
 | 2026-12-10 | Lint (QA) | #7 diff vs CLAUDE.md | Haiku | 59k |
 | 2026-12-10 | /code-review | #7 diff review | (skill) | 95k |
+| 2026-12-10 | Dime (Projections) | #8 minutes-first simulation, DD/TD bonus, freeze, API tests, review fixes | Sonnet | 88k |
+| 2026-12-10 | Pixel (Product) | #8 Floor/Median/Ceiling columns, lock icon, tooltips, screenshot | Sonnet | 43k |
+| 2026-12-10 | Lint (QA) | #8 diff vs CLAUDE.md | Haiku | 49k |
+| 2026-12-10 | Probe (QA) | #8 tests 3.13/3.9, screenshots, data sanity | Haiku | 43k |
+| 2026-12-10 | /code-review | #8 diff review | (skill) | 81k |

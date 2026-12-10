@@ -382,7 +382,7 @@ def nba_games(game_day: str):
 @app.get("/api/nba/projections")
 def nba_projections(game_day: str, run_id: Optional[int] = None):
     """DK points per player for one game day (players with props plus the 240-minute fill players, #4/#6).
-    Each row: fp_projections columns (mean = DK points without DD/TD bonus, market_share 0-1 (0 = fill player),
+    Each row: fp_projections columns (mean = DK points of the minutes-first simulation (#8) INCLUDING the expected DD/TD bonus, bonus = that expected bonus, sd/p10/p50/p90 = simulated DK points spread and Floor/Median/Ceiling (all 0 for OUT rows), frozen_run_id = None live or the pre-tip run a tipped game's rows were copied from (freeze), market_share 0-1 (0 = fill player),
     minutes = projected minutes, implied_minutes (from props, None for fill players), recent_minutes,
     combo_minutes (check), minutes_source 'props'|'props-thin'|'props-position'|'recent'|'fill'|'out' (status OUT: 0 minutes, mean 0, no stats, market_share None; his minutes went to the fill players); recent_minutes of a prop player = this season only) plus status ('OUT'|'DOUBT'|'QUES'|'PROB'|'GTD'|'DTD'|None, as of the run), status_source ('rotowire'|'sleeper'|None), starter ('expected'|'confirmed'|None = RotoWire starter), props_pulled_at (when his props disappeared, None = still posted; a warning only), tip_utc, injury_status (Sleeper's players.status, not the #7 status), one key per nba_db.STATS stat (mean or None = no number), sources
     {stat: 'market'|'fill'} and n_books {stat: n}. unmatched = prop names not matched to a player:

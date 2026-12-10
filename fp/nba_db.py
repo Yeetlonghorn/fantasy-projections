@@ -241,6 +241,9 @@ CREATE TABLE IF NOT EXISTS team_minutes (
 -- minutes) | 'fill' (team-recent minutes scaled by the team fill) | 'out' (#7: status OUT, 0 minutes) | NULL (no
 -- minutes). status/status_source/starter (#7) = fp.nba_status at run time (kept with the run, so a tipped game's
 -- pre-tip status stays); props_pulled_at = when the player's props disappeared (warning only).
+-- #8 simulation (minutes first, then stats given minutes): mean = DK points INCLUDING the expected double/triple-
+-- double bonus (bonus = that expected bonus); sd, p10 (Floor), p50 (Median), p90 (Ceiling) of simulated DK points
+-- (all 0 for OUT rows). frozen_run_id = NULL live; else the last pre-tip run these rows were copied from (freeze).
 CREATE TABLE IF NOT EXISTS fp_projections (
     run_id INTEGER NOT NULL, player_id TEXT NOT NULL, scoring TEXT NOT NULL,
     name TEXT, position TEXT, team TEXT, opp TEXT, game_id TEXT,
@@ -249,6 +252,7 @@ CREATE TABLE IF NOT EXISTS fp_projections (
     mean REAL NOT NULL, sd REAL, p10 REAL, p50 REAL, p90 REAL,
     market_share REAL,
     frozen_run_id INTEGER,
+    bonus REAL,
     PRIMARY KEY (run_id, player_id, scoring)
 );
 """
@@ -292,7 +296,9 @@ _ADDED_COLUMNS: Dict[str, List[Tuple[str, str]]] = {
                        ("minutes_source", "TEXT"),
                        # #7: who's OUT and pulled props.
                        ("status", "TEXT"), ("status_source", "TEXT"), ("starter", "TEXT"),
-                       ("props_pulled_at", "TEXT")],
+                       ("props_pulled_at", "TEXT"),
+                       # #8: expected DD/TD bonus inside mean.
+                       ("bonus", "REAL")],
     "players": [("injury_status", "TEXT")],
     "props": [("pulled_at", "TEXT")],
     "team_minutes": [("out_minutes", "REAL")],

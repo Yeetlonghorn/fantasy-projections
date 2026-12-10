@@ -65,6 +65,13 @@ NFL or NBA, picked with the header toggle (remembered in the browser). Each spor
 **Freeze**:
 Once a game starts (NFL kickoff, NBA tip-off), its players' projections stop changing; later runs copy them from the last run before the start (the *frozen run*).
 
+**Floor / Median / Ceiling**:
+The 10th, 50th and 90th percentile of a player's simulated DK points: a bad night, a typical night, a great night. NBA: from the minutes-first simulation.
+_Avoid_: p10/p50/p90 on the page
+
+**Minutes-first simulation** (NBA):
+Many simulated games per player: minutes are drawn first, then each stat given those minutes (so a short night lowers every stat together), with DK double-double/triple-double bonuses scored on each draw. Gives DK points (mean incl. expected bonus) and Floor/Median/Ceiling.
+
 **Game window**:
 An NFL kickoff group used to filter views: TNF, Fri, Sat, Sun morning, Sun early, Sun late, SNF, MNF.
 

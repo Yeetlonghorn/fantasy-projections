@@ -24,7 +24,14 @@ What is market and what is fill:
   (long-term injured) gets no row. A RotoWire starter with no single-stat prop who is not in his team's pool (just
   traded) joins it with his this-season recent minutes from any team. status, status_source, starter and
   props_pulled_at are stored on every row; pulled props change nothing in the numbers.
-DK points here have no double/triple-double bonus; the simulation (#8) adds it.
+- SIMULATION (#8, fp.model.nba_simulate; PROVISIONAL): every non-OUT row is simulated minutes first, then stats
+  given minutes. fp_projections.mean = exact linear DK points + the simulated double/triple-double bonus (stored
+  in bonus); sd, p10 (Floor), p50 (Median), p90 (Ceiling) come from the simulated DK points; single-stat sd from
+  the draws. market_share stays the linear market fraction. OUT rows are all 0.
+- FREEZE (ADR 0005): a game that has started (status in_progress/final/suspended, or tip_utc <= now; never when
+  postponed/canceled) is not re-projected: its fp/stat/team_minutes rows are copied from the latest run of the
+  game day created before its tip (frozen_run_id = that run, kept through later copies). Started with no pre-tip
+  run (or no tip time) = projected live. Run notes list both.
 """
 from __future__ import annotations
 
@@ -33,7 +40,7 @@ import sqlite3
 from typing import Dict, List, Optional
 
 from fp import nba_db, nba_markets, nba_status
-from fp.model import nba_minutes, nba_props, nba_rates, nba_team
+from fp.model import nba_minutes, nba_props, nba_rates, nba_simulate, nba_team
 
 
 def _team_days(con: sqlite3.Connection, team: str, game_day: str, n: int) -> List[str]:
@@ -75,9 +82,53 @@ def _season_recent(con: sqlite3.Connection, game_day: str, n: int, ids: List[str
     return out
 
 
-def build_market_run(con: sqlite3.Connection, game_day: str) -> Optional[int]:
-    """Write one projection run for the game day (props + implied minutes + team fill); returns run_id, or None
-    (nothing written) when no player on a playing team gets a projection."""
+def _ts(v) -> Optional[dt.datetime]:
+    if not v:
+        return None
+    try:
+        t = dt.datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+
+
+def _freeze_sources(con: sqlite3.Connection, game_day: str, now: dt.datetime):
+    """-> ({game_id: source run_id}, [started game_ids with no pre-tip run]) for the game day's started games."""
+    runs = []
+    for r in con.execute("SELECT run_id, created_at FROM projection_runs WHERE game_day=?", (game_day,)):
+        t = _ts(r["created_at"])
+        if t is not None:
+            runs.append((t, r["run_id"]))
+    runs.sort()
+    frozen: Dict[str, int] = {}
+    live: List[str] = []
+    for g in con.execute("SELECT game_id, status, tip_utc FROM games WHERE game_day=?", (game_day,)).fetchall():
+        status = (g["status"] or "").lower()
+        if status in ("postponed", "canceled"):
+            continue
+        tip = _ts(g["tip_utc"])
+        if not (status in ("in_progress", "final", "suspended") or (tip is not None and tip <= now)):
+            continue
+        src = None
+        if tip is not None:
+            for t, rid in runs:
+                if t < tip and con.execute("SELECT 1 FROM fp_projections WHERE run_id=? AND game_id=? LIMIT 1",
+                                           (rid, g["game_id"])).fetchone():
+                    src = rid
+        if src is None:
+            live.append(g["game_id"])
+        else:
+            frozen[g["game_id"]] = src
+    return frozen, live
+
+
+def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetime] = None) -> Optional[int]:
+    """Write one projection run for the game day (props + implied minutes + team fill, simulated, started games
+    frozen); returns run_id, or None (nothing written) when no player on a playing team gets a projection."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=dt.timezone.utc)
+    frozen, live_started = _freeze_sources(con, game_day, now)
     cons = nba_props.consensus(con, game_day)
     single: Dict[str, dict] = {}   # player_id -> {stat: consensus}
     combos: Dict[str, dict] = {}   # player_id -> {combo: consensus}
@@ -144,7 +195,7 @@ def build_market_run(con: sqlite3.Connection, game_day: str) -> Optional[int]:
 
     fill_ids = sorted(p for pool in fill_recent.values() for p in pool)
     ids = sorted(set(prop_ids) | set(fill_ids))
-    if not ids:
+    if not ids and not frozen:
         return None
 
     rates = nba_rates.player_rates(con, game_day, settings["season_weights"], ids)
@@ -225,24 +276,27 @@ def build_market_run(con: sqlite3.Connection, game_day: str) -> Optional[int]:
         p = info[pid]
         gid, opp = team_game[p["team"]]
         fp_rows.append((pid, "dk", p["full_name"], p["position"], p["team"], opp, gid, 0.0, None, None, None, "out",
-                        0.0, None) + status_cols(pid))
+                        0.0, None, 0.0, 0.0, 0.0, 0.0, 0.0) + status_cols(pid))
     for pid in sorted(proj):
         d, p = proj[pid], info[pid]
         means = means_of[pid]
+        sim = nba_simulate.simulate_player(means, d["minutes"], nba_simulate.seed_for(game_day, pid))
         for stat in nba_db.STATS:
             if stat in means:
                 c = single.get(pid, {}).get(stat)
-                stat_rows.append((pid, stat, means[stat], src_of[pid][stat], c["n_books"] if c else None))
+                stat_rows.append((pid, stat, means[stat], sim["stat_sd"].get(stat), src_of[pid][stat],
+                                  c["n_books"] if c else None))
         for combo in nba_markets.COMBOS:
             c = combos.get(pid, {}).get(combo)
             if c is not None:
-                stat_rows.append((pid, combo, c["mean"], "market", c["n_books"]))
+                stat_rows.append((pid, combo, c["mean"], None, "market", c["n_books"]))
         total = sum(abs(nba_markets.DK_SCORING[s] * m) for s, m in means.items())
         mkt = sum(abs(nba_markets.DK_SCORING[s] * means[s]) for s, x in src_of[pid].items() if x == "market")
         share = (round(mkt / total, 3) if total > 0 else 1.0) if d["prop"] else 0.0
         gid, opp = team_game[p["team"]]
         fp_rows.append((pid, "dk", p["full_name"], p["position"], p["team"], opp, gid, d["minutes"], d["implied"],
-                        d["recent"], d["combo_min"], d["source"], nba_markets.dk_points(means), share) + status_cols(pid))
+                        d["recent"], d["combo_min"], d["source"], sim["mean"], share, sim["bonus"], sim["sd"], sim["p10"], sim["p50"],
+                        sim["p90"]) + status_cols(pid))
 
     team_rows = []
     flagged = 0
@@ -255,22 +309,59 @@ def build_market_run(con: sqlite3.Connection, game_day: str) -> Optional[int]:
                           sum(out_recent[team].values())))
 
     n_props = len(prop_ids)
-    notes = "implied minutes + 240 fill (#6): %d with props, %d filled, %d teams flagged, %d OUT" % (
-        n_props, len(fill_ids), flagged, len(out_rows))
-    created = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # started games with a pre-tip run are copied, not re-modeled: drop their fresh rows, and the fresh rows of
+    # anyone in a copied game (a player who changed teams after the tip keeps his frozen row)
+    frozen_players = set()
+    for gid, src in frozen.items():
+        frozen_players.update(r[0] for r in con.execute(
+            "SELECT player_id FROM fp_projections WHERE run_id=? AND game_id=?", (src, gid)))
+    game_of = {r[0]: r[6] for r in fp_rows}
+    fp_rows = [r for r in fp_rows if r[6] not in frozen and r[0] not in frozen_players]
+    stat_rows = [r for r in stat_rows if game_of.get(r[0]) not in frozen and r[0] not in frozen_players]
+    team_rows = [r for r in team_rows if r[0] not in frozen]
+    if not (fp_rows or frozen):
+        return None
+    notes = "#8 sim: %d with props, %d filled, %d teams flagged, %d OUT" % (n_props, len(fill_ids), flagged,
+                                                                          len(out_rows))
+    if frozen:
+        notes += "; frozen: " + ", ".join("%s (from run %d)" % (g, r) for g, r in sorted(frozen.items()))
+    if live_started:
+        notes += "; started without a pre-tip run (projected live): " + ", ".join(sorted(live_started))
+    created = now.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with con:
         cur = con.execute("INSERT INTO projection_runs (game_day, created_at, notes) VALUES (?,?,?)",
                           (game_day, created, notes))
         run_id = cur.lastrowid
         con.executemany(
-            "INSERT INTO stat_projections (run_id, player_id, stat, mean, source, n_books) VALUES (?,?,?,?,?,?)",
+            "INSERT INTO stat_projections (run_id, player_id, stat, mean, sd, source, n_books) VALUES (?,?,?,?,?,?,?)",
             [(run_id,) + r for r in stat_rows])
         con.executemany(
             "INSERT INTO fp_projections (run_id, player_id, scoring, name, position, team, opp, game_id, minutes, "
-            "implied_minutes, recent_minutes, combo_minutes, minutes_source, mean, market_share, "
-            "status, status_source, starter, props_pulled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [(run_id,) + r for r in fp_rows])
+            "implied_minutes, recent_minutes, combo_minutes, minutes_source, mean, market_share, bonus, sd, p10, "
+            "p50, p90, status, status_source, starter, props_pulled_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [(run_id,) + r for r in fp_rows])
         con.executemany(
             "INSERT INTO team_minutes (run_id, game_id, team, target_minutes, minutes_sum, market_minutes, "
             "fill_scale, points_scale, implied_points, flag, out_minutes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             [(run_id,) + r for r in team_rows])
+        for gid, src in frozen.items():
+            con.execute(
+                "INSERT INTO fp_projections (run_id, player_id, scoring, name, position, team, opp, game_id, minutes, "
+                "implied_minutes, recent_minutes, combo_minutes, minutes_source, status, status_source, starter, "
+                "props_pulled_at, mean, sd, p10, p50, p90, market_share, frozen_run_id, bonus) "
+                "SELECT ?, player_id, scoring, name, position, team, opp, game_id, minutes, implied_minutes, "
+                "recent_minutes, combo_minutes, minutes_source, status, status_source, starter, props_pulled_at, "
+                "mean, sd, p10, p50, p90, market_share, COALESCE(frozen_run_id, run_id), bonus "
+                "FROM fp_projections WHERE run_id=? AND game_id=?", (run_id, src, gid))
+            con.execute(
+                "INSERT INTO stat_projections (run_id, player_id, stat, mean, sd, source, n_books) "
+                "SELECT ?, player_id, stat, mean, sd, source, n_books FROM stat_projections WHERE run_id=? AND "
+                "player_id IN (SELECT player_id FROM fp_projections WHERE run_id=? AND game_id=?)",
+                (run_id, src, src, gid))
+            con.execute(
+                "INSERT INTO team_minutes (run_id, game_id, team, target_minutes, minutes_sum, market_minutes, "
+                "fill_scale, points_scale, implied_points, flag, out_minutes) "
+                "SELECT ?, game_id, team, target_minutes, minutes_sum, market_minutes, fill_scale, points_scale, "
+                "implied_points, flag, out_minutes FROM team_minutes WHERE run_id=? AND game_id=?",
+                (run_id, src, gid))
     return run_id

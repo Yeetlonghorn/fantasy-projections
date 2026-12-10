@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import datetime as dt
+
 import pytest
 
 from fp import nba_db, nba_markets
@@ -54,10 +56,10 @@ def test_all_seven_props_is_pure_market(con):
     assert all(r["source"] == "market" and r["n_books"] == 1 for r in st.values())
     fp = con.execute("SELECT * FROM fp_projections WHERE run_id=? AND player_id='E'", (run,)).fetchone()
     want = nba_markets.dk_points({m: cons[("E", m)]["mean"] for m in nba_db.STATS})
-    assert fp["mean"] == pytest.approx(want)
+    assert fp["bonus"] >= 0 and fp["mean"] == pytest.approx(want + fp["bonus"])   # #8: mean includes the DD/TD bonus
     assert fp["market_share"] == 1.0
     assert fp["scoring"] == "dk" and fp["name"] == "Eps Full" and fp["team"] == "BOS" and fp["opp"] == "NYK"
-    assert fp["game_id"] == "2026-12-10_BOS_NYK" and fp["sd"] is None and fp["frozen_run_id"] is None
+    assert fp["game_id"] == "2026-12-10_BOS_NYK" and fp["sd"] > 0 and fp["frozen_run_id"] is None
     # #6: no history -> league rates; minutes = implied minutes only (no recent minutes to blend)
     assert fp["minutes"] is not None and fp["minutes"] == pytest.approx(fp["implied_minutes"])
     assert fp["minutes_source"] == "props-position"
@@ -78,7 +80,7 @@ def test_pts_only_fills_other_stats(con):
     assert st["reb"]["mean"] == pytest.approx(4 / 50 * fp["minutes"])
     assert st["ast"]["mean"] == pytest.approx(6 / 50 * fp["minutes"])
     assert st["stl"]["mean"] == pytest.approx(0.0)
-    assert fp["mean"] == pytest.approx(pts_mean + 1.25 * st["reb"]["mean"] + 1.5 * st["ast"]["mean"])
+    assert fp["mean"] == pytest.approx(pts_mean + 1.25 * st["reb"]["mean"] + 1.5 * st["ast"]["mean"] + fp["bonus"])
     want_share = pts_mean / (pts_mean + 1.25 * st["reb"]["mean"] + 1.5 * st["ast"]["mean"])
     assert fp["market_share"] == pytest.approx(round(want_share, 3))
     assert fp["market_share"] < 1.0
@@ -107,7 +109,7 @@ def test_combo_only_unmatched_and_no_game_ignored(con):
     assert "pts_reb" in stats(con, run, "B")
     assert stats(con, run, "B")["pts_reb"]["source"] == "market"
     notes = con.execute("SELECT notes FROM projection_runs WHERE run_id=?", (run,)).fetchone()[0]
-    assert notes.startswith("implied minutes + 240 fill (#6): 1 with props, 1 filled")
+    assert notes.startswith("#8 sim: 1 with props, 1 filled")
     assert not stats(con, run, "C")
 
 
@@ -122,8 +124,9 @@ def test_no_props_returns_none_and_writes_nothing(con):
 
 def test_each_call_new_run(con):
     prop(con, "B", "pts")
-    r1 = nba_project.build_market_run(con, DAY)
-    r2 = nba_project.build_market_run(con, DAY)
+    now = dt.datetime(2026, 12, 10, 12, tzinfo=dt.timezone.utc)
+    r1 = nba_project.build_market_run(con, DAY, now=now)
+    r2 = nba_project.build_market_run(con, DAY, now=now)
     assert r2 > r1
     row = con.execute("SELECT game_day, created_at FROM projection_runs WHERE run_id=?", (r2,)).fetchone()
     assert row["game_day"] == DAY and len(row["created_at"]) >= 19
