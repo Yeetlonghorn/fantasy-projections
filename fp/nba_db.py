@@ -255,6 +255,49 @@ CREATE TABLE IF NOT EXISTS fp_projections (
     bonus REAL,
     PRIMARY KEY (run_id, player_id, scoring)
 );
+
+-- Daily backtest (#13): finished game days scored against box scores. variant 'live' = the frozen pre-tip
+-- projections (for each final game, the latest run of the day created before its tip with rows for it); #14 adds
+-- re-run variants. One row per player: projected rows of the source run plus players who played without a
+-- projection (proj_* NULL). act_minutes/act_dk = 0 for a projected player who did not play or has no box row.
+-- p10/p50/p90 = Floor/Median/Ceiling of the scored projection (NULL in runs before the #8 simulation).
+-- resolved: 'id' (box row matched by player_id) | 'name' (unmatched box row found by search_name + team) |
+-- 'none' (no box row and the team has no unmatched rows with minutes: did not play) | 'unresolved' (no box row
+-- but the team has unmatched rows with minutes: may have played; left out of every metric).
+-- base_dk = DK's own average points (dk_salaries.dk_avg_pts) from a salary row fetched before the tip: the naive
+-- baseline; kept from the first scoring on re-scores (a later DK average would include the game itself).
+CREATE TABLE IF NOT EXISTS backtest_rows (
+    game_day     TEXT NOT NULL,
+    variant      TEXT NOT NULL,
+    player_id    TEXT NOT NULL,
+    game_id      TEXT NOT NULL,
+    run_id       INTEGER,                   -- the scored (pre-tip) run; NULL = played without a projection
+    team         TEXT,
+    minutes_source TEXT,
+    status       TEXT,
+    proj_minutes REAL, proj_dk REAL, p10 REAL, p50 REAL, p90 REAL,
+    base_dk      REAL,
+    act_minutes  REAL NOT NULL,
+    act_dk       REAL NOT NULL,
+    played       INTEGER NOT NULL,          -- 1 = played in the box score
+    resolved     TEXT NOT NULL,
+    PRIMARY KEY (game_day, variant, player_id)
+);
+
+-- One summary per scored game day and variant (#13); a day is stored once at least one game is scored.
+-- Metrics (JSON): see fp/model/nba_backtest.py.
+CREATE TABLE IF NOT EXISTS backtest_days (
+    game_day     TEXT NOT NULL,
+    variant      TEXT NOT NULL,
+    scored_at    TEXT NOT NULL,
+    settings     TEXT,                      -- distinct settings JSONs of the scored runs, as a JSON list
+    run_ids      TEXT,                      -- comma-separated scored runs
+    games_scored INTEGER NOT NULL,
+    games_skipped INTEGER NOT NULL,         -- final games with no pre-tip run (or no tip time)
+    games_pending INTEGER NOT NULL,         -- games not final yet / box score not stored
+    metrics      TEXT NOT NULL,             -- JSON, see fp/model/nba_backtest.py
+    PRIMARY KEY (game_day, variant)
+);
 """
 
 
@@ -300,6 +343,9 @@ _ADDED_COLUMNS: Dict[str, List[Tuple[str, str]]] = {
                        # #8: expected DD/TD bonus inside mean.
                        ("bonus", "REAL")],
     "players": [("injury_status", "TEXT")],
+    # #13: JSON of the NBA settings a run was built with, and code_version = fp.pipeline.VERSION (the API
+    # version: it is not bumped by model-only changes, so it does not identify the projection code exactly).
+    "projection_runs": [("settings", "TEXT"), ("code_version", "INTEGER")],
     "props": [("pulled_at", "TEXT")],
     "team_minutes": [("out_minutes", "REAL")],
 }

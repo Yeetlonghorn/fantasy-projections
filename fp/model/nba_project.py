@@ -36,6 +36,7 @@ What is market and what is fill:
 from __future__ import annotations
 
 import datetime as dt
+import json
 import sqlite3
 from typing import Dict, List, Optional
 
@@ -327,10 +328,12 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
         notes += "; frozen: " + ", ".join("%s (from run %d)" % (g, r) for g, r in sorted(frozen.items()))
     if live_started:
         notes += "; started without a pre-tip run (projected live): " + ", ".join(sorted(live_started))
+    from fp import pipeline  # here: pipeline imports this module
     created = now.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with con:
-        cur = con.execute("INSERT INTO projection_runs (game_day, created_at, notes) VALUES (?,?,?)",
-                          (game_day, created, notes))
+        cur = con.execute("INSERT INTO projection_runs (game_day, created_at, notes, settings, code_version) "
+                          "VALUES (?,?,?,?,?)",
+                          (game_day, created, notes, json.dumps(settings, sort_keys=True), pipeline.VERSION))
         run_id = cur.lastrowid
         con.executemany(
             "INSERT INTO stat_projections (run_id, player_id, stat, mean, sd, source, n_books) VALUES (?,?,?,?,?,?,?)",

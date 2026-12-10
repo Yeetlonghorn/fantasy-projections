@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Backtest</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><script>document.documentElement.dataset.sport=localStorage.getItem("fp.sport")==="nba"?"nba":"nfl"</script><link rel="stylesheet" href="style.css">
+<style>
+.banner{background:var(--warn);color:#000;font-weight:700;font-size:15px;padding:10px 14px;border-radius:4px;margin-bottom:8px}
+.explain{margin:0 0 12px;max-width:900px}
+.bcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;margin-bottom:12px}
+.bcards .panel h2{margin:0 0 6px;font-size:13px}
+.bcards p{margin:3px 0}
+.bcards b{font-variant-numeric:tabular-nums}
+.splits{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+.splits table{width:auto}
+#days tr.sel{background:var(--panel2)}
+#days tbody tr{cursor:pointer}
+td.out-of-band{color:var(--bad);font-weight:700}
+.small{font-size:12px}
+h3{font-size:13px;margin:14px 0 6px}
+</style></head><body>
+<header><h1>FANTASY PROJECTIONS</h1><a href="/">Rankings</a><a href="optimizer.html">DK Optimizer</a><a href="backtest.html" class="on nba-only">Backtest</a><span class="sp"></span></header>
+<main>
+<div class="msg nfl-only">The backtest is NBA-only for now. Switch to NBA.</div>
+<div class="nba-only" id="root"><div class="mut" id="load">Loading...</div></div>
+</main>
+<script src="sport.js"></script><script src="backtest.js"></script><script src="refresh.js"></script>
+</body></html>

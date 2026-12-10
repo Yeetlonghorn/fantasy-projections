@@ -58,3 +58,9 @@
 | 2026-12-10 | Lint (QA) | #11 diff vs CLAUDE.md | Haiku | 63k |
 | 2026-12-10 | Probe (QA) | #11 tests 3.13/3.9, real-slate lineup validity | Haiku | 39k |
 | 2026-12-10 | /code-review | #11 diff review | (skill) | 72k |
+| 2026-12-10 | Bayes (Projections) | #13 backtest design memo (population, metrics, baseline, threshold, leak guards) | Opus | 31k |
+| 2026-12-10 | Dime (Projections) | #13 nba_backtest module, pipeline step, run settings, API tests, review fixes | Sonnet | 92k |
+| 2026-12-10 | Pixel (Product) | #13 Backtest page, header link, screenshots, review nits | Sonnet | 67k |
+| 2026-12-10 | Lint (QA) | #13 diff vs CLAUDE.md | Haiku | 40k |
+| 2026-12-10 | Probe (QA) | #13 tests 3.13/3.9, real-backend screenshots, live-copy CLI | Haiku | 51k |
+| 2026-12-10 | /code-review | #13 diff review | (skill) | 71k |

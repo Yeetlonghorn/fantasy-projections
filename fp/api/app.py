@@ -479,6 +479,19 @@ def nba_settings():
         con.close()
 
 
+@app.get("/api/nba/backtest")
+def nba_backtest(variant: str = "live", game_day: Optional[str] = None):
+    """Daily backtest (#13): scored game days of a variant ('live' = frozen pre-tip projections) vs box scores.
+    Read-only (scoring runs in the NBA refresh). With game_day, also that day's per-player rows.
+    Shape: fp.model.nba_backtest.summary."""
+    from fp.model import nba_backtest
+    con = nba_db.connect()
+    try:
+        return nba_backtest.summary(con, variant, game_day)
+    finally:
+        con.close()
+
+
 @app.put("/api/nba/settings")
 def nba_save_settings(body: NbaSettings):
     vals = {k: v for k, v in body.model_dump().items() if v is not None}

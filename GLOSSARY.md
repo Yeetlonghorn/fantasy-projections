@@ -125,7 +125,13 @@ The tip-off time the Owner picks for a late swap; it pretends the clock is at th
 _Avoid_: lock time (DraftKings' term for the slate's first tip-off)
 
 **Not proven yet**:
-Label for any edge or calibration measured on fewer than ~8–10 slates.
+Label for any edge or calibration measured on fewer than ~8–10 slates. NBA daily backtest: under 10 scored game days.
+
+**Daily backtest (NBA)**:
+Each finished game day scored against its box scores, using only the projections frozen before each game's tip: minutes and DK points error and bias, and how often the actual DK points fell between Floor and Ceiling (coverage, target 80%). Stored per game day and *variant* ('live' = what the site showed; re-runs under other settings come later).
+
+**Skill (vs DK average)**:
+1 − our DK-points error ÷ the error of DraftKings' own average points on the same players. Above 0 = better than that naive baseline.
 
 **Out-of-sample**:
 Judging a strategy on slates it was not tuned on.

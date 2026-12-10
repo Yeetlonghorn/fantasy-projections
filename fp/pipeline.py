@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover
 from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
-VERSION = 13  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 14  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}
@@ -138,7 +138,7 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
 # Rough share of NBA refresh time per step (progress percentage).
 _NBA_WEIGHTS = {"sleeper nba players": 3, "espn nba schedule": 7, "espn nba box scores": 10,
                 "dk nba salaries": 4, "rotowire nba odds": 6, "rotowire nba lineups": 2,
-                "nba projections": 4}
+                "nba projections": 4, "nba backtest": 2}
 
 # Daily box-score ingest looks this many days back for final games without a box score; older history
 # comes from the backfill (python -m fp.ingest.nba_backfill).
@@ -161,7 +161,7 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
     Returns the new run_id, or None when nothing could be projected."""
     from fp.ingest.nba_draftkings import DraftKingsBlocked
     from fp.ingest import nba_draftkings, nba_espn, nba_lineups, nba_rotowire, nba_sleeper
-    from fp.model import nba_project
+    from fp.model import nba_backtest, nba_project
     lk, st = _LOCKS["nba"], _STATUS["nba"]
     if not lk.acquire(blocking=False):
         log("[skip] an NBA refresh is already running")
@@ -198,6 +198,7 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
             step("sleeper nba players", nba_sleeper.fetch_players, con)
             step("espn nba schedule", nba_espn.fetch_schedule, con, asked or today_et())
             step("espn nba box scores", _nba_box_scores, con, today_et())
+            step("nba backtest", nba_backtest.score_recent, con, today_et())
             game_day = asked or nba_db.default_game_day(con) or today_et()
             st.update(game_day=game_day)
             step("dk nba salaries", nba_draftkings.fetch, con, game_day)
