@@ -16,7 +16,7 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 - Product: save all settings in the browser, plus "Reset to original".
 - League: ESPN + Sleeper sync; start/sit, waivers, trades, matchup win probability; optional password lock.
 - DFS: field-simulation ownership; cash and GPP win rate and EV of lineups.
-- NBA: data, projections, DK optimizer.
+- NBA (DK Classic): data, projections, optimizer, late swap, backtest. Design and build order: `docs/nba-plan.md`.
 
 ## Later (approved)
 - Season-long projections.
@@ -29,6 +29,8 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 - DK Showdown slates.
 - Correlation between teammates/opponents in simulations.
 - Company status page on the site.
+- NBA: import DK entries CSV so late swap exports an upload file and handles many entries.
+- NFL: Median column next to Floor/Ceiling.
 
 ## Known issues
 - RotoWire has no FG-made / XP-made props, so kickers lean on the team-points model.

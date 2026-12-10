@@ -7,4 +7,5 @@
 ## Status
 - NFL: RotoWire props + game lines/team totals, Sleeper players/injuries/state, ESPN schedule, nflverse history all working.
 - DraftKings lobby returns 403 on the Owner's network; `import_salary_csv` handles DK-exported CSVs.
+- Next: NBA phase 1 per `docs/nba-plan.md` (separate `data/nba.db`, keep every pre-tip snapshot).
 - Not built: NBA feeds, ownership/contest-results import, history tables for ownership.

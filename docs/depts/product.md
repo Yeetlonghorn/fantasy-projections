@@ -6,4 +6,5 @@
 
 ## Status
 - Rankings (tabs, positions incl. K/LB/DB/IDP, Games window), Optimizer (pool, settings, lineup cards, exposure, import salaries, CSV download), Refresh with last-updated and progress.
+- Next: NBA page (sport toggle, NBA table, late-swap builder) per `docs/nba-plan.md`.
 - Next (approved): save all settings in browser local storage + "Reset to original" button.

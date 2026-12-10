@@ -17,4 +17,5 @@ Field sim: ~1,000 lineups, each redrawing player projections from their distribu
 
 ## Status
 - Optimizer: SciPy milp, locks/excludes, exposures, optional stacking, min salary, randomness, CSV export; per-lineup "exposure sum" vs set average.
+- Next: NBA phases 3-4 per `docs/nba-plan.md` (Classic roster, exclude team, late swap).
 - Not built: field sim, ownership, cash/GPP win rate & EV, Showdown, NBA.

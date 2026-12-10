@@ -6,4 +6,5 @@
 
 ## Status
 - NFL weekly: props -> means (Poisson/NB/gamma), team totals, usage fill, reconcile_passing (50/50), DST, K (kicking_pts + team model), IDP tackles (LB/DB). Monte Carlo bands.
+- Next: NBA phase 2 per `docs/nba-plan.md` (implied minutes, 240 fill, minutes-first sim).
 - Not built: NBA, backtesting vs results, DL IDP, season-long/ROS.

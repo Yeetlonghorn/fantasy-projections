@@ -25,17 +25,28 @@ _Avoid_: implied total (use "implied points" for the derived number)
 **Usage fill**:
 Model-projected stats for players or stats with no props, scaled so a team's totals add up.
 
+**Implied minutes**:
+The NBA minutes a player's prop lines imply: each prop's mean divided by the player's per-minute rate for that stat, combined across props, weighted by how reliable each one is.
+_Avoid_: projected minutes (that's the final blend with recent minutes)
+
 **Market share**:
 The fraction of a player's projected points that came from market data (0–1).
 
 **Run**:
-One execution of the projection engine for a season-week; every projection belongs to a run.
+One execution of the projection engine for an NFL week or an NBA game day; every projection belongs to a run.
+
+**Week**:
+An NFL season week (postseason continues the count). NFL only.
+
+**Game day**:
+One US-Eastern calendar date of NBA games; the NBA unit for runs, slates and the date picker.
+_Avoid_: week, for NBA
 
 **Freeze**:
-Once a game kicks off, its players' projections stop changing; later runs copy them from the last run before kickoff (the *frozen run*).
+Once a game starts (NFL kickoff, NBA tip-off), its players' projections stop changing; later runs copy them from the last run before the start (the *frozen run*).
 
 **Game window**:
-A kickoff group used to filter views: TNF, Fri, Sat, Sun morning, Sun early, Sun late, SNF, MNF.
+An NFL kickoff group used to filter views: TNF, Fri, Sat, Sun morning, Sun early, Sun late, SNF, MNF.
 
 ## DFS
 
@@ -72,6 +83,13 @@ Chalk: heavily owned players. Leverage: being underweight chalk or overweight lo
 
 **Stack / Bring-back**:
 Stack: a QB with his own receivers. Bring-back: a player from the opposing team in the same lineup. Both are optional settings.
+
+**Late swap**:
+Re-optimizing a lineup the Owner holds, keeping players from games that tip before the *swap time* and refilling the rest. Planning tool: the Owner makes the swap on DraftKings by hand.
+
+**Swap time**:
+The tip-off time the Owner picks for a late swap; it pretends the clock is at that time. Games tipping before it are locked, whatever the real clock says.
+_Avoid_: lock time (DraftKings' term for the slate's first tip-off)
 
 **Not proven yet**:
 Label for any edge or calibration measured on fewer than ~8–10 slates.
