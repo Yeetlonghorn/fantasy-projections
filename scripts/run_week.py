@@ -5,6 +5,7 @@
     python scripts/run_week.py --serve              # refresh, then serve on http://localhost:8000
                                                     #   and auto-refresh odds every 30 minutes
     python scripts/run_week.py --season 2026 --week 13   # a specific week
+    python scripts/run_week.py --sport nba          # NBA game day (today, ET); NBA data sources come later
 """
 from __future__ import annotations
 import argparse
@@ -41,6 +42,8 @@ def free_port(port: int) -> None:
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--sport", choices=pipeline.SPORTS, default="nfl")
+    ap.add_argument("--game-day", help="NBA game day YYYY-MM-DD (ET); default today")
     ap.add_argument("--season", type=int)
     ap.add_argument("--week", type=int)
     ap.add_argument("--odds-only", action="store_true", help="skip the slow history download")
@@ -51,14 +54,18 @@ def main():
     ap.add_argument("--refresh-minutes", type=int, default=30, help="auto-refresh while serving (0 = off)")
     a = ap.parse_args()
 
-    con = db.connect()
-    odds_only = a.odds_only and pipeline.has_history(con)  # first run always loads history
-    con.close()
-    pipeline.run(a.season, a.week, odds_only=odds_only, draft_group=a.draft_group)
+    if a.sport == "nba":
+        pipeline.run(sport="nba", game_day=a.game_day)
+    else:
+        con = db.connect()
+        odds_only = a.odds_only and pipeline.has_history(con)  # first run always loads history
+        con.close()
+        pipeline.run(a.season, a.week, odds_only=odds_only, draft_group=a.draft_group)
 
     if a.serve:
         import uvicorn
-        os.environ["FP_REFRESH_MIN"] = str(a.refresh_minutes)
+        # Auto-refresh runs the NFL pipeline; the NBA schedule comes with its own ticket (#10).
+        os.environ["FP_REFRESH_MIN"] = str(a.refresh_minutes if a.sport == "nfl" else 0)
         if a.season and a.week:
             os.environ["FP_SEASON"], os.environ["FP_WEEK"] = str(a.season), str(a.week)
         free_port(a.port)

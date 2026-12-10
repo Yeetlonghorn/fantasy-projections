@@ -6,5 +6,6 @@
 
 ## Status
 - Rankings (tabs, positions incl. K/LB/DB/IDP, Games window), Optimizer (pool, settings, lineup cards, exposure, import salaries, CSV download), Refresh with last-updated and progress.
-- Next: NBA page (sport toggle, NBA table, late-swap builder) per `docs/nba-plan.md`.
+- NFL | NBA header toggle (`web/sport.js`, saved in localStorage `fp.sport`; switching reloads the page). NBA mode: Rankings shows a game-day picker and an empty state, Optimizer shows a "not built yet" notice; Refresh and status follow the sport on screen (`/api/status?sport=`, `/api/refresh?sport=`). API v4. (#2, on `wip`)
+- Next: NBA table, NBA optimizer, late-swap builder per `docs/nba-plan.md`.
 - Next (approved): save all settings in browser local storage + "Reset to original" button.

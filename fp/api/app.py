@@ -1,7 +1,7 @@
 """FastAPI app: projections, DK slates, optimizer. Run: uvicorn fp.api.app:app"""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Union
 
@@ -15,7 +15,7 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from fp import db
+from fp import db, nba_db
 from fp.markets import IDP_POSITIONS, IDP_STATS, KICKER_STATS
 
 WEB_DIR = Path(__file__).resolve().parent.parent.parent / "web"
@@ -322,6 +322,55 @@ def projections(
         con.close()
 
 
+# --------------------------------------------------------------------------- NBA (own database, ADR 0014)
+@app.get("/api/nba/game_days")
+def nba_game_days():
+    """Game days that have a schedule or a projection run, newest first.
+    default = the next game day with a game not yet final (else the newest)."""
+    con = nba_db.connect()
+    try:
+        rows = con.execute(
+            """SELECT d.game_day,
+                      (SELECT COUNT(*) FROM games g WHERE g.game_day=d.game_day) AS games,
+                      (SELECT MAX(run_id) FROM projection_runs r WHERE r.game_day=d.game_day) AS run_id
+               FROM (SELECT game_day FROM games UNION SELECT game_day FROM projection_runs) d
+               ORDER BY d.game_day DESC"""
+        ).fetchall()
+        out = [dict(r) for r in rows]
+        nxt = con.execute("SELECT MIN(game_day) FROM games WHERE COALESCE(status, '') != 'final'").fetchone()[0]
+        dflt = nxt or (out[0]["game_day"] if out else None)
+        for d in out:
+            d["default"] = d["game_day"] == dflt
+        return out
+    finally:
+        con.close()
+
+
+def _game_day(s: str) -> str:
+    try:
+        return date.fromisoformat(s).isoformat()
+    except ValueError:
+        raise HTTPException(400, "game_day must be YYYY-MM-DD (ET date)")
+
+
+@app.get("/api/nba/projections")
+def nba_projections(game_day: str, run_id: Optional[int] = None):
+    """DK points per player for one game day. Empty until NBA projections exist (#4 onwards)."""
+    game_day = _game_day(game_day)
+    con = nba_db.connect()
+    try:
+        if run_id is None:
+            run_id = nba_db.latest_run_id(con, game_day)
+        elif con.execute("SELECT 1 FROM projection_runs WHERE run_id=? AND game_day=?",
+                         (run_id, game_day)).fetchone() is None:
+            raise HTTPException(404, f"no run {run_id} for game day {game_day}")
+        rows = [] if run_id is None else [dict(r) for r in con.execute(
+            "SELECT * FROM fp_projections WHERE run_id=? AND scoring='dk' ORDER BY mean DESC, name", (run_id,))]
+        return {"game_day": game_day, "run_id": run_id, "rows": rows}
+    finally:
+        con.close()
+
+
 # --------------------------------------------------------------------------- optimizer
 class OptimizeRequest(BaseModel):
     run_id: int
@@ -429,37 +478,51 @@ def optimize_csv(req: OptimizeRequest):
 
 
 # --------------------------------------------------------------------------- data refresh
-def _refresh(odds_only: bool = True):
+def _refresh(odds_only: bool = True, sport: str = "nfl"):
     import os
     from fp import pipeline
+    if sport == "nba":
+        pipeline.run(sport="nba")
+        return
     season = int(os.environ["FP_SEASON"]) if os.environ.get("FP_SEASON") else None
     week = int(os.environ["FP_WEEK"]) if os.environ.get("FP_WEEK") else None
     pipeline.run(season, week, odds_only=odds_only)
 
 
+def _sport(sport: str) -> str:
+    from fp import pipeline
+    sport = sport.lower()
+    if sport not in pipeline.SPORTS:
+        raise HTTPException(400, f"sport must be one of {pipeline.SPORTS}")
+    return sport
+
+
 @app.get("/api/status")
-def status():
+def status(sport: str = "nfl"):
     from fp import pipeline
     import os
-    st = dict(pipeline.STATUS)
+    sport = _sport(sport)
+    st = dict(pipeline.status(sport))
     if not st.get("last_ok"):  # site started without a refresh: use the latest saved run
-        con = _con()
+        con = nba_db.connect() if sport == "nba" else _con()
         try:
             r = con.execute("SELECT created_at FROM projection_runs ORDER BY run_id DESC LIMIT 1").fetchone()
             st["last_ok"] = r[0] if r else None
         finally:
             con.close()
-    return {**st, "version": pipeline.VERSION,
-            "refresh_minutes": int(os.environ.get("FP_REFRESH_MIN", "0") or 0)}
+    # Auto-refresh is NFL only for now; the NBA schedule arrives with its own ticket (#10).
+    minutes = int(os.environ.get("FP_REFRESH_MIN", "0") or 0) if sport == "nfl" else 0
+    return {**st, "version": pipeline.VERSION, "refresh_minutes": minutes}
 
 
 @app.post("/api/refresh")
-def refresh():
+def refresh(sport: str = "nfl"):
     import threading
     from fp import pipeline
-    if pipeline.STATUS["running"]:
+    sport = _sport(sport)
+    if pipeline.status(sport)["running"]:
         return {"started": False, "reason": "already running"}
-    threading.Thread(target=_refresh, daemon=True).start()
+    threading.Thread(target=_refresh, kwargs={"sport": sport}, daemon=True).start()
     return {"started": True}
 
 

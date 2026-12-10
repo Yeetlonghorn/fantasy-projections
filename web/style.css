@@ -15,6 +15,12 @@ button.primary{background:var(--acc);color:#06131f;border-color:var(--acc);font-
 .tabs button,.pills button{border-radius:14px;padding:3px 12px;color:var(--mut)}
 .tabs button.on,.pills button.on{background:var(--acc);color:#06131f;border-color:var(--acc);font-weight:600}
 .tabs button{border-radius:4px;padding:5px 14px}
+.sport{display:inline-flex;gap:0}
+.sport button{border-radius:0;padding:3px 10px;color:var(--mut)}
+.sport button:first-child{border-radius:4px 0 0 4px}.sport button:last-child{border-radius:0 4px 4px 0}
+.sport button.on{background:var(--acc);color:#06131f;border-color:var(--acc);font-weight:600}
+html[data-sport=nba] .nfl-only{display:none!important}
+html:not([data-sport=nba]) .nba-only{display:none!important}
 table{border-collapse:collapse;width:100%}
 th,td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th{position:sticky;top:41px;background:var(--panel);color:var(--mut);font-weight:600;cursor:pointer;user-select:none;font-size:12px}
@@ -61,3 +67,8 @@ td input.ex{width:54px;padding:1px 4px}
 
 .notice{margin:12px 16px;padding:14px 16px;border:1px solid var(--warn);background:var(--panel2);color:var(--fg);border-radius:6px;line-height:1.4}
 #imp{margin-left:6px}
+header h1,header a,header label,header .refresh,header .refresh *,header .sport button{white-space:nowrap}
+header .refresh{display:inline-flex;align-items:center;gap:8px}
+header select{max-width:190px;text-overflow:ellipsis}
+header #imp{white-space:nowrap}
+header{flex-wrap:wrap;row-gap:6px}

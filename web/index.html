@@ -1,9 +1,11 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fantasy Projections</title>
-<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css"></head><body>
+<meta name="viewport" content="width=device-width,initial-scale=1"><script>document.documentElement.dataset.sport=localStorage.getItem("fp.sport")==="nba"?"nba":"nfl"</script><link rel="stylesheet" href="style.css"></head><body>
 <header><h1>FANTASY PROJECTIONS</h1><a href="/" class="on">Rankings</a><a href="optimizer.html">DK Optimizer</a><span class="sp"></span>
-<label class="mut">Week <select id="week"></select></label>
-<label class="mut">Games <select id="games"></select></label></header>
+<label class="mut nfl-only">Week <select id="week"></select></label>
+<label class="mut nfl-only">Games <select id="games"></select></label>
+<label class="mut nba-only">Game day <select id="gameday"></select></label></header>
 <main>
+<div class="nfl-only">
 <div class="bar">
  <div class="tabs" id="tabs"></div>
  <div class="pills" id="pills"></div>
@@ -12,5 +14,7 @@
 </div>
 <table><thead id="thead"></thead><tbody id="tbody"></tbody></table>
 <div class="msg" id="msg"></div>
-</main><script src="app.js"></script><script src="refresh.js"></script>
+</div>
+<div class="nba-only"><div class="msg" id="nbamsg"></div></div>
+</main><script src="sport.js"></script><script src="app.js"></script><script src="refresh.js"></script>
 </body></html>

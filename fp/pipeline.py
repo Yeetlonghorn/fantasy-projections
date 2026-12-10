@@ -1,20 +1,42 @@
-"""Weekly pipeline: ingest -> match IDs -> project. Shared by scripts/run_week.py and the web app."""
+"""Pipeline: ingest -> match IDs -> project. Shared by scripts/run_week.py and the web app.
+
+One pipeline per sport, each with its own lock and status (NFL by week, NBA by game day).
+"""
 from __future__ import annotations
 
 import json
 import threading
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from fp import db, ids
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover
+    ZoneInfo = None  # type: ignore
+
+from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
-_lock = threading.Lock()
-VERSION = 3  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 4  # bump when the API changes; the page warns if the server is older than the page
 
-STATUS: dict = {"running": False, "last_ok": None, "last_error": None, "last_run_id": None,
-                "season": None, "week": None, "started": None, "step": None, "progress": 0}
+SPORTS = ("nfl", "nba")
+_LOCKS = {sp: threading.Lock() for sp in SPORTS}
+_STATUS = {sp: {"sport": sp, "running": False, "last_ok": None, "last_error": None, "last_run_id": None,
+                "started": None, "step": None, "progress": 0} for sp in SPORTS}
+_STATUS["nfl"].update(season=None, week=None)
+_STATUS["nba"].update(game_day=None)
+# NFL names kept for existing callers.
+_lock = _LOCKS["nfl"]
+STATUS: dict = _STATUS["nfl"]
+
+
+def lock(sport: str) -> threading.Lock:
+    return _LOCKS[sport]
+
+
+def status(sport: str) -> dict:
+    return _STATUS[sport]
 
 # Rough share of total refresh time per step, used for the progress percentage.
 _WEIGHTS = {"sleeper players/injuries": 4, "nflverse history": 18, "espn schedule": 2,
@@ -53,9 +75,17 @@ _plan: list[str] = []
 _done: list[str] = []
 
 
-def run(season: int | None = None, week: int | None = None, *, odds_only: bool = False,
-        draft_group: int | None = None, log=print) -> int | None:
-    """Run the pipeline. Returns the new projection run_id. Only one run at a time."""
+def today_et() -> str:
+    return datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+
+
+def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl", game_day: str | None = None,
+        odds_only: bool = False, draft_group: int | None = None, log=print) -> int | None:
+    """Run one sport's pipeline. Returns the new projection run_id. One run at a time per sport."""
+    if sport == "nba":
+        return run_nba(game_day, log=log)
+    if sport != "nfl":
+        raise ValueError(f"sport must be one of {SPORTS}")
     if not _lock.acquire(blocking=False):
         log("[skip] a refresh is already running")
         return None
@@ -102,6 +132,31 @@ def run(season: int | None = None, week: int | None = None, *, odds_only: bool =
     finally:
         STATUS.update(running=False, step=None, progress=100)
         _lock.release()
+
+
+def run_nba(game_day: str | None = None, *, log=print) -> int | None:
+    """NBA pipeline. No NBA sources yet (they arrive with tickets #3 onwards): opens the NBA database and returns."""
+    lk, st = _LOCKS["nba"], _STATUS["nba"]
+    if not lk.acquire(blocking=False):
+        log("[skip] an NBA refresh is already running")
+        return None
+    st.update(running=True, started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              progress=0, step="starting", last_error=None)
+    try:
+        # Until the schedule exists (#3) the default game day is today's ET date.
+        game_day = date.fromisoformat(game_day).isoformat() if game_day else today_et()
+        st.update(game_day=game_day)
+        log(f"NBA game day {game_day}: no NBA data sources yet")
+        nba_db.connect().close()
+        st.update(last_ok=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        return None
+    except Exception as e:
+        st.update(last_error=repr(e))
+        log(f"[FAIL] NBA pipeline: {e!r}")
+        return None
+    finally:
+        st.update(running=False, step=None, progress=100)
+        lk.release()
 
 
 def has_history(con) -> bool:

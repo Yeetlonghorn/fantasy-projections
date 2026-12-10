@@ -73,7 +73,23 @@ function ui(){
   $("tabs").querySelectorAll("button").forEach(b=>b.onclick=()=>{st.scoring=b.dataset.k;if(st.scoring==="dk"&&NON_DK.includes(st.pos))st.pos="ALL";if(st.scoring!=="dk"&&["salary","value"].includes(st.sort))st.sort="rank",st.dir=1;ui();load()});
   $("pills").querySelectorAll("button").forEach(b=>b.onclick=()=>{st.pos=b.dataset.k;ui();load()});
 }
+async function initNba(){
+  const m=$("nbamsg"),sel=$("gameday");
+  try{
+    const days=await (await fetch("/api/nba/game_days")).json();
+    if(!days.length){sel.innerHTML="<option>None yet</option>";sel.disabled=true;
+      m.textContent="No NBA game days yet. The NBA schedule, odds and projections are still being built; this page fills in once they arrive.";return}
+    sel.innerHTML=days.map(d=>`<option value="${esc(d.game_day)}">${new Date(d.game_day+"T12:00:00").toLocaleDateString([],{weekday:"short",month:"short",day:"numeric"})}</option>`).join("");
+    const di=days.findIndex(d=>d.default);sel.selectedIndex=di>=0?di:0;
+    const go=async()=>{try{
+      const j=await (await fetch("/api/nba/projections?game_day="+sel.value)).json();
+      m.textContent=j.rows&&j.rows.length?j.rows.length+" players projected; the NBA table comes in a later update.":"No NBA projections for this game day yet.";
+    }catch(e){m.textContent="Could not reach the server."}};
+    sel.onchange=go;go();
+  }catch(e){m.textContent="Could not reach the server."}
+}
 async function init(){
+  if(window.fpSport==="nba"){return initNba()}
   const ws=await (await fetch("/api/weeks")).json();
   $("week").innerHTML=ws.map(w=>`<option value="${w.season}-${w.week}">${w.season} Week ${w.week}</option>`).join("");
   st.week=ws.length?$("week").value:null;

@@ -42,6 +42,9 @@ An NFL season week (postseason continues the count). NFL only.
 One US-Eastern calendar date of NBA games; the NBA unit for runs, slates and the date picker.
 _Avoid_: week, for NBA
 
+**Sport**:
+NFL or NBA, picked with the header toggle (remembered in the browser). Each sport has its own database, pipeline lock, status and Refresh; the page shows one sport at a time.
+
 **Freeze**:
 Once a game starts (NFL kickoff, NBA tip-off), its players' projections stop changing; later runs copy them from the last run before the start (the *frozen run*).
 

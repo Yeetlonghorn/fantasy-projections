@@ -1,6 +1,7 @@
 // Header widget: last-updated time, Refresh button with % progress, and an out-of-date server warning.
 (function () {
-  const PAGE_VERSION = 3; // must match fp/pipeline.py VERSION
+  const PAGE_VERSION = 4; // must match fp/pipeline.py VERSION
+  const SPORT = window.fpSport || "nfl";
   const sp = document.querySelector("header .sp");
   if (!sp) return;
   const box = document.createElement("span");
@@ -26,7 +27,7 @@
   };
   async function poll() {
     let s;
-    try { s = await (await fetch("/api/status", { cache: "no-store" })).json(); }
+    try { s = await (await fetch("/api/status?sport=" + SPORT, { cache: "no-store" })).json(); }
     catch (e) { $("upd").textContent = "Server offline"; return; }
     warn.hidden = (s.version || 0) >= PAGE_VERSION;
     if (s.running) {
@@ -43,7 +44,7 @@
     setTimeout(poll, s.running ? 1000 : 15000);
   }
   $("refresh").onclick = async () => {
-    await fetch("/api/refresh", { method: "POST" });
+    await fetch("/api/refresh?sport=" + SPORT, { method: "POST" });
     wasRunning = true; $("prog").hidden = false; $("bar").style.width = "0%"; $("pct").textContent = "0% · starting";
     $("refresh").disabled = true; setTimeout(poll, 500);
   };

@@ -7,5 +7,6 @@
 ## Status
 - NFL: RotoWire props + game lines/team totals, Sleeper players/injuries/state, ESPN schedule, nflverse history all working.
 - DraftKings lobby returns 403 on the Owner's network; `import_salary_csv` handles DK-exported CSVs.
-- Next: NBA phase 1 per `docs/nba-plan.md` (separate `data/nba.db`, keep every pre-tip snapshot).
+- NBA database shell (#2): `fp/nba_db.py` (shared contract, CEO-owned) creates `data/nba.db` (env `FP_NBA_DB`) with players, player_aliases, games (game_day, tip_utc), projection_runs (game_day), stat_projections, fp_projections (+minutes). Feed tables (props, odds, lineups, box scores, DK salaries) are added by the tickets that ingest them, through the CEO. `game_id` = `{game_day}_{AWAY}_{HOME}`.
+- Next: NBA phase 1 per `docs/nba-plan.md` (#3 game days + NBA teams module, keep every pre-tip snapshot).
 - Not built: NBA feeds, ownership/contest-results import, history tables for ownership.

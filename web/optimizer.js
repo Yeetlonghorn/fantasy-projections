@@ -110,6 +110,7 @@ $("impfile").onchange=async()=>{
 };
 {const m=sessionStorage.getItem("impmsg");if(m){sessionStorage.removeItem("impmsg");$("status").textContent=m}}
 (async()=>{
+  if(window.fpSport==="nba")return;
   WEEKS=await (await fetch("/api/weeks")).json();
   $("week").innerHTML=WEEKS.map(w=>`<option value="${w.season}-${w.week}">${w.season} Week ${w.week}</option>`).join("");
   $("week").onchange=loadWeek;$("slate").onchange=()=>{S.dg=+$("slate").value;
