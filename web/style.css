@@ -33,7 +33,7 @@ tbody tr:hover{background:var(--panel2)}
 .inj.Out,.inj.IR,.inj.Doubtful{background:var(--bad);color:#fff}
 .inj.warn{background:var(--warn);color:#000}
 .out{color:var(--bad);font-weight:700}
-.st{font-size:10px;color:var(--mut);margin-left:3px}.st.on{font-weight:700;color:var(--fg,inherit)}
+.st{font-size:10px;font-weight:700;color:var(--warn);margin-left:3px}.st.on{color:var(--good)}
 .proj{font-weight:700;color:#fff}
 .mut{color:var(--mut)}
 .mkt{display:inline-block;width:46px;height:7px;background:var(--line);border-radius:4px;vertical-align:middle;overflow:hidden}
