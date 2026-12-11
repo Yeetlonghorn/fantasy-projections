@@ -243,7 +243,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     if not ids and not frozen:
         return None
 
-    rates = nba_rates.player_rates(con, game_day, settings["season_weights"], ids)
+    rates = nba_rates.player_rates(con, game_day, settings, ids)
     recent = _season_recent(con, game_day, settings["recent_games"], prop_ids)
     implied_pts = {}
     for gid, d in nba_team.day_implied(con, game_day).items():

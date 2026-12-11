@@ -127,8 +127,9 @@ def test_bos_cannot_reach_target_is_flagged_and_capped(client, nba):
 
 
 def test_prop_players_keep_market_minutes_and_fill_players_move(client, nba, monkeypatch):
-    from fp.model import nba_rates
-    monkeypatch.setattr(nba_rates, "PRIOR_MINUTES", 0.0)   # his own rate, so implied = 36 by hand
+    from fp import nba_db
+    own = {"half_life": None, "season_decay": 0.5, "shrinkage": 0.0}   # own rate: implied = 36 by hand
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "rate_params", {s: own for s in nba_db.STATS})
     _seed(nba)
     _, rows, _ = _get(client)
     s1 = dict(rows["S1"])
@@ -238,8 +239,9 @@ def test_fill_points_move_toward_team_implied_points(client, nba):
 
 
 def test_combo_only_player_is_fill_and_combo_minutes_reported(client, nba, monkeypatch):
-    from fp.model import nba_rates
-    monkeypatch.setattr(nba_rates, "PRIOR_MINUTES", 0.0)   # his own rates, so the hand number holds
+    from fp import nba_db
+    own = {"half_life": None, "season_decay": 0.5, "shrinkage": 0.0}   # own rates: hand number holds
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "rate_params", {s: own for s in nba_db.STATS})
     _seed(nba, extra_props=[("N1", "pts_reb", 22.5), ("S1", "pts_reb", 33.5)])
     _, rows, _ = _get(client)
     assert rows["N1"]["minutes_source"] == "fill" and rows["N1"]["implied_minutes"] is None

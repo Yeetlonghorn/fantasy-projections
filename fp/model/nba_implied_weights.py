@@ -126,7 +126,7 @@ def build_rows(con, days: List[str], settings: Optional[dict] = None) -> dict:
         dnp += sum(1 for p in means if p not in played)
         if not ids:
             continue
-        rates = nba_rates.player_rates(con, day, settings["season_weights"], ids)
+        rates = nba_rates.player_rates(con, day, settings, ids)
         recent = _season_recent(con, day, settings["recent_games"], ids)
         d = len(days_used)
         used = False
@@ -303,7 +303,7 @@ def tune(con, today: str, now: Optional[dt.datetime] = None, limit: int = NEW_DA
     results["days_waiting"] = len([d for d in days if d not in set(r[0] for r in con.execute(
         "SELECT game_day FROM prop_means_days"))])
     results["seconds"] = round(time.perf_counter() - t0, 2)
-    params = {"current": current, "season_weights": settings["season_weights"],
+    params = {"current": current, "rate_params": settings.get("rate_params"),
               "recent_games": settings["recent_games"], "min_days": MIN_DAYS, "new_days_cached": new}
     con.execute("INSERT OR REPLACE INTO backtest_tuning (kind, tuned_at, params, results) VALUES (?,?,?,?)",
                 (KIND, tuned_at, json.dumps(params), json.dumps(results)))

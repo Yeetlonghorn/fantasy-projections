@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover
 from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
-VERSION = 20  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 21  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}
@@ -155,11 +155,11 @@ def _nba_box_scores(con, game_day: str) -> int:
         nba_espn.match_espn_players(con)  # players loaded this refresh may match older unmatched rows
 
 
-NBA_TUNING_EVERY_H = 20  # rates-only season-weight tuning on box-score history (#14): at most once a day
+NBA_TUNING_EVERY_H = 20  # per-stat rate settings fitted on box-score history (#14, ADR 0016): at most once a day
 
 
 def _nba_tuning(con) -> str:
-    """Re-run the rates-only tuning when the latest is older than NBA_TUNING_EVERY_H hours (evidence only)."""
+    """Re-run the per-minute rate fit when the latest is older than NBA_TUNING_EVERY_H hours (evidence only)."""
     from fp.model import nba_tuning
     last = nba_tuning.latest(con).get("tuned_at")
     if last:

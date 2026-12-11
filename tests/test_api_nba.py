@@ -331,38 +331,93 @@ def test_players_for_a_game_day_have_team_opp_and_recent_minutes(client, dbs):
     assert client.get("/api/nba/players", params={"game_day": "Dec 10"}).status_code == 400
 
 
-def test_rates_mix_seasons_by_weight_and_rookies_get_position_average(client, dbs):
+def _rate_params(client, **per_stat):
+    """PUT rate_params: every stat gets `all`, then per-stat overrides."""
+    base = per_stat.pop("all")
+    rp = {s: dict(base) for s in _STAT_COLS}
+    for s, v in per_stat.items():
+        rp[s] = v
+    r = client.put("/api/nba/settings", json={"rate_params": rp})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_rates_weigh_games_by_recency_and_season_per_stat_and_rookies_get_position_average(client, dbs):
     _history(dbs[1])
+    _rate_params(client, all={"half_life": 1, "season_decay": 0.5, "shrinkage": 0},
+                 reb={"half_life": None, "season_decay": 0.0, "shrinkage": 0})
     _, by = _rows(client)
     a = by["A"]
     assert a["rate_source"] == "history"
-    # (1*(15+5) + .5*20) / (1*(30+20) + .5*40); the 2023 season is outside the 4-season window.
-    assert a["rates"]["pts"] == pytest.approx(30 / 70)
-    assert a["rates"]["reb"] == pytest.approx((1 * 4 + .5 * 4) / 70)
+    # pts, half-life 1 game, decay .5: 12-01 (20 min, 5) x1, 11-20 (30, 15) x.5, 2026 (40, 20) x .25 x .5;
+    # preseason, the DNP and the same-day game are ignored; 2023 is outside the 4-season window.
+    assert a["rates"]["pts"] == pytest.approx((5 + 7.5 + 2.5) / (20 + 15 + 5))
+    # reb, no recency, this season only: (3 + 1) / (30 + 20)
+    assert a["rates"]["reb"] == pytest.approx(4 / 50)
     assert set(a["rates"]) == set(_STAT_COLS)
     assert a["history_minutes"] == 90
     assert by["C"]["rates"]["reb"] == pytest.approx(12 / 25)
-    # Rookie PG: pooled rate of PGs with history (only A here).
+    # Rookie PG: pooled rate of PGs with history (only A here), season-weighted without recency.
     assert by["B"]["rate_source"] == "position"
-    assert by["B"]["rates"]["pts"] == pytest.approx(30 / 70)
+    assert by["B"]["rates"]["pts"] == pytest.approx((20 + .5 * 20) / (50 + .5 * 40))
+    assert by["B"]["rates"]["reb"] == pytest.approx(4 / 50)
     assert by["B"]["history_minutes"] == 0
 
 
-def test_season_weights_and_recent_games_are_settings(client, dbs):
+def test_shrinkage_pulls_a_rate_toward_the_position_pool(client, dbs):
+    _history(dbs[1])
+    from fp import nba_db
+    con = nba_db.connect(dbs[1])
+    con.execute("INSERT INTO players (player_id, full_name, search_name, position, team) VALUES ('E','Eps','eps','PG','NYK')")
+    con.execute("INSERT INTO box_scores (game_id, espn_player_id, player_id, name, team, starter, played, minutes, pts, "
+                "reb, ast, fg3m, stl, blk, tov) VALUES ('2026-12-01_NYK_BOS','5','E','x','NYK',0,1,10,10,0,0,0,0,0,0)")
+    con.commit()
+    con.close()
+    _rate_params(client, all={"half_life": None, "season_decay": 0.0, "shrinkage": 40})
+    _, by = _rows(client)
+    pool = (20 + 10) / (50 + 10)          # PGs this season: A 20 pts / 50 min, E 10 / 10
+    assert by["E"]["rates"]["pts"] == pytest.approx((10 + 40 * pool) / (10 + 40))
+    assert by["A"]["rates"]["pts"] == pytest.approx((20 + 40 * pool) / (50 + 40))
+
+
+def test_rate_params_and_recent_games_are_settings(client, dbs):
+    from fp import nba_db
     _history(dbs[1])
     s = client.get("/api/nba/settings").json()
-    assert s == {"season_weights": [1.0, 0.5, 0.25, 0.125], "recent_games": 5}
-    r = client.put("/api/nba/settings", json={"season_weights": [1, 0, 0, 0], "recent_games": 2})
-    assert r.status_code == 200 and r.json() == {"season_weights": [1.0, 0.0, 0.0, 0.0], "recent_games": 2}
+    assert s == {"rate_params": nba_db.DEFAULT_RATE_PARAMS, "recent_games": 5}
+    one = {"half_life": None, "season_decay": 0.0, "shrinkage": 0.0}
+    r = client.put("/api/nba/settings", json={"rate_params": {"pts": one}, "recent_games": 2})
+    assert r.status_code == 200
+    got = r.json()
+    assert got["recent_games"] == 2 and got["rate_params"]["pts"] == one
+    assert got["rate_params"]["reb"] == nba_db.DEFAULT_RATE_PARAMS["reb"]      # other stats kept
     _, by = _rows(client)
     assert by["A"]["rates"]["pts"] == pytest.approx(20 / 50)
     assert by["A"]["minutes"] == pytest.approx((30 + 20) / 2) and by["A"]["minutes_games"] == 2
     # Partial update keeps the other setting; bad values are refused.
-    assert client.put("/api/nba/settings", json={"recent_games": 3}).json()["season_weights"] == [1.0, 0.0, 0.0, 0.0]
-    for bad in ({"season_weights": [0, 0]}, {"season_weights": [1, -1]}, {"season_weights": []},
-                {"season_weights": [1] * 7}, {"recent_games": 0}, {"recent_games": 83}):
+    assert client.put("/api/nba/settings", json={"recent_games": 3}).json()["rate_params"]["pts"] == one
+    for bad in ({"rate_params": {"pts": {"half_life": 0, "season_decay": .5, "shrinkage": 1}}},
+                {"rate_params": {"pts": {"half_life": 5, "season_decay": 1.5, "shrinkage": 1}}},
+                {"rate_params": {"pts": {"half_life": 5, "season_decay": .5, "shrinkage": -1}}},
+                {"rate_params": {"pts": {"half_life": 5, "season_decay": .5}}},
+                {"rate_params": {"dunks": one}}, {"recent_games": 0}, {"recent_games": 83}):
         assert client.put("/api/nba/settings", json=bad).status_code in (400, 422), bad
-    assert client.get("/api/nba/settings").json()["recent_games"] == 3
+    s = client.get("/api/nba/settings").json()
+    assert s["recent_games"] == 3 and s["rate_params"]["pts"] == one
+
+
+def test_settings_with_season_weights_are_rated_the_old_way(dbs):
+    """Projection runs stored before ADR 0016 carry season_weights: one list for every stat, no recency,
+    shrinkage 150 (a rerun must reproduce them)."""
+    from fp import nba_db
+    from fp.model import nba_rates
+    _history(dbs[1])
+    con = nba_db.connect(dbs[1])
+    r = nba_rates.player_rates(con, "2026-12-10", {"season_weights": [1.0, 0.5, 0.25, 0.125]}, ["A"])["A"]
+    con.close()
+    # A is the only PG with history, so the pool is his own rate and shrinkage leaves it: (20 + .5*20) / (50 + .5*40)
+    assert r["rates"]["pts"] == pytest.approx(30 / 70)
+    assert r["rates"]["reb"] == pytest.approx((4 + .5 * 4) / 70)
 
 
 def test_players_before_any_history_have_no_rates(client, dbs):

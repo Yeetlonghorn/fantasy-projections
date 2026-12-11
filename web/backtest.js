@@ -133,7 +133,7 @@
     extras();
   }
 
-  // ---- other settings re-run (compare) and season weights (tuning) ----
+  // ---- other settings re-run (compare) and per-minute rate fit (tuning) ----
   const sgz = v => num(v) && Math.abs(v) < 0.05 ? "0.0" : sg(v);
   const sgb = v => num(v) && Math.abs(v) < 0.05 ? "0.0" : sg(v);
   const sg2 = v => num(v) ? (v > 0 ? "+" : v < 0 ? "-" : "") + Math.abs(v).toFixed(2) : "-";
@@ -153,9 +153,9 @@
     get("/api/nba/backtest/compare").then(d => renderCompare(c, d)).catch(() => {
       c.innerHTML = '<h2>Other settings, re-run</h2><div class="msg">Could not load the re-runs (server older or offline).</div>';
     });
-    const t = section("tuning", "Season weights on past box scores");
+    const t = section("tuning", "Per-minute rates on past box scores");
     get("/api/nba/backtest/tuning").then(d => renderTuning(t, d)).catch(() => {
-      t.innerHTML = '<h2>Season weights on past box scores</h2><div class="msg">Could not load the season weights (server older or offline).</div>';
+      t.innerHTML = '<h2>Per-minute rates on past box scores</h2><div class="msg">Could not load the rate fit (server older or offline).</div>';
     });
     const iw = section("iweights", "Implied-minutes stat weights on past props");
     get("/api/nba/backtest/implied-weights").then(d => renderImpliedWeights(iw, d)).catch(() => {
@@ -234,28 +234,46 @@
     });
   }
   function renderTuning(el, d) {
-    let h = '<h2>Season weights on past box scores</h2>';
+    const title = '<h2>Per-minute rates on past box scores</h2>';
     const r = d && d.results;
-    if (!d || !d.tuned_at || !r) { el.innerHTML = h + '<div class="msg">Not run yet. It runs once a day with the NBA refresh.</div>'; return; }
+    if (!d || !d.tuned_at || !r || !r.setups) { el.innerHTML = title + '<div class="msg">Not run yet. It runs once a day with the NBA refresh.</div>'; return; }
+    let h = title;
     let when = d.tuned_at;
-    const dt = new Date(String(d.tuned_at).indexOf("T") < 0 && String(d.tuned_at).indexOf("Z") < 0 ? String(d.tuned_at).replace(" ", "T") + "Z" : d.tuned_at);
+    const dt = new Date(d.tuned_at);
     if (!isNaN(dt)) when = dt.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    h += '<p class="mut">Updated ' + esc(when) + ' &middot; ' + dash(r.rows) + ' player-games over ' + dash(r.days) + ' game days</p>';
+    h += '<p class="explain">Each player\'s stats predicted as his per-minute rate times the minutes he actually played, rates from games before that day only. ' +
+      'Each season is scored by settings fitted on the other seasons. Lower error is better. The site\'s settings never change on their own.</p>';
+    h += '<p class="mut">Updated ' + esc(when) + ' &middot; ' + dash(r.rows) + ' player-games over ' + dash(r.days) + ' game days (seasons ' + esc((r.seasons || []).join(", ")) + ')</p>';
     if (r.recommendation) h += '<p><b>' + esc(r.recommendation) + '</b></p>';
-    const cands = (r.candidates || []).slice().sort((a, b) => (num(a.dk_mae) ? a.dk_mae : 1e9) - (num(b.dk_mae) ? b.dk_mae : 1e9));
-    const wt = w => Array.isArray(w) ? w.map(x => num(x) ? String(+Number(x).toFixed(2)).replace(/^0\./, ".") : "-").join(" / ") : "-";
-    const dv = (c, k) => c.deviance && num(c.deviance[k]) ? f2(c.deviance[k]) : "-";
-    const body = (showAll) => cands.map((c, i) => {
-      if (!showAll && i >= 8 && !c.current) return "";
-      const p = c.paired || {};
-      const dd = num(p.diff) && Math.abs(p.diff) < 0.1 ? 3 : 2;
-      const sgd = v => (v > 0 ? "+" : v < 0 ? "-" : "") + Math.abs(v).toFixed(dd);
-      const vsc = c.current ? "-" : (num(p.diff) ? sgd(p.diff) + (num(p.se) ? " &plusmn; " + Number(p.se).toFixed(dd) : "") : "-");
-      return '<tr' + (c.name === r.best_mae ? ' class="best"' : "") + '><td class="l">' + wt(c.weights) + (c.current ? " (current)" : "") + '</td><td>' + f2(c.dk_mae) +
-        '</td><td class="' + (c.current ? "" : dcls(p.diff)) + '">' + vsc + '</td><td>' + dv(c, "pts") + '</td><td>' + dv(c, "reb") + '</td><td>' + dv(c, "ast") + '</td></tr>';
-    }).join("");
-    h += '<div class="scroll"><table id="tune"><thead><tr><th class="l">Weights</th><th>DK error</th><th>vs current</th><th>Points deviance</th><th>Rebounds deviance</th><th>Assists deviance</th></tr></thead><tbody id="tunebody"></tbody></table></div>';
-    if (cands.length > 9) h += '<p><a href="#" id="tuneall" class="small">Show all ' + cands.length + '</a></p>';
+    const sgn = (v, d) => !num(v) ? "-" : Math.abs(v) < 0.5 * Math.pow(10, -d) ? (0).toFixed(d) : (v > 0 ? "+" : "-") + Math.abs(v).toFixed(d);
+    const sg3 = v => sgn(v, 3);
+    const tiny = v => num(v) && Math.abs(v) < 0.0005 ? 0 : v;
+    const seasons = (r.seasons || []).map(String);
+    h += '<div class="scroll"><table id="tune"><thead><tr><th class="l">Setup</th><th>DK error</th><th>vs site</th>' +
+      seasons.map(s => '<th>' + esc(s) + '</th>').join("") + '<th>Best in resamples</th></tr></thead><tbody>';
+    r.setups.forEach(x => {
+      const p = x.paired || {};
+      const vs = x.name === "current" ? "-" : sg3(p.diff) + (num(p.se) ? " &plusmn; " + Number(p.se).toFixed(3) : "");
+      h += '<tr' + (x.name === "per_stat_recency" ? ' class="best"' : "") + '><td class="l">' + esc(x.label) + '</td><td>' + (num(x.dk_mae) ? Number(x.dk_mae).toFixed(3) : "-") +
+        '</td><td class="' + (x.name === "current" ? "" : dcls(tiny(p.diff))) + '">' + vs + '</td>' +
+        seasons.map(s => { const b = (x.by_season || {})[s] || {}; return '<td class="' + (x.name === "current" ? "" : dcls(tiny(b.diff))) + '">' + (x.name === "current" ? "-" : sg3(b.diff)) + '</td>'; }).join("") +
+        '<td>' + (num(x.bootstrap_best) ? Math.round(100 * x.bootstrap_best) + "%" : "-") + '</td></tr>';
+    });
+    h += '</tbody></table></div>';
+    h += '<p class="mut small">Season columns: change in DK error vs the site\'s settings in that season. Best in resamples: share of ' + dash(r.bootstrap) + ' random resamples of players where the setup had the lowest error.</p>';
+    const hl = v => v == null ? "none" : String(+Number(v).toFixed(0)) + " g";
+    const pv = p => p ? hl(p.half_life) + " / " + String(+Number(p.season_decay).toFixed(2)) + " / " + String(+Number(p.shrinkage).toFixed(0)) : "-";
+    const ps = r.per_stat || [];
+    if (ps.length) {
+      h += '<table id="tunestat" class="subt"><caption>Per stat: recency half-life (games) / season decay / shrinkage (minutes)</caption><thead><tr><th class="l">Stat</th><th>Site</th><th>Fitted</th><th>Deviance, fitted vs site</th></tr></thead><tbody>';
+      ps.forEach(x => {
+        const z = num(x.diff) && num(x.se) && x.se > 0 ? " (z " + (x.diff / x.se).toFixed(1) + ")" : "";
+        const same = pv(x.current) === pv(x.fitted);
+        h += '<tr><td class="l">' + (STAT_LABEL[x.stat] || esc(x.stat)) + '</td><td>' + pv(x.current) + '</td><td' + (same ? "" : ' class="best"') + '>' + pv(x.fitted) +
+          '</td><td class="' + dcls(x.diff) + '">' + (num(x.diff) ? sgn(x.diff, 4) + esc(z) : "-") + '</td></tr>';
+      });
+      h += '</tbody></table>';
+    }
     const rn = r.recent_n || [];
     if (rn.length) {
       h += '<table id="recent" class="subt"><caption>' + esc(r.recent_label || "Minutes by recent games averaged") + '</caption><thead><tr><th>Games averaged</th><th>Minutes error</th><th>Rows</th></tr></thead><tbody>';
@@ -264,11 +282,6 @@
     }
     if ((r.caveats || []).length) h += '<ul class="mut small">' + r.caveats.map(x => '<li>' + esc(x) + '</li>').join("") + '</ul>';
     el.innerHTML = h;
-    let all = false;
-    const draw = () => { document.getElementById("tunebody").innerHTML = body(all); };
-    draw();
-    const a = document.getElementById("tuneall");
-    if (a) a.onclick = e => { e.preventDefault(); all = !all; a.textContent = all ? "Show fewer" : "Show all " + cands.length; draw(); };
   }
   init();
 })();

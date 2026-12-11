@@ -429,18 +429,31 @@ def season_of(game_day: str) -> int:
     return y + 1 if m >= 8 else y
 
 
-# Provisional defaults (BLOCKED on the Owner in #5; to be tuned by backtest in #14).
-#   season_weights[k] = weight of the season k years before the game day's season (0 = this season).
-#   recent_games      = games played averaged for the Minutes column (recent minutes).
+# rate_params (ADR 0016): per stat, how per-minute rates weigh box-score history (fp.model.nba_rates). A past game
+#   counts 0.5 ** (games he has played since / half_life) x season_decay ** (seasons back), over this season and
+#   the 3 before; the rate is pulled toward his position's average by `shrinkage` weighted minutes. half_life None =
+#   no recency. Defaults fitted on 2024-25 to 2026-27 box scores, each season scored by a fit on the other two
+#   (fp.model.nba_tuning re-runs that fit daily as evidence). Replaced `season_weights` (one list for every stat,
+#   no recency, shrinkage 150); settings that still carry season_weights (older projection runs) are rated that way.
+#   recent_games = games played averaged for the Minutes column (recent minutes).
+DEFAULT_RATE_PARAMS: Dict[str, Dict[str, Any]] = {
+    "pts": {"half_life": 17.0, "season_decay": 0.5, "shrinkage": 25.0},
+    "reb": {"half_life": 34.0, "season_decay": 0.5, "shrinkage": 50.0},
+    "ast": {"half_life": 17.0, "season_decay": 0.4, "shrinkage": 50.0},
+    "fg3m": {"half_life": 34.0, "season_decay": 0.5, "shrinkage": 25.0},
+    "stl": {"half_life": 46.0, "season_decay": 0.8, "shrinkage": 250.0},
+    "blk": {"half_life": 46.0, "season_decay": 0.8, "shrinkage": 150.0},
+    "tov": {"half_life": 34.0, "season_decay": 0.5, "shrinkage": 100.0},
+}
 DEFAULT_SETTINGS: Dict[str, Any] = {
-    "season_weights": [1.0, 0.5, 0.25, 0.125],
+    "rate_params": DEFAULT_RATE_PARAMS,
     "recent_games": 5,
 }
 
 
 def get_settings(con: sqlite3.Connection) -> Dict[str, Any]:
     """DEFAULT_SETTINGS overlaid with the stored values."""
-    out = dict(DEFAULT_SETTINGS)
+    out = json.loads(json.dumps(DEFAULT_SETTINGS))      # deep copy: rate_params is nested
     for k, v in con.execute("SELECT key, value FROM settings"):
         if k in out:
             out[k] = json.loads(v)
