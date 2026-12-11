@@ -13,7 +13,7 @@ const STATS={QB:["pass_yds","pass_tds","pass_int","rush_yds"],RB:["rush_att","ru
 const LBL={pass_yds:"Pass Yds",pass_tds:"Pass TD",pass_int:"INT",rush_att:"Rush Att",rush_yds:"Rush Yds",rush_tds:"Rush TD",rec:"Rec",rec_yds:"Rec Yds",rec_tds:"Rec TD",fg_made:"FG",fg_made_0_39:"0-39",fg_made_40_49:"40-49",fg_made_50p:"50+",xp_made:"XP",tackles:"Tackles"};
 
 function head(){
-  const cols=[["rank","Rank","l"],["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["proj","Proj"],["p10","Floor"],["p90","Ceiling"]];
+  const cols=[["rank","Rank","l"],["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["proj","Proj","pl"],["p10","Floor"],["p90","Ceiling"]];
   STATS[st.pos].forEach(s=>cols.push(["s_"+s,LBL[s]]));
   if(st.scoring==="dk")cols.push(["salary","Salary"],["value","Value"]);
   if(!NO_MKT.includes(st.pos))cols.push(["market_share","Market share"]);
@@ -39,7 +39,7 @@ function render(){
     const ms=r.market_share==null?"–":Math.round(r.market_share*100)+"%";
     const dk=st.scoring==="dk"?`<td>${r.salary?"$"+r.salary.toLocaleString():""}</td><td>${r.value?r.value.toFixed(2):""}</td>`:"";
     return `<tr><td class="l mut">${r.rank} <small>${r.pos_rank||""}</small></td><td class="l"><span class="pos ${r.position==="DEF"?"DST":r.position}">${esc(r.position)}</span> ${esc(r.name)}${inj}</td>
-    <td class="l">${esc(r.team)}</td><td class="l mut">${esc(r.opp)}</td><td class="proj">${f1(r.proj)}${r.frozen_run_id!=null?' <span class="lock" title="Frozen at kickoff">🔒</span>':""}</td><td class="mut">${f1(r.p10)}</td><td class="mut">${f1(r.p90)}</td>${stats}${dk}${NO_MKT.includes(st.pos)?"":`<td>${ms}</td>`}</tr>`}).join("");
+    <td class="l">${esc(r.team)}</td><td class="l mut">${esc(r.opp)}</td><td class="proj pl">${f1(r.proj)}${r.frozen_run_id!=null?'<span class="lock" title="Frozen at kickoff">🔒</span>':""}</td><td class="mut">${f1(r.p10)}</td><td class="mut">${f1(r.p90)}</td>${stats}${dk}${NO_MKT.includes(st.pos)?"":`<td>${ms}</td>`}</tr>`}).join("");
   $("msg").textContent=st.rows.length?(rows.length?"":"No matches."):"No projections for this week yet.";
   $("info").textContent=st.run?`run #${st.run} · ${rows.length} players`:"";
 }
