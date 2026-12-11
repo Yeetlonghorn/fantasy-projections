@@ -16,7 +16,7 @@ function head(){
   const cols=[["rank","Rank","l"],["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["proj","Proj","pl"],["p10","Floor"],["p90","Ceiling"]];
   STATS[st.pos].forEach(s=>cols.push(["s_"+s,LBL[s]]));
   if(st.scoring==="dk")cols.push(["salary","Salary"],["value","Value"]);
-  if(!NO_MKT.includes(st.pos))cols.push(["market_share","Market share"]);
+  if(!NO_MKT.includes(st.pos))cols.push(["market_share","Market"]);
   st.cols=cols;
   $("thead").innerHTML="<tr>"+cols.map(([k,l,c])=>`<th data-k="${k}" class="${c||""} ${st.sort===k?"on":""}">${l}${st.sort===k?(st.dir>0?" ▲":" ▼"):""}</th>`).join("")+"</tr>";
   document.querySelectorAll("th").forEach(th=>th.onclick=()=>{const k=th.dataset.k;
@@ -82,7 +82,7 @@ async function initNba(){
   const dk=$("nbadk"),ss=$("nbaslate"),LSK=d=>"fp.nbaSlate."+d;
   const errT=async r=>{try{const j=await r.json();return j.detail||r.status}catch(e){return r.status}};
   const STATS=["pts","reb","ast","fg3m","stl","blk","tov"];
-  const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["status","Status","l"],["minutes","Minutes","r"],["pts","PTS","r"],["reb","REB","r"],["ast","AST","r"],["fg3m","3PM","r"],["stl","STL","r"],["blk","BLK","r"],["tov","TOV","r"],["mean","DK points","r"],["p10","Floor","r"],["p50","Median","r"],["p90","Ceiling","r"],["salary","Salary","r"],["value","Value","r"],["market_share","Market share","r"]];
+  const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["status","Status","l"],["minutes","Minutes","r"],["pts","PTS","r"],["reb","REB","r"],["ast","AST","r"],["fg3m","3PM","r"],["stl","STL","r"],["blk","BLK","r"],["tov","TOV","r"],["mean","DK points","r"],["p10","Floor","r"],["p50","Median","r"],["p90","Ceiling","r"],["salary","Salary","r"],["value","Value","r"],["market_share","Market","r"]];
   const STL={OUT:"OUT",DOUBT:"Doubtful",QUES:"Questionable",PROB:"Probable"};
   const isOut=r=>r.minutes_source==="out"||r.status==="OUT";
   // red S: the team's RotoWire lineup is posted (some teammate has a starter tag) and this player is not in it; not shown for OUT
