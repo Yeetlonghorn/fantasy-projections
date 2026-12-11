@@ -31,7 +31,7 @@ For a player with props, his projected minutes are his implied minutes (capped a
 _Avoid_: market minutes (that's the team's sum of them)
 
 **Per-minute rate**:
-A player's NBA stat per minute played from box-score history before the game day, mixing seasons by the *season weights* (settings), pulled toward his position's average rate by 150 minutes' worth (a thin history leans on the position, a veteran barely moves); a player with no history gets his position's average rate.
+A player's NBA stat per minute played from box-score history before the game day. Each stat has its own *rate settings* (ADR 0016): recent games count more (a half-life in games), older seasons less (season decay), and the rate is pulled toward his position's average by some minutes' worth (shrinkage: a thin history leans on the position, a veteran barely moves). A player with no history gets his position's average rate.
 
 **Recent minutes**:
 The average minutes of a player's last few NBA games played (setting, default 5); the table's Minutes column until implied minutes arrive. Shown for players with props, but not part of their projected minutes.
@@ -137,8 +137,9 @@ Each finished game day scored against its box scores, using only the projections
 **Re-run (NBA backtest variant)**:
 A past game day projected again from what the site had before each tip (kept props and lines, each player's team, status and position as the run saw them, the run's settings) with one setting changed, never shown on the Rankings page. 'rerun' = the same settings: it must equal 'live' (the reproduction check). Other variants are compared player by player with 'rerun', not with 'live'. A game whose odds were updated after the last run before tip, or a run that lacked box scores stored later, is *not reproducible* and left out.
 
-**Season-weight tuning (NBA)**:
-Season weights tried on past box scores alone: each player-game's stats predicted as per-minute rate × the minutes he actually played, rates from games before that day only. Evidence for the Owner; it never changes the settings.
+**Rate fit (NBA)**:
+Per-stat rate settings fitted on past box scores alone: each player-game's stats predicted as per-minute rate × the minutes he actually played, rates from games before that day only, each season scored by settings fitted on the other seasons. Evidence for the Owner; it never changes the settings.
+_Avoid_: season-weight tuning (the single season-weight list it replaced)
 
 **Skill (vs DK average)**:
 1 − our DK-points error ÷ the error of DraftKings' own average points on the same players. Above 0 = better than that naive baseline.

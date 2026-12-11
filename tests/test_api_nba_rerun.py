@@ -252,28 +252,28 @@ def _prior_season_history(path):
     con.close()
 
 
-def _setup_flat(nba):
+def _setup_before(nba):
     _seed(nba, tip1=TIP1)
     _prior_season_history(nba)
     _run(nba, at(12))
     _finish(nba)
     _score_live(nba)
-    _score(nba, ["rerun", "season_flat"])
+    _score(nba, ["rerun", "rates_before"])
 
 
 def test_different_settings_change_the_numbers_and_compare_pairs_only_shared_players(client, nba):
-    _setup_flat(nba)
+    _setup_before(nba)
     _, rer = _rows(client, "rerun")
-    _, flat = _rows(client, "season_flat")
+    _, flat = _rows(client, "rates_before")
     assert flat["S1"]["proj_dk"] != rer["S1"]["proj_dk"] and flat["S1"]["proj_minutes"] != rer["S1"]["proj_minutes"]
     assert flat["B1"]["proj_dk"] != rer["B1"]["proj_dk"]
-    # break the pairing by hand: N6 has no flat row, M2 is unresolved in the flat run
-    _edit(nba, "DELETE FROM backtest_rows WHERE variant='season_flat' AND player_id='N6'")
-    _edit(nba, "UPDATE backtest_rows SET resolved='unresolved' WHERE variant='season_flat' AND player_id='M2'")
+    # break the pairing by hand: N6 has no rates_before row, M2 is unresolved in that run
+    _edit(nba, "DELETE FROM backtest_rows WHERE variant='rates_before' AND player_id='N6'")
+    _edit(nba, "UPDATE backtest_rows SET resolved='unresolved' WHERE variant='rates_before' AND player_id='M2'")
     _, rer = _rows(client, "rerun")
-    _, flat = _rows(client, "season_flat")
+    _, flat = _rows(client, "rates_before")
     # shared population: 18 rostered - X1 (OUT, 0 projected, did not play) - N6 - M2 = 15 players
-    # shared population: the 18 rostered players minus N6 (no flat row) and M2 (unresolved) = 16. X1 is not OUT
+    # shared population: the 18 rostered players minus N6 (no rates_before row) and M2 (unresolved) = 16. X1 is not OUT
     # here (no lineup row): projected, did not play, actual 0; everybody else scored ACT_DK.
     shared = sorted(p for p in rer if p not in ("N6", "M2"))
     assert len(shared) == 16
@@ -281,10 +281,10 @@ def test_different_settings_change_the_numbers_and_compare_pairs_only_shared_pla
     mae_rer = sum(abs(rer[p]["proj_dk"] - act[p]) for p in shared) / 16
     mae_flat = sum(abs(flat[p]["proj_dk"] - act[p]) for p in shared) / 16
     c = _compare(client)
-    v = {x["variant"]: x for x in c["variants"]}["season_flat"]
-    assert [x["variant"] for x in c["variants"]] == ["points_only", "season_this", "season_flat"]
-    assert v["label"] == "Season weights 1/1/1/1 (all seasons equal)"
-    assert v["settings_override"] == {"season_weights": [1.0, 1.0, 1.0, 1.0]} and v["options"] == {}
+    v = {x["variant"]: x for x in c["variants"]}["rates_before"]
+    assert [x["variant"] for x in c["variants"]] == ["points_only", "rates_before"]
+    assert v["label"].startswith("Rates as before Dec 11, 2026")
+    assert v["settings_override"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]} and v["options"] == {}
     p = v["paired"]
     assert p["n"] == 16
     assert p["dk_mae_base"] == pytest.approx(mae_rer, abs=1e-3)
@@ -298,11 +298,11 @@ def test_different_settings_change_the_numbers_and_compare_pairs_only_shared_pla
 
 
 def test_compare_is_unproven_with_one_day_and_has_no_band(client, nba):
-    _setup_flat(nba)
+    _setup_before(nba)
     c = _compare(client)
     assert c["proven_days"] == 10
     for v in c["variants"]:
-        if v["variant"] == "season_flat":
+        if v["variant"] == "rates_before":
             assert v["label_proven"] == "Not proven yet: 1 of 10 game days" and v["paired"]["diff_band"] is None
         else:
             assert v["days_scored"] == 0 and v["paired"]["n"] == 0     # not scored: nothing to compare
@@ -310,10 +310,10 @@ def test_compare_is_unproven_with_one_day_and_has_no_band(client, nba):
                                  "total_mismatch": 0}
 
 
-def test_season_this_label_says_history_minutes_still_count_all_seasons():
+def test_variants_include_the_rates_before_adr_0016():
     from fp.model import nba_backtest
-    assert list(nba_backtest.VARIANTS) == ["live", "rerun", "points_only", "season_this", "season_flat"]
-    assert nba_backtest.VARIANTS["season_this"]["label"].endswith("(note: history minutes still count all seasons)")
+    assert list(nba_backtest.VARIANTS) == ["live", "rerun", "points_only", "rates_before"]
+    assert nba_backtest.VARIANTS["rates_before"]["settings"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]}
 
 
 def test_unknown_variant_is_a_400(client, nba):
@@ -328,7 +328,7 @@ def test_a_game_whose_props_were_refetched_after_the_run_is_not_reproducible(cli
     _edit(nba, "UPDATE props SET fetched_at='2026-12-10T12:30:00+00:00' WHERE game_id=? AND player_id='S1'", (GAME,))
     _finish(nba)
     _score_live(nba)
-    _score(nba, ["rerun", "season_flat"])
+    _score(nba, ["rerun", "rates_before"])
     live_d, live = _rows(client, "live")
     re_d, rer = _rows(client, "rerun")
     assert "S1" in live and "S1" not in rer and "B1" not in rer        # the whole game is left out
@@ -441,6 +441,6 @@ def test_variants_use_the_base_dk_that_live_kept(client, nba):
     _finish(nba)
     _score_live(nba)
     _edit(nba, "DELETE FROM dk_salaries")      # DK's page is gone later: only live's kept value is left
-    _score(nba, ["rerun", "season_flat"])
-    for v in ("live", "rerun", "season_flat"):
+    _score(nba, ["rerun", "rates_before"])
+    for v in ("live", "rerun", "rates_before"):
         assert _rows(client, v)[1]["S1"]["base_dk"] == 41.5, v

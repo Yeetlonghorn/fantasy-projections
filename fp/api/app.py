@@ -469,7 +469,7 @@ def nba_players(game_day: str):
                FROM players p JOIN games g ON g.game_day = ? AND p.team IN (g.home_team, g.away_team)
                ORDER BY p.full_name""", (game_day,))]
         ids = [r["player_id"] for r in rows]
-        rates = nba_rates.player_rates(con, game_day, cfg["season_weights"], ids)
+        rates = nba_rates.player_rates(con, game_day, cfg, ids)
         recent = nba_rates.recent_minutes(con, game_day, cfg["recent_games"], ids)
         st = nba_status.day_status(con, game_day)
         pulled = nba_status.pulled_props(con, game_day)
@@ -485,9 +485,17 @@ def nba_players(game_day: str):
         con.close()
 
 
+class NbaRateParam(BaseModel):
+    """One stat's per-minute rate settings (ADR 0016): half_life in games played (None = no recency), season_decay
+    per season back, shrinkage in minutes of position average."""
+    half_life: Optional[float] = Field(None, gt=0, le=1000)
+    season_decay: float = Field(..., ge=0, le=1)
+    shrinkage: float = Field(..., ge=0, le=10000)
+
+
 class NbaSettings(BaseModel):
-    """Partial update of NBA settings; omitted keys keep their stored value."""
-    season_weights: Optional[List[float]] = Field(None, min_length=1, max_length=6)
+    """Partial update of NBA settings; omitted keys (and, in rate_params, omitted stats) keep their stored value."""
+    rate_params: Optional[Dict[str, NbaRateParam]] = None
     recent_games: Optional[int] = Field(None, ge=1, le=82)
 
 
@@ -554,11 +562,18 @@ def nba_backtest_implied_weights():
 @app.put("/api/nba/settings")
 def nba_save_settings(body: NbaSettings):
     vals = {k: v for k, v in body.model_dump().items() if v is not None}
-    w = vals.get("season_weights")
-    if w is not None and (any(x < 0 for x in w) or not any(x > 0 for x in w)):
-        raise HTTPException(400, "season_weights must be >= 0 with at least one above 0")
+    rp = vals.get("rate_params")
+    if rp is not None:
+        bad = sorted(set(rp) - set(nba_db.STATS))
+        if bad:
+            raise HTTPException(400, "rate_params: unknown stat(s) %s; stats are %s" % (", ".join(bad),
+                                                                                     ", ".join(nba_db.STATS)))
     con = nba_db.connect()
     try:
+        if rp is not None:
+            merged = nba_db.get_settings(con)["rate_params"]
+            merged.update(rp)
+            vals["rate_params"] = merged
         return nba_db.save_settings(con, vals)
     finally:
         con.close()

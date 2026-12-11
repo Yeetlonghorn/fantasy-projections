@@ -35,11 +35,9 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
     ("rerun", {"label": "Re-run, same settings (check: should equal live)", "settings": {}, "options": {}}),
     ("points_only", {"label": "Minutes implied by the points prop only", "settings": {},
                      "options": {"implied_weights": {"pts": 1.0}}}),
-    ("season_this", {"label": "Season weights 1/0/0/0 (this season only) "
-                              "(note: history minutes still count all seasons)",
-                     "settings": {"season_weights": [1.0, 0, 0, 0]}, "options": {}}),
-    ("season_flat", {"label": "Season weights 1/1/1/1 (all seasons equal)",
-                     "settings": {"season_weights": [1.0, 1.0, 1.0, 1.0]}, "options": {}}),
+    ("rates_before", {"label": "Rates as before Dec 11, 2026 (seasons 1/.5/.25/.125 for every stat, no recency, "
+                               "shrinkage 150)",
+                      "settings": {"season_weights": [1.0, 0.5, 0.25, 0.125]}, "options": {}}),
 ])
 
 

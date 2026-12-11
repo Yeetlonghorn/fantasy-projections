@@ -1,9 +1,15 @@
-"""NBA #14 part B: rates-only season-weight tuning on box-score history. Evidence only: never writes settings.
+"""NBA #14 part B: per-stat per-minute rate settings fitted on box-score history (ADR 0016). Evidence only: never
+writes settings.
 
-Rates are the same season-weighted per-minute rates as fp/model/nba_rates.py (player, else primary-position pool,
-else league pool), evaluated for every played player-game of the evaluation seasons with the ACTUAL minutes, using
-only games strictly before the game day. One walk over the game days keeps cumulative per-player-season sums;
-every candidate weight vector then costs only array arithmetic.
+Every played player-game of the evaluation seasons is predicted as rate x his ACTUAL minutes, rates built exactly
+as fp.model.nba_rates builds them (per stat: recency half-life, season decay, shrinkage toward the position pool)
+from games strictly before the day. One walk over the game days keeps, per recency factor, decayed sums per
+(player, season); every grid point then costs only array arithmetic.
+
+Fitting is leave-one-season-out: each evaluation season is predicted by settings picked (lowest Poisson deviance,
+per stat) on the other seasons, so every scored row is out of sample. Setups compared: the site's settings, the
+pre-ADR-0016 settings, one shared setting with and without recency, and per-stat settings with and without recency.
+'fitted' is the per-stat + recency pick on all seasons: the suggested settings.
 """
 from __future__ import annotations
 
@@ -11,32 +17,47 @@ import argparse
 import datetime as dt
 import json
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
 from fp import nba_db, nba_markets
 from fp.model import nba_rates
 
-KIND = "season_weights"
+KIND = "rate_params"
 EVAL_SEASONS = (2025, 2026, 2027)
 RECENT_N = (3, 5, 7, 10, 15)
-NSEA = 4
-NSTAT = len(nba_db.STATS)
-SOURCES = ("history", "position", "league")
-GAMES_BUCKETS = (("0-9", 0, 9), ("10-29", 10, 29), ("30+", 30, 10 ** 9))
-MINUTES_BUCKETS = (("<15", 0.0, 15.0), ("15-30", 15.0, 30.0), ("30+", 30.0, 1e9))
+NSEA = nba_rates.NSEA
+STATS = list(nba_db.STATS)
+NSTAT = len(STATS)
+HALF_LIVES: List[Optional[float]] = [None, 7.0, 10.0, 14.0, 17.0, 20.0, 25.0, 34.0, 46.0, 69.0, 138.0]
+DECAYS = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+SHRINKAGES = [0.0, 25.0, 50.0, 75.0, 100.0, 150.0, 250.0, 400.0, 600.0, 1000.0, 1500.0]
+PREVIOUS = {"half_life": None, "season_decay": 0.5, "shrinkage": nba_rates.LEGACY_SHRINKAGE}  # before ADR 0016
+BOOTSTRAP = 500
+SETUPS = [
+    ("current", "The site's settings"),
+    ("previous", "Before Dec 11, 2026: seasons 1/.5/.25/.125, no recency, shrinkage 150, every stat"),
+    ("shared", "One setting for every stat, no recency"),
+    ("shared_recency", "One setting for every stat, with recency"),
+    ("per_stat", "Per stat, no recency"),
+    ("per_stat_recency", "Per stat, with recency"),
+]
 RECENT_LABEL = ("recent minutes as shown for players with props (no longer blended into their minutes); the no-props "
                 "fill uses each player's minutes in the team's last 10 games / the games he played (at least 5)")
 CAVEATS = [
-    "Rates only, using actual minutes: not the whole projection.",
+    "Rates only, using actual minutes: not the whole projection (minutes implied by props also use these rates).",
+    "Each season is scored by settings fitted on the other seasons, later ones included: the settings are fitted, "
+    "but every prediction uses only games before its day.",
+    "The site's settings since Dec 11, 2026 were fitted on these same seasons, so its row is in sample: judge the "
+    "method by the per-stat + recency row, which is out of sample.",
     "Only players on current rosters are matched (about a third of 2023-24 rows are not), so pools and "
     "evaluation lean to players who stayed in the league.",
     "Positions are today's.",
-    "2024-25 has one prior season only: weights 3 and 4 do not matter there.",
     "No DD/TD bonus: not comparable with the daily backtest's DK numbers.",
 ]
-_DK = np.array([nba_markets.DK_SCORING[s] for s in nba_db.STATS])
+_DK = np.array([nba_markets.DK_SCORING[s] for s in STATS])
+_SOURCES = ("history", "position", "league")
 
 
 def latest(con) -> dict:
@@ -47,15 +68,9 @@ def latest(con) -> dict:
     return {"tuned_at": row[0], "params": json.loads(row[1]), "results": json.loads(row[2])}
 
 
-def _primary_position(pos: Optional[str]) -> Optional[str]:
-    if not pos:
-        return None
-    return pos.split("/")[0].strip() or None
-
-
 def _load(con, before: Optional[str] = None):
     types = ",".join(str(int(t)) for t in nba_db.COUNTED_SEASON_TYPES)
-    cols = ", ".join("COALESCE(b.%s, 0)" % s for s in nba_db.STATS)
+    cols = ", ".join("COALESCE(b.%s, 0)" % s for s in STATS)
     sql = ("SELECT g.game_day, g.season, b.player_id, b.minutes, " + cols + " FROM box_scores b "
            "JOIN games g ON g.game_id = b.game_id WHERE b.played = 1 AND b.minutes > 0 "
            "AND b.player_id IS NOT NULL AND g.season IS NOT NULL AND g.season_type IN (" + types + ")")
@@ -67,25 +82,39 @@ def _load(con, before: Optional[str] = None):
     return con.execute(sql, args).fetchall()
 
 
-class _State:
-    """Cumulative minutes + stats per (player, season) over the days added so far."""
+def _uniq(xs):
+    out = []
+    for x in xs:
+        if not any((x is None and y is None) or (x is not None and y is not None and abs(x - y) < 1e-9)
+                   for y in out):
+            out.append(x)
+    return out
 
-    def __init__(self, con, rows, extra_seasons=()):
-        positions = {r[0]: _primary_position(r[1]) for r in con.execute("SELECT player_id, position FROM players")}
-        pids = sorted(set(positions) | {r[2] for r in rows})
-        self.pid_ix = {p: i for i, p in enumerate(pids)}
-        self.pids = pids
+
+class _Walk:
+    """Decayed cumulative minutes + stats per (recency factor, player, season) over the days added so far."""
+
+    def __init__(self, con, rows, half_lives, decays, extra_seasons=()):
+        positions = {r[0]: nba_rates._primary_position(r[1])
+                     for r in con.execute("SELECT player_id, position FROM players")}
+        self.pids = sorted(set(positions) | {r[2] for r in rows})
+        self.pid_ix = {p: i for i, p in enumerate(self.pids)}
+        self.half_lives = list(half_lives)
+        self.lam = np.array([nba_rates.lam_of(h) for h in self.half_lives])
+        self.decays = list(decays)
+        self.sw = np.array([nba_rates.season_weights_of(d) for d in self.decays])   # [D, NSEA]
         seasons = [r[1] for r in rows] + list(extra_seasons) + list(EVAL_SEASONS)
         self.lo = min(seasons) - NSEA
-        self.hi = max(seasons) + NSEA
-        n = self.hi - self.lo + 1
-        self.cum = np.zeros((len(pids), n, 1 + NSTAT))
-        self.games = np.zeros((len(pids), n), dtype=np.int64)
+        n = max(seasons) + NSEA - self.lo + 1
+        self.one = [i for i, h in enumerate(self.half_lives) if nba_rates.lam_of(h) == 1.0][0]
+        self.S = np.zeros((len(self.lam), len(self.pids), n, 1 + NSTAT))
+        self.games = np.zeros((len(self.pids), n), dtype=np.int64)
         plist = sorted({p for p in positions.values() if p})
-        self.onehot = np.zeros((len(pids), max(1, len(plist))))
-        for pid, pos in positions.items():
-            if pos:
-                self.onehot[self.pid_ix[pid], plist.index(pos)] = 1.0
+        self.posix = np.array([plist.index(positions[p]) if positions.get(p) else -1 for p in self.pids],
+                              dtype=int)
+        self.onehot = np.zeros((len(self.pids), max(1, len(plist))))
+        has = self.posix >= 0
+        self.onehot[np.where(has)[0], self.posix[has]] = 1.0
 
     def add(self, rows) -> None:
         if not rows:
@@ -93,74 +122,100 @@ class _State:
         p = np.array([self.pid_ix[r[2]] for r in rows])
         s = np.array([r[1] for r in rows]) - self.lo
         v = np.array([[r[3]] + list(r[4:]) for r in rows], dtype=float)
-        np.add.at(self.cum, (p, s), v)
+        self.S[:, p] *= self.lam[:, None, None, None]          # one game more for every player who played
+        for li in range(len(self.lam)):
+            np.add.at(self.S[li], (p, s), v)
         np.add.at(self.games, (p, s), 1)
 
-    def window(self, season: int):
-        """[players, NSEA, 1+NSTAT]: cumulative sums by season offset k = 0..3."""
+    def day(self, season: int, pix: np.ndarray):
+        """For players pix on a day of `season`: W [n, L, NSEA, 1+NSTAT] own decayed sums by season back, and
+        PRIOR [n, D, NSTAT] pooled rate per decay (position, else league; NaN none) with SRC [n, D] (1 position,
+        2 league, -1 none), the same rules as nba_rates.player_rates."""
         idx = season - self.lo - np.arange(NSEA)
-        return self.cum[:, idx, :]
-
-    def rates(self, season: int, weights: np.ndarray):
-        """weights [C, NSEA] -> rates [C, players, NSTAT] (NaN when none) and source codes [C, players]
-        (0 history, 1 position, 2 league, -1 none), the same rules as nba_rates.player_rates."""
-        a = self.window(season)
-        w = np.einsum("pkj,ck->cpj", a, weights)                       # weighted [C, P, 1+NSTAT]
-        has = w[:, :, 0] > 0
-        pool_pos = np.einsum("cp,pq,cpj->cqj", has.astype(float), self.onehot, w)
-        pool_lg = np.einsum("cp,cpj->cj", has.astype(float), w)
+        W = self.S[:, pix][:, :, idx, :].transpose(1, 0, 2, 3)
+        A = self.S[self.one][:, idx, :]                                  # season sums, no recency [P, NSEA, 1+S]
+        w = np.einsum("pkj,dk->dpj", A, self.sw)                        # [D, P, 1+S]
+        pool = np.einsum("pq,dpj->dqj", self.onehot, w)                  # [D, Q, 1+S]
+        lg = w.sum(axis=1)                                               # [D, 1+S]
+        q = self.posix[pix]
         with np.errstate(divide="ignore", invalid="ignore"):
-            own = w[:, :, 1:] / w[:, :, :1]
-            pos_rate = pool_pos[:, :, 1:] / pool_pos[:, :, :1]
-            lg_rate = pool_lg[:, 1:] / pool_lg[:, :1]
-        posix = self.onehot.argmax(axis=1)
-        has_pos = self.onehot.sum(axis=1) > 0
-        pos_min = pool_pos[:, :, 0][:, posix]                           # [C, P]
-        use_pos = has_pos[None, :] & (pos_min > 0)
-        use_lg = pool_lg[:, 0] > 0                                      # [C]
-        prior = np.where(use_pos[:, :, None], pos_rate[:, posix, :],
-                         np.where(use_lg[:, None, None], lg_rate[:, None, :], np.nan))   # pooled rate [C, P, S]
-        k = nba_rates.PRIOR_MINUTES
-        with np.errstate(divide="ignore", invalid="ignore"):
-            shrunk = np.where(np.isnan(prior), own, (w[:, :, 1:] + k * np.nan_to_num(prior)) / (w[:, :, :1] + k))
-        rate = np.where(has[:, :, None], shrunk, prior)
-        src = np.where(has, 0, np.where(use_pos, 1, np.where(use_lg[:, None], 2, -1)))
-        return rate, src
+            pos_rate = pool[:, np.maximum(q, 0), 1:] / pool[:, np.maximum(q, 0), :1]   # [D, n, S]
+            lg_rate = lg[:, 1:] / lg[:, :1]                                             # [D, S]
+        use_pos = (q >= 0)[None, :] & (pool[:, np.maximum(q, 0), 0] > 0)                 # [D, n]
+        use_lg = lg[:, 0] > 0                                                            # [D]
+        prior = np.where(use_pos[:, :, None], pos_rate,
+                         np.where(use_lg[:, None, None], lg_rate[:, None, :], np.nan))
+        src = np.where(use_pos, 1, np.where(use_lg[:, None], 2, -1))
+        return W, prior.transpose(1, 0, 2), src.T
 
 
-def rates_on(con, day: str, weights: List[float]) -> Dict[str, dict]:
-    """Rates per player on a game day from the tuning walk: {pid: {"rates": {stat: x}|None, "rate_source"}}."""
+def _rate(W, prior, sw, k):
+    """Rates [n, NSTAT] of one (recency already chosen in W [n, NSEA, 1+S]) season-weight vector and shrinkage."""
+    w = np.einsum("nkj,k->nj", W, sw)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        shrunk = (w[:, 1:] + k * prior) / (w[:, :1] + k)
+    return np.where(w[:, :1] > 0, shrunk, prior)
+
+
+def _grids(params: Dict[str, Dict[str, Any]]):
+    hls = _uniq(HALF_LIVES + [p.get("half_life") for p in params.values()] + [PREVIOUS["half_life"]])
+    decs = _uniq(DECAYS + [float(p["season_decay"]) for p in params.values()] + [PREVIOUS["season_decay"]])
+    ks = _uniq(SHRINKAGES + [float(p["shrinkage"]) for p in params.values()] + [PREVIOUS["shrinkage"]])
+    return hls, decs, ks
+
+
+def _index(hls, decs, ks, p) -> Tuple[int, int, int]:
+    hi = [i for i, h in enumerate(hls) if nba_rates.lam_of(h) == nba_rates.lam_of(p.get("half_life"))][0]
+    di = [i for i, d in enumerate(decs) if abs(d - float(p["season_decay"])) < 1e-9][0]
+    ki = [i for i, k in enumerate(ks) if abs(k - float(p["shrinkage"])) < 1e-9][0]
+    return hi, di, ki
+
+
+def rates_on(con, day: str, settings: Dict[str, Any]) -> Dict[str, dict]:
+    """Rates per player on a game day from the tuning walk (for checking it against nba_rates.player_rates):
+    {pid: {"rates": {stat: x}|None, "rate_source"}}. rate_params settings only."""
+    params = settings["rate_params"]
+    hls, decs, ks = _grids(params)
     rows = _load(con, before=day)
-    st = _State(con, rows, extra_seasons=(nba_db.season_of(day),))
-    st.add(rows)
-    rate, src = st.rates(nba_db.season_of(day), np.array([weights], dtype=float))
+    season = nba_db.season_of(day)
+    st = _Walk(con, rows, hls, decs, extra_seasons=(season,))
+    _walk_days(rows, lambda chunk: st.add(chunk))
+    pix = np.arange(len(st.pids))
+    W, prior, src = st.day(season, pix)
+    rate = np.zeros((len(pix), NSTAT))
+    own = np.zeros((len(pix), NSTAT), dtype=bool)
+    psrc = np.zeros((len(pix), NSTAT), dtype=int)
+    for j, s in enumerate(STATS):
+        hi, di, ki = _index(hls, decs, ks, params[s])
+        rate[:, j] = _rate(W[:, hi], prior[:, di], st.sw[di], ks[ki])[:, j]
+        own[:, j] = np.einsum("nk,k->n", W[:, hi, :, 0], st.sw[di]) > 0
+        psrc[:, j] = src[:, di]
     out: Dict[str, dict] = {}
     for pid, i in st.pid_ix.items():
-        code = int(src[0, i])
+        if own[i].any():
+            code = 0
+        elif (psrc[i] == 1).any():
+            code = 1
+        elif (psrc[i] == 2).any():
+            code = 2
+        else:
+            code = -1
         if code < 0:
             out[pid] = {"rates": None, "rate_source": None}
         else:
-            out[pid] = {"rates": {s: float(rate[0, i, j]) for j, s in enumerate(nba_db.STATS)},
-                        "rate_source": SOURCES[code]}
+            out[pid] = {"rates": {s: (None if np.isnan(rate[i, j]) else float(rate[i, j]))
+                                  for j, s in enumerate(STATS)}, "rate_source": _SOURCES[code]}
     return out
 
 
-def _candidates(current: List[float]) -> List[dict]:
-    out = []
-    for i in range(21):
-        d = round(i * 0.05, 2)
-        out.append({"name": "decay %.2f" % d, "decay": d, "weights": [float(d ** k) for k in range(NSEA)]})
-    out.append({"name": "check 1/.75/.5/.25", "decay": None, "weights": [1.0, 0.75, 0.5, 0.25]})
-    out.append({"name": "check 1/.5/0/0", "decay": None, "weights": [1.0, 0.5, 0.0, 0.0]})
-    cur = [float(w) for w in current]
-    hit = [c for c in out if np.allclose(c["weights"], cur, rtol=0, atol=1e-9)]
-    if hit:
-        hit[0]["current"] = True
-    else:
-        out.append({"name": "current", "decay": None, "weights": cur, "current": True})
-    for c in out:
-        c.setdefault("current", False)
-    return out
+def _walk_days(rows, fn) -> None:
+    i, n = 0, len(rows)
+    while i < n:
+        j = i
+        while j < n and rows[j][0] == rows[i][0]:
+            j += 1
+        fn(rows[i:j])
+        i = j
 
 
 def _poisson_dev(y, mu):
@@ -170,181 +225,194 @@ def _poisson_dev(y, mu):
     return 2.0 * t
 
 
-def _evaluate(con, rows, current: List[float]) -> dict:
-    st = _State(con, rows)
-    cands = _candidates(current)
-    weights = np.array([c["weights"] for c in cands], dtype=float)
-    ncand = len(cands)
-    # per eval row collections
-    meta: List[tuple] = []                       # (day_ix, season, pid_ix, games_before, minutes)
-    errs, devs, srcs = [], [], []
+def _paired(abs_a, abs_b, pid):
+    """Mean of abs_a - abs_b and its player-clustered standard error."""
+    d = abs_a - abs_b
+    if len(d) == 0:
+        return {"diff": None, "se": None}
+    mu = float(d.mean())
+    se = float(np.sqrt(((np.bincount(pid, weights=d) - np.bincount(pid) * mu) ** 2).sum()) / len(d))
+    return {"diff": mu, "se": se}
+
+
+def _as_params(hls, decs, ks, choice) -> Dict[str, Any]:
+    hi, di, ki = choice
+    return {"half_life": hls[hi], "season_decay": decs[di], "shrinkage": ks[ki]}
+
+
+def tune(con, now: Optional[dt.datetime] = None) -> dict:
+    """Fit per-stat rate settings on box-score history (leave one season out), store one backtest_tuning row,
+    return it."""
+    t0 = time.perf_counter()
+    now = now or dt.datetime.now(dt.timezone.utc)
+    tuned_at = now.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    current = nba_db.get_settings(con)["rate_params"]
+    hls, decs, ks = _grids(current)
+    rows = _load(con)
+    st = _Walk(con, rows, hls, decs)
+
+    Ws, Ps, mins_l, act_l, sea_l, pid_l, day_l, games_l = [], [], [], [], [], [], [], []
     recent: Dict[Tuple[int, int], List[float]] = {}
-    rec_abs = {n: [] for n in RECENT_N}          # absolute minutes errors, rows with >= 1 game this season
-    day_no = 0
-    i = 0
-    total = len(rows)
-    while i < total:
-        j = i
-        day = rows[i][0]
-        while j < total and rows[j][0] == day:
-            j += 1
-        chunk = rows[i:j]
+    rec_abs: Dict[int, List[float]] = {n: [] for n in RECENT_N}
+    day_no = [0]
+
+    def step(chunk):
         season = chunk[0][1]
+        pix = np.array([st.pid_ix[r[2]] for r in chunk])
         if season in EVAL_SEASONS:
-            rate, src = st.rates(season, weights)
-            pix = np.array([st.pid_ix[r[2]] for r in chunk])
-            mins = np.array([r[3] for r in chunk], dtype=float)
-            act = np.array([list(r[4:]) for r in chunk], dtype=float)
-            pred = rate[:, pix, :] * mins[None, :, None]               # [C, n, NSTAT]
-            errs.append(pred @ _DK - (act @ _DK)[None, :])
-            devs.append(np.stack([_poisson_dev(act[None, :, k], pred[:, :, k]) for k in range(3)], axis=2))
-            srcs.append(src[:, pix])
-            gb = st.games[pix, season - st.lo]
-            for r, p, g in zip(chunk, pix, gb):
-                meta.append((day_no, season, int(p), int(g), r[3]))
+            W, prior, _src = st.day(season, pix)
+            Ws.append(W.astype(np.float32))
+            Ps.append(prior)
+            mins_l.append(np.array([r[3] for r in chunk], dtype=float))
+            act_l.append(np.array([list(r[4:]) for r in chunk], dtype=float))
+            sea_l.append(np.full(len(chunk), season))
+            pid_l.append(pix)
+            day_l.append(np.full(len(chunk), day_no[0]))
+            games_l.append(st.games[pix, season - st.lo].copy())
+            for r, p in zip(chunk, pix):
                 lst = recent.get((int(p), season))
                 if lst:
                     for n in RECENT_N:
                         last = lst[-n:]
                         rec_abs[n].append(abs(sum(last) / len(last) - r[3]))
-            day_no += 1
-        for r in chunk:
-            recent.setdefault((st.pid_ix[r[2]], r[1]), []).append(r[3])
+            day_no[0] += 1
+        for r, p in zip(chunk, pix):
+            recent.setdefault((int(p), r[1]), []).append(r[3])
         st.add(chunk)
-        i = j
-    return {"st": st, "cands": cands, "meta": meta, "errs": errs, "devs": devs, "srcs": srcs, "rec_abs": rec_abs}
 
+    _walk_days(rows, step)
+    recent_n = [{"n": n, "minutes_mae": (sum(rec_abs[n]) / len(rec_abs[n])) if rec_abs[n] else None,
+                 "rows": len(rec_abs[n])} for n in RECENT_N]
+    base = {"tuned_at": tuned_at, "params": {"current": current, "half_lives": hls, "season_decays": decs,
+                                             "shrinkages": ks, "eval_seasons": list(EVAL_SEASONS),
+                                             "recent_n": list(RECENT_N)}}
+    results: Dict[str, Any] = {"recent_n": recent_n, "recent_label": RECENT_LABEL, "caveats": list(CAVEATS),
+                               "current": current, "stats": STATS}
+    if not Ws:
+        results.update({"rows": 0, "rows_unpriced": 0, "days": 0, "seasons": [], "setups": [], "per_stat": [],
+                        "fitted": None, "recommendation": "No box scores to fit on yet.",
+                        "seconds": round(time.perf_counter() - t0, 2)})
+        return _store(con, base, results)
 
-def _block(err, mins, dev=None):
-    """Metrics of err [C, n] (pred - act DK points)."""
-    if err.shape[1] == 0:
-        return None
-    out = {"n": int(err.shape[1]), "dk_mae": np.abs(err).mean(axis=1), "dk_rmse": np.sqrt((err ** 2).mean(axis=1)),
-           "dk_bias": err.mean(axis=1)}
-    if dev is not None:
-        out["dev"] = (dev * mins[None, :, None]).sum(axis=1) / mins.sum()      # [C, 3]
-    return out
+    W = np.concatenate(Ws)
+    prior = np.concatenate(Ps)
+    mins = np.concatenate(mins_l)
+    act = np.concatenate(act_l)
+    sea = np.concatenate(sea_l)
+    pid = np.concatenate(pid_l)
+    days = np.concatenate(day_l)
+    ok = ~np.isnan(prior).any(axis=(1, 2))      # rows every grid point can price: the same rows for all
+    W, prior, mins, act, sea, pid, days = W[ok], prior[ok], mins[ok], act[ok], sea[ok], pid[ok], days[ok]
+    seasons = sorted(set(int(s) for s in sea))
 
+    # deviance sums per season over the grid [H, D, K, S]
+    dev = {s: np.zeros((len(hls), len(decs), len(ks), NSTAT)) for s in seasons}
+    smask = {s: sea == s for s in seasons}
+    for hi in range(len(hls)):
+        Wh = W[:, hi].astype(float)
+        for di in range(len(decs)):
+            for ki, k in enumerate(ks):
+                d = _poisson_dev(act, _rate(Wh, prior[:, di], st.sw[di], k) * mins[:, None])
+                for s in seasons:
+                    dev[s][hi, di, ki] = d[smask[s]].sum(axis=0)
+    cnt = {s: int(smask[s].sum()) for s in seasons}
+    no_rec = [i for i, h in enumerate(hls) if nba_rates.lam_of(h) == 1.0][0]
+    cur_ch = [_index(hls, decs, ks, current[s]) for s in STATS]
+    prev_ch = [_index(hls, decs, ks, PREVIOUS)] * NSTAT
 
-def _paired(abs_err, pid, cur):
-    """Per candidate: mean abs-error difference vs current and its player-clustered standard error."""
-    out = []
-    n = abs_err.shape[1]
-    for c in range(abs_err.shape[0]):
-        if n == 0:
-            out.append({"diff": None, "se": None})
-            continue
-        diff = abs_err[c] - abs_err[cur]
-        mean = diff.mean()
-        sg = np.bincount(pid, weights=diff)
-        ng = np.bincount(pid)
-        se = float(np.sqrt(((sg - ng * mean) ** 2).sum()) / n)
-        out.append({"diff": float(mean), "se": se})
-    return out
+    def pick(g) -> Dict[str, List[Tuple[int, int, int]]]:
+        """Setups' choices per stat from mean deviance g [H, D, K, S]."""
+        gw = (g * np.abs(_DK)).sum(axis=-1)
+        sh = tuple(np.unravel_index(np.argmin(gw[no_rec]), gw[no_rec].shape))
+        shr = tuple(int(x) for x in np.unravel_index(np.argmin(gw), gw.shape))
+        ps = [(no_rec,) + tuple(int(x) for x in np.unravel_index(np.argmin(g[no_rec, :, :, j]),
+                                                                  g[no_rec, :, :, j].shape)) for j in range(NSTAT)]
+        psr = [tuple(int(x) for x in np.unravel_index(np.argmin(g[..., j]), g[..., j].shape)) for j in range(NSTAT)]
+        return {"current": cur_ch, "previous": prev_ch, "shared": [(no_rec, int(sh[0]), int(sh[1]))] * NSTAT,
+                "shared_recency": [shr] * NSTAT, "per_stat": ps, "per_stat_recency": psr}
 
+    def predict(choice, rows_ix):
+        out = np.zeros((len(rows_ix), NSTAT))
+        for j, (hi, di, ki) in enumerate(choice):
+            out[:, j] = _rate(W[rows_ix, hi].astype(float), prior[rows_ix, di], st.sw[di], ks[ki])[:, j]
+        return out * mins[rows_ix, None]
 
-def tune(con, now: Optional[dt.datetime] = None) -> dict:
-    """Score every candidate season-weight vector on box-score history, store one backtest_tuning row, return it."""
-    t0 = time.perf_counter()
-    now = now or dt.datetime.now(dt.timezone.utc)
-    tuned_at = now.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rows = _load(con)
-    ev = _evaluate(con, rows, nba_db.get_settings(con)["season_weights"])
-    cands = ev["cands"]
-    ncand = len(cands)
-    cur = [i for i, c in enumerate(cands) if c["current"]][0]
-    if ev["meta"]:
-        meta = np.array([m[:4] for m in ev["meta"]])
-        mins = np.array([m[4] for m in ev["meta"]], dtype=float)
-        err = np.concatenate(ev["errs"], axis=1)
-        dev = np.concatenate(ev["devs"], axis=1)
-        src = np.concatenate(ev["srcs"], axis=1)
+    oos = {name: np.zeros((len(mins), NSTAT)) for name, _ in SETUPS}
+    folds: Dict[str, Dict[str, Any]] = {name: {} for name, _ in SETUPS}
+    for s in seasons:
+        others = [x for x in seasons if x != s] or [s]          # one season only: in sample
+        g = sum(dev[x] for x in others) / sum(cnt[x] for x in others)
+        rix = np.where(smask[s])[0]
+        for name, ch in pick(g).items():
+            oos[name][rix] = predict(ch, rix)
+            folds[name][str(s)] = {STATS[j]: _as_params(hls, decs, ks, c) for j, c in enumerate(ch)}
+    g_all = sum(dev.values()) / sum(cnt.values())
+    fitted_ch = pick(g_all)["per_stat_recency"]
+    fitted = {STATS[j]: _as_params(hls, decs, ks, c) for j, c in enumerate(fitted_ch)}
+
+    act_dk = act @ _DK
+    err = {name: oos[name] @ _DK - act_dk for name in oos}
+    ae = {name: np.abs(e) for name, e in err.items()}
+    up = np.unique(pid)
+    remap = np.searchsorted(up, pid)
+    n_p = np.bincount(remap)
+    sums = {name: np.bincount(remap, weights=ae[name]) for name in ae}
+    rng = np.random.default_rng(0)
+    wins = {name: 0 for name in ae}
+    for _ in range(BOOTSTRAP):
+        w = np.bincount(rng.integers(0, len(up), len(up)), minlength=len(up))
+        m = {name: (sums[name] * w).sum() / (n_p * w).sum() for name in ae}
+        wins[min(m, key=m.get)] += 1
+    setups = []
+    for name, label in SETUPS:
+        by = {}
+        for s in seasons:
+            mk = smask[s]
+            by[str(s)] = {"n": int(mk.sum()), "dk_mae": float(ae[name][mk].mean()),
+                          **_paired(ae[name][mk], ae["current"][mk], remap[mk])}
+        setups.append({"name": name, "label": label, "dk_mae": float(ae[name].mean()),
+                       "dk_rmse": float(np.sqrt((err[name] ** 2).mean())), "dk_bias": float(err[name].mean()),
+                       "paired": _paired(ae[name], ae["current"], remap), "by_season": by,
+                       "bootstrap_best": wins[name] / BOOTSTRAP, "folds": folds[name]})
+
+    per_stat = []
+    for j, s in enumerate(STATS):
+        dc = _poisson_dev(act[:, j], oos["current"][:, j])
+        df = _poisson_dev(act[:, j], oos["per_stat_recency"][:, j])
+        p = _paired(df, dc, remap)
+        per_stat.append({"stat": s, "current": current[s], "fitted": fitted[s],
+                         "deviance_current": float(dc.mean()), "deviance_fitted": float(df.mean()),
+                         "diff": p["diff"], "se": p["se"]})
+
+    same = all(_index(hls, decs, ks, fitted[s]) == cur_ch[j] for j, s in enumerate(STATS))
+    best = [x for x in setups if x["name"] == "per_stat_recency"][0]
+    pb = best["paired"]
+    cur_mae = [x for x in setups if x["name"] == "current"][0]["dk_mae"]
+    if same:
+        recommendation = "The site's settings are the fitted ones."
+    elif pb["diff"] is not None and pb["se"] is not None and pb["diff"] < -2 * pb["se"]:
+        recommendation = ("Evidence favours the fitted per-stat settings over the site's: DK error %.3f lower "
+                          "(%.1f%%) out of sample. The settings do not change; the Owner decides."
+                          % (-pb["diff"], 100.0 * -pb["diff"] / cur_mae))
     else:
-        meta = np.zeros((0, 4), dtype=int)
-        mins = np.zeros(0)
-        err = np.zeros((ncand, 0))
-        dev = np.zeros((ncand, 0, 3))
-        src = np.zeros((ncand, 0), dtype=int)
-    ok = (src >= 0).all(axis=0)                  # rows every candidate can price: the same rows for all
-    meta, mins, err, dev, src = meta[ok], mins[ok], err[:, ok], dev[:, ok, :], src[:, ok]
-    day_ix, season, pid, games = meta[:, 0], meta[:, 1], meta[:, 2], meta[:, 3]
-    abs_err = np.abs(err)
-    overall = _block(err, mins, dev)
-    seasons = sorted(set(int(s) for s in season))
+        recommendation = "No clear winner over the site's settings: keep them; the Owner decides."
+    results.update({"rows": int(len(mins)), "rows_unpriced": int(len(ok) - ok.sum()),
+                    "days": int(len(set(int(d) for d in days))), "seasons": seasons, "setups": setups,
+                    "per_stat": per_stat, "fitted": fitted, "fitted_is_current": bool(same),
+                    "recommendation": recommendation, "bootstrap": BOOTSTRAP,
+                    "seconds": round(time.perf_counter() - t0, 2)})
+    return _store(con, base, results)
 
-    def split(mask):
-        b = _block(err[:, mask], mins[mask])
-        return b
 
-    def pack(b, c):
-        if b is None:
-            return None
-        return {"n": b["n"], "dk_mae": float(b["dk_mae"][c]), "dk_rmse": float(b["dk_rmse"][c]),
-                "dk_bias": float(b["dk_bias"][c])}
-
-    season_masks = {str(s): season == s for s in seasons}
-    games_masks = {n: (games >= lo) & (games <= hi) for n, lo, hi in GAMES_BUCKETS}
-    minutes_masks = {n: (mins >= lo) & (mins < hi) for n, lo, hi in MINUTES_BUCKETS}
-    split_b = {}
-    for key, masks in (("by_season", season_masks), ("by_games", games_masks), ("by_minutes", minutes_masks)):
-        split_b[key] = {k: split(m) for k, m in masks.items()}
-    paired = _paired(abs_err, pid, cur)
-    paired_season = {k: _paired(abs_err[:, m], pid[m], cur) for k, m in season_masks.items()}
-
-    out_c = []
-    for c, cd in enumerate(cands):
-        item = {"name": cd["name"], "weights": cd["weights"], "current": cd["current"], "decay": cd["decay"]}
-        if overall is not None:
-            item.update({"dk_mae": float(overall["dk_mae"][c]), "dk_rmse": float(overall["dk_rmse"][c]),
-                         "dk_bias": float(overall["dk_bias"][c]),
-                         "deviance": {s: float(overall["dev"][c, k]) for k, s in enumerate(("pts", "reb", "ast"))}})
-        else:
-            item.update({"dk_mae": None, "dk_rmse": None, "dk_bias": None, "deviance": None})
-        item["paired"] = paired[c]
-        item["paired_by_season"] = {k: v[c] for k, v in paired_season.items()}
-        item["sources"] = {s: int((src[c] == k).sum()) for k, s in enumerate(SOURCES)}
-        for key in ("by_season", "by_games", "by_minutes"):
-            item[key] = {k: pack(b, c) for k, b in split_b[key].items()}
-        out_c.append(item)
-
-    best_mae = best_dev = None
-    agree = False
-    recommendation = "No clear winner: keep the current weights; Owner decides."
-    if overall is not None:
-        bm = int(np.argmin(overall["dk_mae"]))
-        bd = int(np.argmin(overall["dev"].sum(axis=1)))
-        best_mae, best_dev = cands[bm]["name"], cands[bd]["name"]
-        dm, dd = cands[bm]["decay"], cands[bd]["decay"]
-        agree = bm == bd or (dm is not None and dd is not None and abs(dm - dd) <= 0.1 + 1e-9)
-        p = paired[bm]
-        if agree and bm != cur and p["diff"] is not None and p["diff"] < -2 * p["se"]:
-            cur_mae = float(overall["dk_mae"][cur])
-            recommendation = ("Evidence favours %s over current on history (rates only): DK error %.3f lower (%.1f%%). "
-                              "The settings do not change; the Owner decides." % (best_mae, -p["diff"],
-                                                                                 100.0 * -p["diff"] / cur_mae))
-
-    recent_n = []
-    for n in RECENT_N:
-        a = ev["rec_abs"][n]
-        recent_n.append({"n": n, "minutes_mae": (sum(a) / len(a)) if a else None, "rows": len(a)})
-
-    results = {
-        "candidates": out_c, "best_mae": best_mae, "best_deviance": best_dev, "agree": bool(agree),
-        "recommendation": recommendation, "recent_n": recent_n, "recent_label": RECENT_LABEL,
-        "caveats": list(CAVEATS), "rows": int(len(mins)), "rows_unpriced": int(len(ok) - ok.sum()),
-        "days": int(len(set(int(d) for d in day_ix))), "seasons": seasons,
-        "seconds": round(time.perf_counter() - t0, 2),
-    }
-    params = {"candidates": [c["weights"] for c in cands], "current": cands[cur]["weights"],
-              "eval_seasons": list(EVAL_SEASONS), "recent_n": list(RECENT_N)}
+def _store(con, base, results) -> dict:
     con.execute("INSERT OR REPLACE INTO backtest_tuning (kind, tuned_at, params, results) VALUES (?,?,?,?)",
-                (KIND, tuned_at, json.dumps(params), json.dumps(results)))
+                (KIND, base["tuned_at"], json.dumps(base["params"]), json.dumps(results)))
     con.commit()
-    return {"tuned_at": tuned_at, "params": params, "results": results}
+    return {"tuned_at": base["tuned_at"], "params": base["params"], "results": results}
 
 
 def main(argv: Optional[List[str]] = None) -> None:
-    ap = argparse.ArgumentParser(description="Rates-only season-weight tuning on NBA box-score history.")
+    ap = argparse.ArgumentParser(description="Fit per-stat NBA per-minute rate settings on box-score history.")
     ap.add_argument("--db", default=None, help="NBA database path (default: the app's)")
     args = ap.parse_args(argv)
     con = nba_db.connect(args.db) if args.db else nba_db.connect()
@@ -355,19 +423,15 @@ def main(argv: Optional[List[str]] = None) -> None:
     r = out["results"]
     print("tuned_at %s  rows %d  days %d  seasons %s  %.1fs" % (out["tuned_at"], r["rows"], r["days"],
                                                               r["seasons"], r["seconds"]))
-    print("%-20s %7s %7s %7s %8s %8s %8s  %s" % ("candidate", "MAE", "RMSE", "bias", "dev_pts", "dev_reb",
-                                                 "dev_ast", "paired vs current"))
-    for c in r["candidates"]:
-        if c["dk_mae"] is None:
-            continue
-        d = c["deviance"]
-        print("%-20s %7.3f %7.3f %7.3f %8.4f %8.4f %8.4f  %+.4f +- %.4f%s" % (
-            c["name"], c["dk_mae"], c["dk_rmse"], c["dk_bias"], d["pts"], d["reb"], d["ast"],
-            c["paired"]["diff"], c["paired"]["se"], "  (current)" if c["current"] else ""))
-    print("best MAE: %s   best deviance: %s   agree: %s" % (r["best_mae"], r["best_deviance"], r["agree"]))
+    for x in r["setups"]:
+        p = x["paired"]
+        print("%-18s DK MAE %.4f  vs current %+.4f +- %.4f  best in %3.0f%% of resamples" % (
+            x["name"], x["dk_mae"], p["diff"], p["se"], 100 * x["bootstrap_best"]))
+    for x in r["per_stat"]:
+        f = x["fitted"]
+        print("%-5s fitted half-life %-5s decay %.2f shrinkage %-6g  deviance %+.4f +- %.4f" % (
+            x["stat"], f["half_life"], f["season_decay"], f["shrinkage"], x["diff"], x["se"]))
     print(r["recommendation"])
-    print("recent minutes MAE: " + "  ".join("N=%d %.3f (%d rows)" % (x["n"], x["minutes_mae"] or 0, x["rows"])
-                                           for x in r["recent_n"]))
 
 
 if __name__ == "__main__":

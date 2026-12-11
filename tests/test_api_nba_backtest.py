@@ -262,7 +262,7 @@ def test_build_market_run_stores_settings_and_code_version(tmp_path, monkeypatch
     rid = sim._run(tmp_path / "nba.db", sim.at(12))
     r = nba.execute("SELECT settings, code_version FROM projection_runs WHERE run_id=?", (rid,)).fetchone()
     s = json.loads(r["settings"])
-    assert "season_weights" in s and r["settings"] == json.dumps(s, sort_keys=True)
+    assert "rate_params" in s and r["settings"] == json.dumps(s, sort_keys=True)
     assert r["code_version"] == pipeline.VERSION
 
 

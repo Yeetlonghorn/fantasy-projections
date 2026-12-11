@@ -89,7 +89,8 @@ def _con(tmp_path, a_minutes):
 
 def test_thin_history_rates_are_pulled_toward_the_position_rate(tmp_path):
     con = _con(tmp_path, 150)
-    r = nba_rates.player_rates(con, "2026-12-10", [1.0, 0.5, 0.25, 0.125], ["A", "V"])
+    settings = {"rate_params": {s: {"half_life": None, "season_decay": 0.5, "shrinkage": 150.0} for s in nba_rates.nba_db.STATS}}
+    r = nba_rates.player_rates(con, "2026-12-10", settings, ["A", "V"])
     pool = (150 + 5000) / (150 + 10000)
     assert r["A"]["rates"]["pts"] == pytest.approx((150 + 150 * pool) / 300)   # halfway at 150 minutes
     assert r["A"]["rate_source"] == "history"

@@ -1,4 +1,4 @@
-"""NBA #14 part B: rates-only season-weight tuning on box-score history, read through
+"""NBA #14 part B: per-stat rate settings fitted on box-score history (ADR 0016), read through
 GET /api/nba/backtest/tuning over a seeded NBA database (fp.model.nba_tuning)."""
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fp import db
-from fp.model import nba_rates
 
 NOW = dt.datetime(2026, 12, 10, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -89,15 +88,25 @@ def seed_fidelity(con):
     box(con, DAY, "p1", 30, 40, 9, 9)
 
 
-@pytest.mark.parametrize("weights", [[1.0, 0.5, 0.25, 0.125], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
-                                     [1.0, 0.75, 0.5, 0.25], [1.0, 0.5, 0.0, 0.0]])
-def test_rates_used_equal_the_live_player_rates(nba, weights):
+def rp(hl, decay, k, **per_stat):
+    from fp import nba_db
+    out = {s: {"half_life": hl, "season_decay": decay, "shrinkage": k} for s in nba_db.STATS}
+    for s, v in per_stat.items():
+        out[s] = {"half_life": v[0], "season_decay": v[1], "shrinkage": v[2]}
+    return {"rate_params": out}
+
+
+@pytest.mark.parametrize("settings", [
+    rp(None, 0.5, 150.0), rp(None, 0.0, 0.0), rp(1.0, 0.5, 0.0), rp(3.0, 1.0, 40.0),
+    rp(17.0, 0.5, 25.0, reb=(None, 0.0, 300.0), ast=(2.0, 0.9, 0.0), stl=(46.0, 0.8, 250.0)),
+])
+def test_rates_used_equal_the_live_player_rates(nba, settings):
     from fp.model import nba_rates, nba_tuning
     seed_fidelity(nba)
     nba.commit()
     ids = [r[0] for r in nba.execute("SELECT player_id FROM players")]
-    want = nba_rates.player_rates(nba, DAY, weights, ids)
-    got = nba_tuning.rates_on(nba, DAY, weights)
+    want = nba_rates.player_rates(nba, DAY, settings, ids)
+    got = nba_tuning.rates_on(nba, DAY, settings)
     sources = set()
     for pid in ids:
         assert got[pid]["rate_source"] == want[pid]["rate_source"], pid
@@ -107,7 +116,7 @@ def test_rates_used_equal_the_live_player_rates(nba, weights):
         else:
             for s, v in want[pid]["rates"].items():
                 assert got[pid]["rates"][s] == pytest.approx(v, rel=1e-9, abs=1e-12), (pid, s)
-    if weights[0] == 1.0 and weights[1] == 0.5:
+    if settings["rate_params"]["pts"]["season_decay"] == 0.5:
         assert sources == {"history", "position", "league"}
 
 
@@ -125,47 +134,81 @@ def seed_two_players(con):
     box(con, "2024-12-02", "B", 10, 20)
 
 
-def cand(results, name):
-    return [c for c in results["candidates"] if c["name"] == name][0]
+def setup(results, name):
+    return [x for x in results["setups"] if x["name"] == name][0]
 
 
-def test_flat_weights_beat_this_season_only_by_hand_numbers(nba, client, monkeypatch):
-    monkeypatch.setattr(nba_rates, "PRIOR_MINUTES", 0.0)   # hand numbers: unshrunk rates
+# seed_two_players, day 2 with the pre-ADR-0016 rates (no recency, decay .5, shrinkage 150):
+# PG pool (A + B) = (30 + .5 x 30) / (20 + .5 x 20) = 1.5 pts/min.
+# A: (30 + .5 x 10 + 150 x 1.5) / (10 + .5 x 10 + 150) x 10 min = 2600/165 vs 10 -> error 950/165
+# B: (0 + .5 x 20 + 150 x 1.5) / 165 x 10 = 2350/165 vs 20 -> error 950/165
+PREVIOUS_MAE = 950 / 165
+
+
+def test_previous_rates_by_hand_numbers_and_the_shape(nba, client):
     seed_two_players(nba)
     tuned(nba)
-    res = get(client)["results"]
+    out = get(client)
+    res = out["results"]
+    assert out["tuned_at"] == "2026-12-10T12:00:00Z"
+    # day 1 is dropped: this-season-only grid points have no pool yet; day 2 has two rows
     assert res["rows"] == 2 and res["days"] == 1 and res["seasons"] == [2025]
-    # this season only: A 30 pts/10 min -> 30 vs 10 (err 20); B 0 -> 0 vs 20 (err 20)
-    assert cand(res, "decay 0.00")["dk_mae"] == pytest.approx(20.0)
-    # flat: A 40 pts/20 min -> 20 (err 10); B 20/20 -> 10 (err 10); the errors cancel in bias
-    flat = cand(res, "decay 1.00")
-    assert flat["dk_mae"] == pytest.approx(10.0)
-    assert flat["dk_bias"] == pytest.approx(0.0)
-    assert flat["dk_rmse"] == pytest.approx(10.0)
-    # current 0.5: A (30 + 0.5*10)/15 = 7/3 -> 23.33 (err 13.33); B 10/15 -> 6.67 (err 13.33)
-    cur = cand(res, "decay 0.50")
-    assert cur["current"] is True and cur["weights"] == [1.0, 0.5, 0.25, 0.125]
-    assert cur["dk_mae"] == pytest.approx(40.0 / 3)
-    assert res["best_mae"] == "decay 1.00"
-    assert flat["paired"]["diff"] == pytest.approx(10.0 - 40.0 / 3)
-    assert cur["paired"] == {"diff": 0.0, "se": 0.0}
-    assert flat["sources"] == {"history": 2, "position": 0, "league": 0}
-    assert get(client)["tuned_at"] == "2026-12-10T12:00:00Z"
+    assert [x["name"] for x in res["setups"]] == ["current", "previous", "shared", "shared_recency", "per_stat",
+                                                  "per_stat_recency"]
+    prev = setup(res, "previous")
+    assert prev["dk_mae"] == pytest.approx(PREVIOUS_MAE)
+    assert prev["dk_bias"] == pytest.approx(0.0)
+    assert setup(res, "current")["paired"] == {"diff": 0.0, "se": 0.0}
+    assert set(prev["folds"]) == {"2025"} and prev["folds"]["2025"]["pts"] == {
+        "half_life": None, "season_decay": 0.5, "shrinkage": 150.0}
+    assert sum(x["bootstrap_best"] for x in res["setups"]) == pytest.approx(1.0)
+    assert [x["stat"] for x in res["per_stat"]] == ["pts", "reb", "ast", "fg3m", "stl", "blk", "tov"]
+    assert set(res["fitted"]) == set(res["current"]) and res["recommendation"]
+    assert out["params"]["current"] == res["current"]
 
 
-def test_a_game_on_the_evaluated_day_does_not_change_that_days_predictions(nba, client, monkeypatch):
-    monkeypatch.setattr(nba_rates, "PRIOR_MINUTES", 0.0)   # hand numbers: unshrunk rates
+def test_current_is_the_owners_saved_settings(nba, client):
     seed_two_players(nba)
-    player(nba, "C", "PG")
-    box(nba, "2024-12-02", "C", 10, 1000)       # no history: priced from the position pool of earlier days only
+    nba.commit()
+    assert client.put("/api/nba/settings", json=rp(None, 0.5, 150.0)).status_code == 200
+    tuned(nba)
+    res = get(client)
+    cur = setup(res["results"], "current")
+    assert cur["dk_mae"] == pytest.approx(PREVIOUS_MAE)          # the same settings as 'previous'
+    assert res["params"]["current"]["pts"] == {"half_life": None, "season_decay": 0.5, "shrinkage": 150.0}
+
+
+def test_saved_settings_off_the_grid_are_added_to_it(nba, client):
+    seed_two_players(nba)
+    nba.commit()
+    client.put("/api/nba/settings", json=rp(13.0, 0.55, 33.0))
+    tuned(nba)
+    res = get(client)
+    assert 13.0 in res["params"]["half_lives"] and 0.55 in res["params"]["season_decays"]
+    assert 33.0 in res["params"]["shrinkages"]
+    assert setup(res["results"], "current")["folds"]["2025"]["ast"] == {
+        "half_life": 13.0, "season_decay": 0.55, "shrinkage": 33.0}
+
+
+def test_each_season_is_scored_by_settings_fitted_on_the_others(nba, client):
+    """Two evaluation seasons: a stat whose rate only matches the season it is scored on must not be fitted there."""
+    player(nba, "A", "PG")
+    player(nba, "B", "PG")
+    box(nba, "2024-01-10", "A", 10, 10)
+    box(nba, "2024-01-10", "B", 10, 10)
+    for d in ("2024-11-01", "2024-11-02", "2024-11-03"):
+        box(nba, d, "A", 10, 10)
+        box(nba, d, "B", 10, 10)
+    for d in ("2025-11-01", "2025-11-02", "2025-11-03"):
+        box(nba, d, "A", 10, 30)
+        box(nba, d, "B", 10, 0)
     tuned(nba)
     res = get(client)["results"]
-    assert res["rows"] == 3
-    # flat pool before day 2: A+B 40 min, 60 pts -> 1.5 -> 15 vs 1000 (err 985)
-    assert cand(res, "decay 1.00")["dk_mae"] == pytest.approx((10 + 10 + 985) / 3)
-    assert cand(res, "decay 1.00")["sources"] == {"history": 2, "position": 1, "league": 0}
-    # this season only: day-1 pool 30 pts / 20 min -> 15 as well
-    assert cand(res, "decay 0.00")["dk_mae"] == pytest.approx((20 + 20 + 985) / 3)
+    assert res["seasons"] == [2025, 2026]
+    ps = setup(res, "per_stat")["folds"]
+    assert set(ps) == {"2025", "2026"}
+    by = setup(res, "per_stat")["by_season"]
+    assert by["2025"]["n"] + by["2026"]["n"] == res["rows"]
 
 
 def test_recent_minutes_use_this_season_only(nba, client):
@@ -183,26 +226,3 @@ def test_recent_minutes_use_this_season_only(nba, client):
     for n in (3, 5, 7, 10, 15):
         assert by_n[n]["rows"] == 3 and by_n[n]["minutes_mae"] == pytest.approx(10.0)
     assert "no-props fill uses each player's minutes in the team's last 10 games" in res["recent_label"]
-
-
-def test_current_is_the_owners_saved_weights(nba, client):
-    seed_two_players(nba)
-    nba.commit()
-    assert client.put("/api/nba/settings", json={"season_weights": [1, .75, .5, .25]}).status_code == 200
-    tuned(nba)
-    res = get(client)
-    saved = cand(res["results"], "check 1/.75/.5/.25")
-    assert saved["current"] is True and saved["paired"] == {"diff": 0.0, "se": 0.0}
-    assert cand(res["results"], "decay 0.50")["current"] is False
-    assert res["params"]["current"] == [1.0, 0.75, 0.5, 0.25]
-
-
-def test_saved_weights_off_the_grid_are_appended_as_current(nba, client):
-    seed_two_players(nba)
-    nba.commit()
-    client.put("/api/nba/settings", json={"season_weights": [1, .6, .3, .1]})
-    tuned(nba)
-    res = get(client)
-    cur = cand(res["results"], "current")
-    assert cur["current"] is True and cur["weights"] == [1.0, 0.6, 0.3, 0.1]
-    assert [c["current"] for c in res["results"]["candidates"]].count(True) == 1

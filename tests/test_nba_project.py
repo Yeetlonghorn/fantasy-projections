@@ -66,8 +66,9 @@ def test_all_seven_props_is_pure_market(con):
 
 
 def test_pts_only_fills_other_stats(con, monkeypatch):
-    from fp.model import nba_rates
-    monkeypatch.setattr(nba_rates, "PRIOR_MINUTES", 0.0)   # hand rates below
+    from fp import nba_db
+    own = {"half_life": None, "season_decay": 0.5, "shrinkage": 0.0}   # no shrinkage, no recency: hand rates below
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "rate_params", {s: own for s in nba_db.STATS})
     prop(con, "A", "pts", line=18.5)
     pts_mean = nba_props.consensus(con, DAY)[("A", "pts")]["mean"]
     run = nba_project.build_market_run(con, DAY)
