@@ -65,6 +65,8 @@ td input.ex{width:54px;padding:1px 4px}
 .stale{background:#7c2d12;color:#fff;padding:8px 16px;font-size:13px}
 .prog[hidden]{display:none}
 .lock{font-size:11px;cursor:help}
+/* NFL Rankings Proj: the lock sits in reserved space so numbers line up with or without it */
+th.pl,td.pl{padding-right:24px}td.pl{position:relative}td.pl .lock{position:absolute;right:5px;top:50%;transform:translateY(-50%)}
 
 .notice{margin:12px 16px;padding:14px 16px;border:1px solid var(--warn);background:var(--panel2);color:var(--fg);border-radius:6px;line-height:1.4}
 #imp{margin-left:6px}
