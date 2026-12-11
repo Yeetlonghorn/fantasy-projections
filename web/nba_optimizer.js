@@ -57,7 +57,7 @@ function render(){
   rows.sort((a,b)=>{const x=f(a),y=f(b);return (typeof x==="string"?x.localeCompare(y):x-y)*S.dir});
   $("ntbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),X=S.excl.has(id)||S.teamsOff.has(p.team);
     const st=p.status?`<span class="inj${p.status==="OUT"?" Out":""}" title="Injury status">${esc(p.status)}</span>`:"";
-    const fz=p.frozen?`<span class="tipd" title="Frozen at tip-off: numbers will not change">tipped</span>`:"";
+    const fz=p.frozen?`<span class="tipd" title="Tipped off: projection frozen, numbers will not change">🔒</span>`:"";
     return `<tr class="${L?"locked":""} ${X?"excluded":""}"><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${f1(p.p90)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
