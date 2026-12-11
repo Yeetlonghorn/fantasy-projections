@@ -16,6 +16,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from fp import nba_db, nba_markets
+from fp.model import nba_rates
 
 KIND = "season_weights"
 EVAL_SEASONS = (2025, 2026, 2027)
@@ -25,7 +26,8 @@ NSTAT = len(nba_db.STATS)
 SOURCES = ("history", "position", "league")
 GAMES_BUCKETS = (("0-9", 0, 9), ("10-29", 10, 29), ("30+", 30, 10 ** 9))
 MINUTES_BUCKETS = (("<15", 0.0, 15.0), ("15-30", 15.0, 30.0), ("30+", 30.0, 1e9))
-RECENT_LABEL = ("recent minutes as used for players with props; the no-props fill uses the team's last 5 games")
+RECENT_LABEL = ("recent minutes as shown for players with props (no longer blended into their minutes); the no-props "
+                "fill uses each player's minutes in the team's last 10 games / the games he played (at least 5)")
 CAVEATS = [
     "Rates only, using actual minutes: not the whole projection.",
     "Only players on current rosters are matched (about a third of 2023-24 rows are not), so pools and "
@@ -116,8 +118,12 @@ class _State:
         pos_min = pool_pos[:, :, 0][:, posix]                           # [C, P]
         use_pos = has_pos[None, :] & (pos_min > 0)
         use_lg = pool_lg[:, 0] > 0                                      # [C]
-        rate = np.where(has[:, :, None], own, np.where(use_pos[:, :, None], pos_rate[:, posix, :],
-                        np.where(use_lg[:, None, None], lg_rate[:, None, :], np.nan)))
+        prior = np.where(use_pos[:, :, None], pos_rate[:, posix, :],
+                         np.where(use_lg[:, None, None], lg_rate[:, None, :], np.nan))   # pooled rate [C, P, S]
+        k = nba_rates.PRIOR_MINUTES
+        with np.errstate(divide="ignore", invalid="ignore"):
+            shrunk = np.where(np.isnan(prior), own, (w[:, :, 1:] + k * np.nan_to_num(prior)) / (w[:, :, :1] + k))
+        rate = np.where(has[:, :, None], shrunk, prior)
         src = np.where(has, 0, np.where(use_pos, 1, np.where(use_lg[:, None], 2, -1)))
         return rate, src
 

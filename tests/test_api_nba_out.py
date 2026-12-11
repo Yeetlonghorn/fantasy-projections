@@ -151,8 +151,10 @@ def test_out_player_with_props_leaves_market_minutes_and_fill_players_absorb_the
         base["N1"]["minutes"])
     assert rows["S1"]["minutes"] == pytest.approx(base["S1"]["minutes"])   # prop teammates unchanged
     fill = lambda rs: sum(r["minutes"] for r in rs.values() if r["team"] == "NYK" and r["minutes_source"] == "fill")
-    # The fill players absorb most of them (caps of 1.5x recent / 40 minutes keep them from taking all).
-    assert 0.5 * base["N1"]["minutes"] < fill(rows) - fill(base) <= base["N1"]["minutes"] + 0.5
+    # The fill players absorb them up to their caps (1.5x recent / 40 minutes), which bind here.
+    room = sum(min(1.5 * r["recent_minutes"], 40.0) for r in rows.values()
+               if r["team"] == "NYK" and r["minutes_source"] == "fill") - fill(base)
+    assert fill(rows) - fill(base) == pytest.approx(min(base["N1"]["minutes"], room), abs=0.01)
     # The caps leave the team short of 241.5 here; that is flagged in words, never hidden.
     assert teams["NYK"]["minutes_sum"] < 241.5 - 0.5 and "capped" in teams["NYK"]["flag"]
     assert teams["NYK"]["out_minutes"] == pytest.approx(30.0)

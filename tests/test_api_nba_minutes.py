@@ -127,6 +127,8 @@ def test_bos_cannot_reach_target_is_flagged_and_capped(client, nba):
 
 
 def test_prop_players_keep_market_minutes_and_fill_players_move(client, nba, monkeypatch):
+    from fp.model import nba_rates
+    monkeypatch.setattr(nba_rates, "PRIOR_MINUTES", 0.0)   # his own rate, so implied = 36 by hand
     _seed(nba)
     _, rows, _ = _get(client)
     s1 = dict(rows["S1"])
@@ -156,9 +158,12 @@ def test_rookie_with_prop_gets_position_rates(client, nba):
     assert r1["sources"]["pts"] == "market" and r1["sources"]["reb"] == "fill"
 
 
-def test_player_without_minutes_in_team_last_five_games_is_not_projected(client, nba):
-    # O1 played for NYK only on Oct 30, before NYK's last 5 final games (Dec 1-5): team-recent minutes 0 -> no fill.
+def test_player_without_minutes_in_team_last_ten_games_is_not_projected(client, nba):
+    # O1 played for NYK only on Oct 30, before NYK's last 10 final games (Nov 20-24, Dec 1-5): no fill.
     def setup(con):
+        con.executemany("INSERT INTO games (game_id, game_day, away_team, home_team, season, season_type, status) "
+                        "VALUES (?,?,'BOS','NYK',2027,2,'final')",
+                        [("2026-11-%d_BOS_NYK" % d, "2026-11-%d" % d) for d in range(20, 25)])
         con.execute("INSERT INTO players (player_id, full_name, search_name, position, team, status) "
                     "VALUES ('O1','Old Hist','old hist','SF','NYK','Active')")
         con.execute("INSERT INTO games (game_id, game_day, away_team, home_team, season, season_type, status) "
@@ -232,10 +237,31 @@ def test_fill_points_move_toward_team_implied_points(client, nba):
     assert ps == pytest.approx(1.0, abs=0.15) and teams["NYK"]["flag"] is None
 
 
-def test_combo_only_player_is_fill_and_combo_minutes_reported(client, nba):
+def test_combo_only_player_is_fill_and_combo_minutes_reported(client, nba, monkeypatch):
+    from fp.model import nba_rates
+    monkeypatch.setattr(nba_rates, "PRIOR_MINUTES", 0.0)   # his own rates, so the hand number holds
     _seed(nba, extra_props=[("N1", "pts_reb", 22.5), ("S1", "pts_reb", 33.5)])
     _, rows, _ = _get(client)
     assert rows["N1"]["minutes_source"] == "fill" and rows["N1"]["implied_minutes"] is None
     assert rows["N1"]["market_share"] == 0
     assert rows["S1"]["minutes_source"] == "props"
     assert rows["S1"]["combo_minutes"] == pytest.approx(36, abs=3.0)
+
+
+def test_team_recent_minutes_skip_missed_games_but_divide_by_at_least_five(client, nba):
+    # ADR 0015: N9 played 3 of NYK's 5 games (30 each) -> 90 / 5 = 18 (fewer than 5 played: divide by 5);
+    # Q1 played 1 game (20) -> 4, not 20. A player in every game keeps his real average (N1: 30).
+    def setup(con):
+        con.executemany("INSERT INTO players (player_id, full_name, search_name, position, team, status) "
+                        "VALUES (?,?,?,?,?,?)", [("N9", "Nyk Back", "nyk back", "SF", "NYK", "Active"),
+                                                 ("Q1", "Nyk Once", "nyk once", "C", "NYK", "Active")])
+        for pid, days in (("N9", (3, 4, 5)), ("Q1", (2,))):
+            for d in days:
+                con.execute("INSERT INTO box_scores (game_id, espn_player_id, player_id, name, team, starter, "
+                            "played, minutes, pts, reb, ast, fg3m, stl, blk, tov) VALUES (?,?,?,'x','NYK',0,1,?,"
+                            "8,3,2,1,0,0,1)", ("2026-12-0%d_BOS_NYK" % d, "e" + pid, pid, 30 if pid == "N9" else 20))
+    _seed(nba, setup=setup)
+    _, rows, _ = _get(client)
+    assert rows["N9"]["recent_minutes"] == pytest.approx(18.0)
+    assert rows["Q1"]["recent_minutes"] == pytest.approx(4.0)
+    assert rows["N1"]["recent_minutes"] == pytest.approx(30.0)

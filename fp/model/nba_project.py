@@ -3,24 +3,29 @@
 What is market and what is fill:
 - MARKET: a stat's mean is the de-vigged consensus of the game day's matched player props
   (fp.model.nba_props.consensus). Combo props (pts+reb etc.) are stored as check rows only, never summed.
-- PROP PLAYERS (a single-stat prop): minutes = implied minutes (market mean / per-minute rate) blended with recent
-  minutes (fp.model.nba_minutes); un-propped stats = per-minute rate x those minutes, source 'fill'.
-- FILL PLAYERS (no single-stat prop, combo-only included): on a playing team, played in its last 10 game days.
-  Their minutes are team-recent minutes scaled so the team sums to 240 + expected overtime; their pts and fg3m
-  move halfway toward the team's implied points (clipped). Stats are rate x minutes, source 'fill';
-  market_share 0. A team that cannot reach the target is flagged in team_minutes.flag, never hidden.
-- Recent minutes of a prop player count only from games of the game day's season (a stale prior-season average
-  would drag a changed role down); none this season -> minutes = implied ('props-thin' when history is < 150 min).
-- Team-recent minutes = minutes in the team's last 5 final games this season (divided by the games found) and
-  only box rows for the player's CURRENT team: a just-traded player without props gets no fill minutes until he
-  plays for his new team. The pool is exactly the players with such minutes > 0 (so no separate last-10-days rule
-  is needed). A team with no final game this season yet (opening night) falls back to each player's recent
-  minutes from any season.
+- PROP PLAYERS (a single-stat prop): minutes = implied minutes (market mean / per-minute rate), not blended with
+  recent minutes (ADR 0015, fp.model.nba_minutes); un-propped stats = per-minute rate x those minutes, source
+  'fill'. 'props-thin' when his box-score history is under 150 minutes (his rates lean on the position average).
+- FILL PLAYERS (no single-stat prop, combo-only included): the minutes the prop players leave of 240 + expected
+  overtime, split by position group (G/F/C) in the team's recent mix, then by team-recent minutes (ADR 0015).
+  Prop minutes over the target: fill players get 0 and the team is flagged. Their pts and fg3m move halfway
+  toward the team's implied points (clipped). Stats are rate x minutes, source 'fill'; market_share 0. A team
+  that cannot reach the target is flagged in team_minutes.flag, never hidden. team_minutes.fill_scale = fill
+  minutes / the fill players' team-recent minutes (a summary; no single scale is applied any more).
+- Recent minutes of a prop player (shown, and used only when no prop implies minutes) count only games of the
+  game day's season.
+- Team-recent minutes = his minutes in the team's last 10 final games this season / the games he PLAYED in them,
+  but at least 5 (fewer when the team has fewer games), counting only box rows for the player's CURRENT team. A
+  player back from injury who has played 5 of the 10 keeps his real average (his status says whether he plays
+  today); one seen once in garbage time does not look like a rotation player. A just-traded player without props gets no fill minutes until he plays for his
+  new team. The pool is exactly the players with such minutes > 0. The team's position mix is the same window's
+  box-score minutes by group, everyone counted. A team with no final game this season yet (opening night) falls
+  back to each player's recent minutes from any season, for both.
 - A player without box-score history gets rates from his position (labeled in minutes_source 'props-position').
 - OUT (#7, fp.nba_status; numbers PROVISIONAL, see fp.model.nba_minutes): a player whose status is OUT on a playing
-  team is dropped from the prop players and the fill pool, gets 0 minutes (minutes_source 'out', mean 0, no stats),
-  and his team-recent minutes go to the team's fill players (same-position players first) before the fill. Prop
-  players' minutes do not change. An OUT player with no props, no team-recent minutes and no RotoWire starter slot
+  team is dropped from the prop players and the fill pool, gets 0 minutes (minutes_source 'out', mean 0, no stats).
+  His minutes reach his teammates through the position mix: his group's need grows and the fill players there
+  take it. Prop players' minutes do not change. team_minutes.out_minutes = the OUT players' team-recent minutes. An OUT player with no props, no team-recent minutes and no RotoWire starter slot
   (long-term injured) gets no row. A RotoWire starter with no single-stat prop who is not in his team's pool (just
   traded) joins it with his this-season recent minutes from any team. status, status_source, starter and
   props_pulled_at are stored on every row; pulled props change nothing in the numbers.
@@ -55,19 +60,21 @@ def _team_days(con: sqlite3.Connection, team: str, game_day: str, n: int) -> Lis
     return [r[0] for r in rows]
 
 
-def _minutes_by_player(con: sqlite3.Connection, team: str, days: List[str]) -> Dict[str, float]:
-    """{player_id: total minutes} on the given game days, counting only box rows for this team."""
-    out: Dict[str, float] = {}
+TEAM_GAMES = 10   # PROVISIONAL: team games behind fill players' team-recent minutes and the position mix
+MIN_GAMES = 5     # PROVISIONAL: team-recent minutes divide by at least this many games (fewer if the team has
+                  # fewer), so a player seen once in garbage time does not look like a rotation player
+
+
+def _team_box(con: sqlite3.Connection, team: str, days: List[str]):
+    """Box rows (player_id, espn_position, minutes) with minutes on the given game days, this team's rows only."""
     if not days:
-        return out
+        return []
     types = ",".join(str(int(t)) for t in nba_db.COUNTED_SEASON_TYPES)
     marks = ",".join("?" * len(days))
-    for r in con.execute(
-            "SELECT b.player_id, SUM(b.minutes) FROM box_scores b JOIN games g ON g.game_id=b.game_id "
-            "WHERE g.game_day IN (" + marks + ") AND g.season_type IN (" + types + ") AND b.team=? AND b.played=1 "
-            "AND b.minutes>0 AND b.player_id IS NOT NULL GROUP BY b.player_id", list(days) + [team]):
-        out[r[0]] = r[1]
-    return out
+    return con.execute(
+        "SELECT b.player_id, b.espn_position, b.minutes FROM box_scores b JOIN games g ON g.game_id=b.game_id "
+        "WHERE g.game_day IN (" + marks + ") AND g.season_type IN (" + types + ") AND b.team=? AND b.played=1 "
+        "AND b.minutes>0", list(days) + [team]).fetchall()
 
 
 def _season_recent(con: sqlite3.Connection, game_day: str, n: int, ids: List[str]) -> Dict[str, Optional[float]]:
@@ -186,19 +193,32 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     by_team: Dict[str, List[str]] = {}
     for pid, r in info.items():
         by_team.setdefault(r["team"], []).append(pid)
+    positions = {r[0]: r[1] for r in con.execute("SELECT player_id, position FROM players")}
+    mix: Dict[str, Dict[str, float]] = {}   # team -> {group: share of minutes}
     for team in team_game:
-        last5 = _team_days(con, team, game_day, 5)
+        days = _team_days(con, team, game_day, TEAM_GAMES)
         cands = by_team.get(team, [])
         pool = {}
-        if last5:
-            mins = _minutes_by_player(con, team, last5)
+        if days:
+            sums: Dict[str, List[float]] = {}
+            groups = {g: 0.0 for g in nba_minutes.GROUPS}
+            for b in _team_box(con, team, days):
+                pos = positions.get(b[0]) if b[0] is not None else None
+                for g, f in nba_minutes.position_groups(pos or b[1]).items():
+                    groups[g] += f * b[2]
+                if b[0] is not None:
+                    acc = sums.setdefault(b[0], [0.0, 0])
+                    acc[0] += b[2]
+                    acc[1] += 1
             for pid in cands:
-                if mins.get(pid, 0.0) > 0:
-                    pool[pid] = mins[pid] / len(last5)
+                if pid in sums:
+                    pool[pid] = sums[pid][0] / max(sums[pid][1], min(MIN_GAMES, len(days)))
+            mix[team] = nba_minutes.mix_of(groups)
         else:
             for pid, (m, _n) in nba_rates.recent_minutes(con, game_day, settings["recent_games"], cands).items():
                 if m:
                     pool[pid] = m
+            mix[team] = nba_minutes.mix_of(nba_minutes.group_minutes(pool, positions))
         team_recent[team] = pool
 
     # RotoWire starters (not OUT) with no single-stat prop and no team-recent minutes (just traded): this season's
@@ -231,7 +251,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         implied_pts[g["home_team"]] = d.get("home_implied")
         implied_pts[g["away_team"]] = d.get("away_implied")
 
-    # Per player: minutes, stat means, sources. Prop players first (minutes never rescaled).
+    # Per player: minutes, stat means, sources. Prop players first (implied minutes, never rescaled).
     proj: Dict[str, dict] = {}
     for pid in prop_ids:
         rate = (rates.get(pid) or {}).get("rates")
@@ -241,24 +261,26 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         means = {s: c["mean"] for s, c in single[pid].items()}
         implied, weight = nba_minutes.implied_minutes(means, rate, r_recent,
                                                        options.get("implied_weights"))
-        minutes = nba_minutes.projected_minutes(implied, weight, r_recent, hist)
+        minutes = nba_minutes.projected_minutes(implied, r_recent)
         if implied is None:
             source = "recent" if minutes is not None else None
         else:
             if rsrc != "history":
                 source = "props-position"
             else:
-                source = "props-thin" if r_recent is None and hist < nba_minutes.H0 else "props"
+                source = "props-thin" if hist < nba_minutes.THIN_HISTORY else "props"
         combo_means = {c: v["mean"] for c, v in combos.get(pid, {}).items()}
         proj[pid] = {"minutes": minutes, "implied": implied, "recent": r_recent, "source": source,
                      "combo_min": nba_minutes.combo_minutes(combo_means, rate), "rate": rate, "prop": True}
 
     team_info = {}
     for team in team_game:
-        prop_min = sum((proj[p]["minutes"] or 0.0) for p in prop_ids if info[p]["team"] == team)
-        base = nba_minutes.redistribute_out(fill_recent[team], out_recent[team],
-                                            {p: info[p]["position"] for p in info if info[p]["team"] == team})
-        mins, scale, total, flag = nba_minutes.team_fill(base, prop_min)
+        team_props = {p: (proj[p]["minutes"] or 0.0) for p in prop_ids if info[p]["team"] == team}
+        prop_min = sum(team_props.values())
+        mins, _moved, flag = nba_minutes.team_fill(
+            fill_recent[team], positions, prop_min, nba_minutes.group_minutes(team_props, positions), mix[team])
+        rsum = sum(fill_recent[team].values())
+        scale = sum(mins.values()) / rsum if rsum > 0 else None
         team_info[team] = {"prop_min": prop_min, "scale": scale, "flag": flag, "fill": mins}
         for pid, m in mins.items():
             rate = (rates.get(pid) or {}).get("rates")
