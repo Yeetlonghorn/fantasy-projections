@@ -33,6 +33,16 @@ ALL_POSITIONS = ("QB", "RB", "WR", "TE", "DST", "DEF")
 app = FastAPI(title="Fantasy Projections")
 
 
+@app.middleware("http")
+async def _revalidate_pages(request: Request, call_next):
+    """Page files (html/js/css) must be re-checked on every load, or a browser keeps
+    showing an old page after the code updates. The ETag makes the check a cheap 304."""
+    resp = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 def _con():
     return db.connect()
 
