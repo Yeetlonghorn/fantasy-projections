@@ -539,6 +539,18 @@ def nba_backtest_tuning():
         con.close()
 
 
+@app.get("/api/nba/backtest/implied-weights")
+def nba_backtest_implied_weights():
+    """Latest implied-minutes stat-weight fit on past props, or {"tuned_at": null} before the first. Read-only
+    (the fit runs in the NBA refresh). Shape: fp.model.nba_implied_weights.latest."""
+    from fp.model import nba_implied_weights
+    con = nba_db.connect()
+    try:
+        return nba_implied_weights.latest(con)
+    finally:
+        con.close()
+
+
 @app.put("/api/nba/settings")
 def nba_save_settings(body: NbaSettings):
     vals = {k: v for k, v in body.model_dump().items() if v is not None}

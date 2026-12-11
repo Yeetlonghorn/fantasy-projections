@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover
 from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
-VERSION = 19  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 20  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}
@@ -138,7 +138,8 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
 # Rough share of NBA refresh time per step (progress percentage).
 _NBA_WEIGHTS = {"sleeper nba players": 3, "espn nba schedule": 7, "espn nba box scores": 10,
                 "dk nba salaries": 4, "rotowire nba odds": 6, "rotowire nba lineups": 2,
-                "nba projections": 4, "nba backtest": 2, "nba re-runs": 3, "nba tuning": 2}
+                "nba projections": 4, "nba backtest": 2, "nba re-runs": 3, "nba tuning": 2,
+                "nba minutes weights": 3}
 
 # Daily box-score ingest looks this many days back for final games without a box score; older history
 # comes from the backfill (python -m fp.ingest.nba_backfill).
@@ -167,6 +168,19 @@ def _nba_tuning(con) -> str:
             return "fresh (" + last + ")"
     nba_tuning.tune(con)
     return "tuned"
+
+
+def _nba_minutes_weights(con, today: str) -> str:
+    """Fit the implied-minutes stat weights on past props when the latest fit is older than NBA_TUNING_EVERY_H
+    hours (evidence only; caches at most 10 new days' prop means a run)."""
+    from fp.model import nba_implied_weights
+    last = nba_implied_weights.latest(con).get("tuned_at")
+    if last:
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(last.replace("Z", "+00:00"))
+        if age < timedelta(hours=NBA_TUNING_EVERY_H):
+            return "fresh (" + last + ")"
+    r = nba_implied_weights.tune(con, today)["results"]
+    return "fitted on %d days, %d rows" % (r["days"], r["rows"])
 
 
 def run_nba(game_day: str | None = None, *, log=print) -> int | None:
@@ -226,6 +240,7 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
             # after the live run so it never waits: re-runs of newly scored days (~30 s a day, once)
             step("nba re-runs", nba_backtest.rerun_recent, con, today_et())
             step("nba tuning", _nba_tuning, con)
+            step("nba minutes weights", _nba_minutes_weights, con, today_et())
         finally:
             con.close()
         log(f"NBA game day {game_day}: " + (f"run {run_id}" if run_id else "no players with props yet"))
