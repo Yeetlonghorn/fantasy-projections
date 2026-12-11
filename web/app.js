@@ -83,8 +83,7 @@ async function initNba(){
   const errT=async r=>{try{const j=await r.json();return j.detail||r.status}catch(e){return r.status}};
   const STATS=["pts","reb","ast","fg3m","stl","blk","tov"];
   const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["status","Status","l"],["minutes","Minutes","r"],["pts","PTS","r"],["reb","REB","r"],["ast","AST","r"],["fg3m","3PM","r"],["stl","STL","r"],["blk","BLK","r"],["tov","TOV","r"],["mean","DK points","r"],["p10","Floor","r"],["p50","Median","r"],["p90","Ceiling","r"],["salary","Salary","r"],["value","Value","r"],["market_share","Market share","r"]];
-  const STL={OUT:"OUT",DOUBT:"Doubtful",QUES:"Questionable",PROB:"Probable"},STR=["OUT","DOUBT","QUES","GTD","DTD","PROB"];
-  const stRank=r=>{if(!r.status)return 99;const i=STR.indexOf(r.status);return i<0?50:i};
+  const STL={OUT:"OUT",DOUBT:"Doubtful",QUES:"Questionable",PROB:"Probable"};
   const isOut=r=>r.minutes_source==="out"||r.status==="OUT";
   // red S: the team's RotoWire lineup is posted (some teammate has a starter tag) and this player is not in it; not shown for OUT
   const benched=r=>!r.starter&&!isOut(r)&&pl.some(x=>x.team===r.team&&x.starter);
@@ -92,9 +91,12 @@ async function initNba(){
     if(r.status_source==="rotowire")return "RotoWire lineups: "+inj+sp;
     if(r.status_source==="sleeper")return "Sleeper injury status: "+(r._run?STL[r.status]||r.status:r.injury||r.status);
     return "No injury news"+sp};
-  const stCell=r=>{const t=r.status?`<span${r.status==="OUT"?' class="out"':""}>${esc(STL[r.status]||r.status)}</span>`:"";
-    const sc=r.starter?` <span class="st${r.starter==="confirmed"?" on":""}">S</span>`:benched(r)?` <span class="st no">S</span>`:"";
-    return `<td class="l" title="${esc(stTip(r))}">${t}${sc}</td>`};
+  // Status column: OUT, or the starter S chip. Other injury tags (DOUBT, QUES, GTD, DTD, PROB) show as a chip after the name, like NFL.
+  const stCell=r=>{if(isOut(r))return `<td class="l" title="${esc(stTip(r))}"><span class="out">OUT</span></td>`;
+    const sc=r.starter?`<span class="st${r.starter==="confirmed"?" on":""}">S</span>`:benched(r)?`<span class="st no">S</span>`:"";
+    return `<td class="l" title="${esc(stTip(r))}">${sc}</td>`};
+  const stSort=r=>isOut(r)?0:r.starter==="confirmed"?1:r.starter==="expected"?2:benched(r)?3:null;
+  const injChip=r=>!r.status||isOut(r)?"":` <span class="inj${r.status==="DOUBT"?" Doubtful":""}" title="${esc(stTip(r))}">${esc(r.status)}</span>`;
   const pulledChip=r=>{if(!r.props_pulled_at)return "";const d=new Date(r.props_pulled_at),w=isNaN(d)?r.props_pulled_at:d.toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
     return ` <span class="inj warn" title="${esc("This player's props disappeared at "+w+". Projection unchanged (warning only).")}">props pulled</span>`};
   const f1=v=>v==null?"–":Number(v).toFixed(1);
@@ -106,7 +108,7 @@ async function initNba(){
     const q=$("nbaq").value.trim().toLowerCase();
     let rows=(sal?pl.filter(r=>sal.has(r.game_id)):pl).filter(r=>!q||(r.name||"").toLowerCase().includes(q)||(r.team||"").toLowerCase().includes(q));
     const k=psort,nul=v=>v==null||v==="";
-    rows=rows.map((r,i)=>[r,i]).sort((a,b)=>{const x=k==="status"?(a[0].status?stRank(a[0]):null):a[0][k],y=k==="status"?(b[0].status?stRank(b[0]):null):b[0][k];
+    rows=rows.map((r,i)=>[r,i]).sort((a,b)=>{const x=k==="status"?stSort(a[0]):a[0][k],y=k==="status"?stSort(b[0]):b[0][k];
       if(nul(x)||nul(y)){if(nul(x)&&nul(y)){if(k==="mean"){const mx=a[0].minutes,my=b[0].minutes;if(!nul(mx)&&!nul(my)&&mx!==my)return my-mx;if(nul(mx)!==nul(my))return nul(mx)?1:-1}return a[1]-b[1]}return nul(x)?1:-1}
       return (typeof x==="number"?x-y:String(x).localeCompare(String(y)))*pdir||a[1]-b[1]}).map(a=>a[0]);
     if(!pl.length){$("nbaptable").innerHTML="";return}
@@ -126,7 +128,7 @@ async function initNba(){
       if(src==="market"){const n=(r.n_books||{})[s];return `<td title="Prop consensus, ${n==null?"?":n} book${n===1?"":"s"}">${f1(v)}</td>`}
       return `<td>${f1(v)}</td>`};
     $("nbaptable").innerHTML=`<table><thead><tr>`+COLS.map(c=>`<th class="${c[2]==="l"?"l":""}${psort===c[0]?" on":""}" data-k="${c[0]}"${!sal&&(c[0]==="salary"||c[0]==="value")?` title="Pick a slate to see salaries"`:c[0]==="minutes"?` title="${esc(tipMin)}"`:c[0]==="mean"?` title="${esc(DKT)}"`:PTIP[c[0]]?` title="${esc(PTIP[c[0]])}"`:""}>${c[1]}${psort===c[0]?(pdir>0?" ▲":" ▼"):""}</th>`).join("")+`</tr></thead><tbody>`+
-      (rows.length?rows.map(r=>`<tr${isOut(r)?' class="mut"':""}><td class="l">${esc(r.name)}${pulledChip(r)}${sal&&r.dkpos?` <span class="mut sm" title="DK roster slots: ${esc(r.dkslots)}">${esc(r.dkpos)}</span>`:r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}</td><td class="l">${teamCell(r)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tipFmt(r.tip_utc))}</td>${stCell(r)}<td title="${esc(minTip(r))}">${f1(isOut(r)?0:r.minutes)}</td>`+STATS.map(s=>cell(r,s)).join("")+`<td title="${esc(dkTip(r))}">${f1(r.mean)}${r.frozen_run_id!=null?` <span class="lock" title="Frozen at tip-off (numbers from run ${esc(r.frozen_run_id)})">🔒</span>`:""}</td><td>${f1(r.p10)}</td><td>${f1(r.p50)}</td><td>${f1(r.p90)}</td><td>${sal&&r.salary!=null?"$"+r.salary.toLocaleString("en-US"):"–"}</td><td>${sal&&r.value!=null?r.value.toFixed(2):"–"}</td><td>${r.market_share==null?"–":Math.round(r.market_share*100)+"%"}</td></tr>`).join(""):`<tr><td class="l mut" colspan="${COLS.length}">No match.</td></tr>`)+"</tbody></table>";
+      (rows.length?rows.map(r=>`<tr${isOut(r)?' class="mut"':""}><td class="l">${esc(r.name)}${injChip(r)}${pulledChip(r)}${sal&&r.dkpos?` <span class="mut sm" title="DK roster slots: ${esc(r.dkslots)}">${esc(r.dkpos)}</span>`:r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}</td><td class="l">${teamCell(r)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tipFmt(r.tip_utc))}</td>${stCell(r)}<td title="${esc(minTip(r))}">${f1(isOut(r)?0:r.minutes)}</td>`+STATS.map(s=>cell(r,s)).join("")+`<td title="${esc(dkTip(r))}">${f1(r.mean)}${r.frozen_run_id!=null?` <span class="lock" title="Frozen at tip-off (numbers from run ${esc(r.frozen_run_id)})">🔒</span>`:""}</td><td>${f1(r.p10)}</td><td>${f1(r.p50)}</td><td>${f1(r.p90)}</td><td>${sal&&r.salary!=null?"$"+r.salary.toLocaleString("en-US"):"–"}</td><td>${sal&&r.value!=null?r.value.toFixed(2):"–"}</td><td>${r.market_share==null?"–":Math.round(r.market_share*100)+"%"}</td></tr>`).join(""):`<tr><td class="l mut" colspan="${COLS.length}">No match.</td></tr>`)+"</tbody></table>";
     $("nbaptable").querySelectorAll("th").forEach(h=>h.onclick=()=>{const k=h.dataset.k;if(psort===k)pdir=-pdir;else{psort=k;pdir=COLS.find(c=>c[0]===k)[2]==="r"?-1:1}drawPl()});
   };
   $("nbaq").oninput=drawPl;
