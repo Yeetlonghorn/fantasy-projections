@@ -15,8 +15,8 @@ const LBL={pass_yds:"Pass Yds",pass_tds:"Pass TD",pass_int:"INT",rush_att:"Rush 
 function head(){
   const cols=[["rank","Rank","l"],["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["proj","Proj"],["p10","Floor"],["p90","Ceiling"]];
   STATS[st.pos].forEach(s=>cols.push(["s_"+s,LBL[s]]));
-  if(!NO_MKT.includes(st.pos))cols.push(["market_share","Market %"]);
   if(st.scoring==="dk")cols.push(["salary","Salary"],["value","Value"]);
+  if(!NO_MKT.includes(st.pos))cols.push(["market_share","Market share"]);
   st.cols=cols;
   $("thead").innerHTML="<tr>"+cols.map(([k,l,c])=>`<th data-k="${k}" class="${c||""} ${st.sort===k?"on":""}">${l}${st.sort===k?(st.dir>0?" ▲":" ▼"):""}</th>`).join("")+"</tr>";
   document.querySelectorAll("th").forEach(th=>th.onclick=()=>{const k=th.dataset.k;
@@ -36,10 +36,10 @@ function render(){
       const t=s.includes("yds")||s==="rush_att"?Math.round(v):f1(v);
       if((r.sources||{})[s]==="market"){const n=(r.n_books||{})[s];return `<td title="Prop consensus, ${n==null?"?":n} book${n===1?"":"s"}">${t}</td>`}
       return `<td class="mut" title="No prop: usage model fill-in">${t}</td>`}).join("");
-    const ms=r.market_share==null?"":`<span class="mkt" title="${Math.round(r.market_share*100)}% from market data"><i style="width:${r.market_share*100}%"></i></span> <span class="mut">${Math.round(r.market_share*100)}</span>`;
+    const ms=r.market_share==null?"–":Math.round(r.market_share*100)+"%";
     const dk=st.scoring==="dk"?`<td>${r.salary?"$"+r.salary.toLocaleString():""}</td><td>${r.value?r.value.toFixed(2):""}</td>`:"";
     return `<tr><td class="l mut">${r.rank} <small>${r.pos_rank||""}</small></td><td class="l"><span class="pos ${r.position==="DEF"?"DST":r.position}">${esc(r.position)}</span> ${esc(r.name)}${inj}</td>
-    <td class="l">${esc(r.team)}</td><td class="l mut">${esc(r.opp)}</td><td class="proj">${f1(r.proj)}${r.frozen_run_id!=null?' <span class="lock" title="Frozen at kickoff">🔒</span>':""}</td><td class="mut">${f1(r.p10)}</td><td class="mut">${f1(r.p90)}</td>${stats}${NO_MKT.includes(st.pos)?"":`<td>${ms}</td>`}${dk}</tr>`}).join("");
+    <td class="l">${esc(r.team)}</td><td class="l mut">${esc(r.opp)}</td><td class="proj">${f1(r.proj)}${r.frozen_run_id!=null?' <span class="lock" title="Frozen at kickoff">🔒</span>':""}</td><td class="mut">${f1(r.p10)}</td><td class="mut">${f1(r.p90)}</td>${stats}${dk}${NO_MKT.includes(st.pos)?"":`<td>${ms}</td>`}</tr>`}).join("");
   $("msg").textContent=st.rows.length?(rows.length?"":"No matches."):"No projections for this week yet.";
   $("info").textContent=st.run?`run #${st.run} · ${rows.length} players`:"";
 }
