@@ -237,3 +237,34 @@ def test_a_short_build_says_how_many_were_asked_for(client):
     """A lock with max exposure 50% can only fill 5 of 10 lineups: the answer says so instead of a silent 5."""
     j = build(client, n=10, max_exposure=0.5, locks=[101]).json()
     assert j["n"] == 5 and j["requested"] == 10
+
+
+def _early_game1(tmp_path):
+    from fp import nba_db
+    con = nba_db.connect(tmp_path / "nba.db")
+    con.execute("UPDATE dk_salaries SET tip_utc=? WHERE game_id=?", ("2026-12-10T18:00:00Z", G1))
+    con.commit()
+    con.close()
+
+
+def test_swap_time_leaves_out_earlier_games_unless_locked(client, tmp_path):
+    _early_game1(tmp_path)
+    lus = build(client, n=5, swap_utc="2026-12-10T19:00:00Z").json()["lineups"]
+    assert lus
+    for lu in lus:
+        assert G1 not in {p["game_id"] for p in lu["players"]}
+    lus = build(client, n=5, swap_utc="2026-12-10T19:00:00Z", locks=[101]).json()["lineups"]
+    for lu in lus:
+        assert [p["dk_player_id"] for p in lu["players"] if p["game_id"] == G1] == [101]
+
+
+def test_swap_time_at_first_tip_is_the_whole_slate(client, tmp_path):
+    _early_game1(tmp_path)
+    top = build(client, n=1, swap_utc="2026-12-10T18:00:00Z").json()["lineups"][0]
+    assert sorted(ids(top)) == [104, 105, 106, 107, 108, 110, 112, 114]
+
+
+def test_bad_swap_time_is_422(client):
+    r = build(client, swap_utc="soon")
+    assert r.status_code == 422
+    assert "Swap time" in r.json()["detail"]

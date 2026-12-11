@@ -713,7 +713,8 @@ class NbaOptimizeRequest(BaseModel):
     """DK NBA Classic build. run_id None = the game day's latest run; the page sends the run it showed so a
     background refresh between loading the pool and pressing Optimize does not change the numbers under it.
     locks / excludes / exposures key on dk_player_id (player_id also accepted). exclude_teams = team
-    abbreviations whose players never appear. No strategy settings (ADR 0010)."""
+    abbreviations whose players never appear. swap_utc = the swap time (late swap, ISO, Z ok): players whose game
+    tips before it are left out unless locked (lock the ones already in your lineup). No strategy settings (ADR 0010)."""
     game_day: str
     draft_group_id: int
     run_id: Optional[int] = None
@@ -721,6 +722,7 @@ class NbaOptimizeRequest(BaseModel):
     locks: List[Union[int, str]] = []
     excludes: List[Union[int, str]] = []
     exclude_teams: List[str] = []
+    swap_utc: Optional[str] = None
     exposures: Dict[str, float] = {}   # dk_player_id -> max exposure 0..1
     max_exposure: float = Field(1.0, gt=0, le=1)
     min_unique: int = Field(1, ge=1, le=8)
@@ -758,7 +760,7 @@ def nba_pool(game_day: str, draft_group_id: int, run_id: Optional[int] = None):
     position (DK listed), roster_positions (slots 'PG/SG/G/UTIL'), salary, team, opp, game_id, tip_utc, dk_status.
     left_out = salary rows not in the pool [{dk_player_id, player_id, name, team, salary, reason 'OUT'|'no projection',
     position, roster_positions, opp, game_id, tip_utc}]. tips = the slate's distinct tip times, sorted
-    [{tip_utc, game_ids}] (the late-swap time dropdown)."""
+    [{tip_utc, game_ids}] (the swap time dropdown)."""
     game_day = _game_day(game_day)
     run_id, rows, left_out = _nba_pool(game_day, draft_group_id, run_id)
     tips: dict = {}
@@ -799,9 +801,18 @@ def _nba_run_optimize(req: NbaOptimizeRequest):
     exposures = {lookup[str(k)]: (0.0, max(0.0, min(1.0, float(v))))
                  for k, v in req.exposures.items() if str(k) in lookup}
     teams = tuple(t for t in (nba_teams.norm_team(x) for x in req.exclude_teams) if t)
+    locks, excludes = conv(req.locks), set(conv(req.excludes))
+    if req.swap_utc:
+        swap = _parse_utc(req.swap_utc)
+        if swap is None:
+            raise HTTPException(422, f"Swap time {req.swap_utc!r} is not a date and time.")
+        for p in pool:
+            tip = _parse_utc(p.get("tip_utc"))
+            if tip is not None and tip < swap and p["dk_player_id"] not in locks:
+                excludes.add(p["dk_player_id"])
     try:
         lineups = nbaopt.optimize(
-            pool, n=req.n, locks=conv(req.locks), excludes=conv(req.excludes), exclude_teams=teams,
+            pool, n=req.n, locks=locks, excludes=tuple(excludes), exclude_teams=teams,
             max_exposure=req.max_exposure, min_unique=req.min_unique, min_salary=req.min_salary,
             randomness=req.randomness, seed=req.seed, exposures=exposures or None)
     except (ValueError, RuntimeError) as e:
@@ -825,47 +836,6 @@ def nba_optimize(req: NbaOptimizeRequest):
     summary = {"avg": round(sum(sums) / len(sums), 1), "min": min(sums), "max": max(sums)}
     return {"n": len(lineups), "requested": req.n, "run_id": run_id, "lineups": lineups, "exposure": exposure,
             "exposure_sum": summary}
-
-
-class NbaLateSwapRequest(BaseModel):
-    """lineup = {slot: dk_player_id} for all 8 slots; swap_utc = ISO time (Z ok). Players whose game tips before it stay."""
-    game_day: str
-    draft_group_id: int
-    run_id: Optional[int] = None
-    lineup: Dict[str, int]
-    swap_utc: str
-    locks: List[Union[int, str]] = []
-    excludes: List[Union[int, str]] = []
-    exclude_teams: List[str] = []
-
-
-@app.post("/api/nba/late_swap")
-def nba_late_swap(req: NbaLateSwapRequest):
-    """Best re-fill of a held lineup from the swap time on. lineup = the 8 slots in order (player fields + slot, kept
-    = his game tipped before the swap time so he stays, proj); before = the held lineup, same shape (proj 0 + reason
-    for OUT / no-projection players); swaps = [{slot, out, in, gain}] for the slots that changed (out.moved_to = the slot a held player holds in the new lineup, None if he left it; in.moved_from = his slot in the held lineup, None if new); proj_before,
-    proj_after, gain, salary_before, salary_after; clock_ahead = the real clock is past the swap time; started =
-    [{game_id, tip_utc}] games the plan treats as swappable that have really tipped; run_id, swap_utc, now_utc."""
-    from fp.optimizer import nba as nbaopt
-    from fp import nba_teams
-    game_day = _game_day(req.game_day)
-    try:
-        swap = datetime.fromisoformat(req.swap_utc.strip().replace("Z", "+00:00"))
-    except ValueError:
-        raise HTTPException(422, f"Swap time {req.swap_utc!r} is not a date and time.")
-    if swap.tzinfo is None:
-        swap = swap.replace(tzinfo=timezone.utc)
-    run_id, pool, left_out = _nba_pool(game_day, req.draft_group_id, req.run_id)
-    now = _now()
-    teams = tuple(t for t in (nba_teams.norm_team(x) for x in req.exclude_teams) if t)
-    conv = lambda xs: tuple(int(x) for x in xs if str(x).lstrip("-").isdigit())
-    try:
-        out = nbaopt.late_swap(pool, left_out, req.lineup, swap.isoformat(), now, locks=conv(req.locks),
-                               excludes=conv(req.excludes), exclude_teams=teams)
-    except (ValueError, RuntimeError) as e:
-        raise HTTPException(422, str(e))
-    out.update(run_id=run_id, swap_utc=req.swap_utc, now_utc=now.isoformat())
-    return out
 
 
 @app.post("/api/nba/optimize/csv")
