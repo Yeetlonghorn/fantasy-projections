@@ -212,6 +212,30 @@ def test_traded_rotowire_starter_without_props_gets_fill_minutes(client, nba):
     assert t1["starter"] == "expected" and t1["status"] is None and t1["status_source"] == "rotowire"
 
 
+def test_doubtful_takes_minutes_away_like_out_and_old_settings_keep_his_minutes(client, nba, monkeypatch):
+    from fp import nba_db
+    _, rows, teams = _variant(client, nba, monkeypatch, "d.db", extra_roster=[X1], lineups=[("X1", "NYK", 1, "Doubt")])
+    x1 = rows["X1"]
+    assert x1["status"] == "DOUBT" and x1["minutes"] == 0 and x1["minutes_source"] == "out" and x1["mean"] == 0
+    assert teams["NYK"]["out_minutes"] == pytest.approx(30.0)
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "out_statuses", ["OUT"])   # runs before 2026-12-11
+    _, old, _ = _variant(client, nba, monkeypatch, "d0.db", extra_roster=[X1], lineups=[("X1", "NYK", 1, "Doubt")])
+    assert old["X1"]["status"] == "DOUBT" and old["X1"]["minutes"] > 0
+
+
+def test_questionable_sit_chance_lowers_floor_but_not_dk_points_or_minutes(client, nba, monkeypatch):
+    from fp import nba_db
+    _, base, _ = _variant(client, nba, monkeypatch, "b.db", extra_roster=[X1])
+    _, ques, _ = _variant(client, nba, monkeypatch, "q.db", extra_roster=[X1], lineups=[("X1", "NYK", 1, "Ques")])
+    b, q = base["X1"], ques["X1"]
+    assert q["minutes"] == pytest.approx(b["minutes"]) and q["mean"] == pytest.approx(b["mean"])
+    assert q["p10"] == 0 and b["p10"] > 0            # a 50% chance he sits: the Floor is 0
+    assert q["mean"] <= q["p90"] < b["p90"] and q["sd"] > b["sd"]   # Ceiling = his 80th percentile if he plays
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "sit_chance", False)       # runs before 2026-12-11
+    _, old, _ = _variant(client, nba, monkeypatch, "q0.db", extra_roster=[X1], lineups=[("X1", "NYK", 1, "Ques")])
+    assert old["X1"]["p10"] == pytest.approx(b["p10"]) and old["X1"]["sd"] == pytest.approx(b["sd"])
+
+
 def test_players_endpoint_carries_status_starter_and_pulled(client, nba):
     _seed(nba, extra_roster=[X1], lineups=[("X1", "NYK", 1, "Out"), ("N1", "NYK", 1, "Ques")],
           sleeper={"N2": "GTD"}, pulled=["S1"])

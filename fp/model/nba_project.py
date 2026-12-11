@@ -17,12 +17,14 @@ What is market and what is fill:
 - Team-recent minutes = his minutes in the team's last 10 final games this season / the games he PLAYED in them,
   but at least 5 (fewer when the team has fewer games), counting only box rows for the player's CURRENT team. A
   player back from injury who has played 5 of the 10 keeps his real average (his status says whether he plays
-  today); one seen once in garbage time does not look like a rotation player. A just-traded player without props gets no fill minutes until he plays for his
-  new team. The pool is exactly the players with such minutes > 0. The team's position mix is the same window's
+  today); one seen once in garbage time does not look like a rotation player. A just-traded player without props
+  (last game this season for another team) joins the pool with his recent minutes there x traded_factor (0.75;
+  older runs: no fill minutes until he plays for his new team). The pool is exactly the players with such minutes > 0. The team's position mix is the same window's
   box-score minutes by group, everyone counted. A team with no final game this season yet (opening night) falls
   back to each player's recent minutes from any season, for both.
 - A player without box-score history gets rates from his position (labeled in minutes_source 'props-position').
-- OUT (#7, fp.nba_status; numbers PROVISIONAL, see fp.model.nba_minutes): a player whose status is OUT on a playing
+- OUT (#7, fp.nba_status; numbers PROVISIONAL, see fp.model.nba_minutes): a player whose status is in the setting
+  out_statuses (OUT and DOUBT since 2026-12-11; OUT only for older runs) on a playing
   team is dropped from the prop players and the fill pool, gets 0 minutes (minutes_source 'out', mean 0, no stats).
   His minutes reach his teammates through the position mix: his group's need grows and the fill players there
   take it. Prop players' minutes do not change. team_minutes.out_minutes = the OUT players' team-recent minutes. An OUT player with no props, no team-recent minutes and no RotoWire starter slot
@@ -30,7 +32,8 @@ What is market and what is fill:
   traded) joins it with his this-season recent minutes from any team. status, status_source, starter and
   props_pulled_at are stored on every row; pulled props change nothing in the numbers.
 - SIMULATION (#8, fp.model.nba_simulate; PROVISIONAL): every non-OUT row is simulated minutes first, then stats
-  given minutes. fp_projections.mean = exact linear DK points + the simulated double/triple-double bonus (stored
+  given minutes. With the setting sit_chance, an injury-tagged player's Floor/Median/Ceiling/sd include his chance
+  of sitting (nba_simulate.PLAY_CHANCE by status); his mean stays "if he plays". fp_projections.mean = exact linear DK points + the simulated double/triple-double bonus (stored
   in bonus); sd, p10 (Floor), p50 (Median), p90 (Ceiling) come from the simulated DK points; single-stat sd from
   the draws. market_share stays the linear market fraction. OUT rows are all 0.
 - FREEZE (ADR 0005): a game that has started (status in_progress/final/suspended, or tip_utc <= now; never when
@@ -87,6 +90,19 @@ def _season_recent(con: sqlite3.Connection, game_day: str, n: int, ids: List[str
     for pid in ids:
         mins = [r[0] for r in con.execute(sql, (pid, game_day, nba_db.season_of(game_day), int(n)))]
         out[pid] = sum(mins) / len(mins) if mins else None
+    return out
+
+
+def _last_team(con: sqlite3.Connection, game_day: str, ids: List[str]) -> Dict[str, Optional[str]]:
+    """The team of each player's last played game of the game day's season before the day (None = none)."""
+    types = ",".join(str(int(t)) for t in nba_db.COUNTED_SEASON_TYPES)
+    sql = ("SELECT b.team FROM box_scores b JOIN games g ON g.game_id = b.game_id WHERE b.player_id = ? "
+           "AND g.game_day < ? AND g.season = ? AND g.season_type IN (" + types + ") AND b.played = 1 "
+           "AND b.minutes > 0 ORDER BY g.game_day DESC, g.game_id DESC LIMIT 1")
+    out: Dict[str, Optional[str]] = {}
+    for pid in ids:
+        r = con.execute(sql, (pid, game_day, nba_db.season_of(game_day))).fetchone()
+        out[pid] = r[0] if r else None
     return out
 
 
@@ -183,10 +199,14 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         st = {pid: {"status": s.get("status"), "source": s.get("status_source"), "starter": s.get("starter")}
               for pid, s in snapshot.items()}
     pulled = nba_status.pulled_props(con, game_day)
-    out_set = {pid for pid in info if nba_status.is_out(st.get(pid))}
-    prop_ids = sorted(p for p in single if p in info and p not in out_set)
     if settings is None:
         settings = nba_db.get_settings(con)
+    # Keys added 2026-12-11; a stored run's settings without them (older runs) keep the old behavior.
+    out_statuses = settings.get("out_statuses", [nba_status.OUT])
+    traded_factor = settings.get("traded_factor")
+    sit_chance = bool(settings.get("sit_chance", False))
+    out_set = {pid for pid in info if nba_status.is_out(st.get(pid), out_statuses)}
+    prop_ids = sorted(p for p in single if p in info and p not in out_set)
 
     # Team-recent minutes of everyone on a playing team (prop, fill and OUT players alike), per playing team.
     team_recent: Dict[str, Dict[str, float]] = {}   # team -> {player_id: R_team}
@@ -228,6 +248,16 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     for pid, m in _season_recent(con, game_day, settings["recent_games"], joiners).items():
         if m:
             team_recent[info[pid]["team"]][pid] = m
+    # Just-traded non-starters without props (setting traded_factor): his last game this season was for another
+    # team, and he has no minutes for this one yet -> his recent minutes there x traded_factor. A re-run uses only
+    # the snapshot's players (a later trade must not add anyone the source run did not project).
+    if traded_factor:
+        cands = [pid for pid, r in info.items() if pid not in out_set and pid not in single
+                 and pid not in team_recent[r["team"]] and (snapshot is None or pid in snapshot)]
+        moved = [pid for pid, t in _last_team(con, game_day, cands).items() if t and t != info[pid]["team"]]
+        for pid, m in _season_recent(con, game_day, settings["recent_games"], moved).items():
+            if m:
+                team_recent[info[pid]["team"]][pid] = m * float(traded_factor)
 
     fill_recent: Dict[str, Dict[str, float]] = {}   # team -> fill pool {player_id: R_team}
     out_recent: Dict[str, Dict[str, float]] = {}    # team -> {OUT player_id: R_team}
@@ -328,7 +358,9 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     for pid in sorted(proj):
         d, p = proj[pid], info[pid]
         means = means_of[pid]
-        sim = nba_simulate.simulate_player(means, d["minutes"], nba_simulate.seed_for(game_day, pid))
+        play = nba_simulate.PLAY_CHANCE.get((st.get(pid) or {}).get("status"), 1.0) if sit_chance else 1.0
+        sim = nba_simulate.simulate_player(means, d["minutes"], nba_simulate.seed_for(game_day, pid),
+                                           play_chance=play)
         for stat in nba_db.STATS:
             if stat in means:
                 c = single.get(pid, {}).get(stat)

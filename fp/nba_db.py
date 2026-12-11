@@ -448,6 +448,13 @@ DEFAULT_RATE_PARAMS: Dict[str, Dict[str, Any]] = {
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "rate_params": DEFAULT_RATE_PARAMS,
     "recent_games": 5,
+    # Owner decisions 2026-12-11 (docs/owner-questions.md). A run's stored settings without one of these keys
+    # (runs before that day) keep the old behavior, so re-runs reproduce what the site showed.
+    "out_statuses": ["OUT", "DOUBT"],   # statuses that take a player's minutes away (old: OUT only)
+    "traded_factor": 0.75,              # a just-traded non-starter without props: his minutes for his old team
+                                        # this season x this (old: no minutes until he plays for the new team)
+    "sit_chance": True,                 # Floor/Median/Ceiling include the chance an injury-tagged player sits
+                                        # (fp.model.nba_simulate.PLAY_CHANCE); DK points stay as if he plays
 }
 
 

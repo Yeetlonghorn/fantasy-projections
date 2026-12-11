@@ -17,7 +17,7 @@ How the agent company works (roles, teams, budget): `docs/COMPANY.md`; your team
 - SQL INSERTs name their columns; new columns go in `fp/db.py` `_ADDED_COLUMNS` so old databases migrate.
 - Shared contracts (`fp/db.py`, `fp/markets.py`, `fp/teams.py`, `fp/names.py`) change only through the CEO.
 - Network fetches: 30s timeout, `User-Agent: Mozilla/5.0`, raw response saved under `data/raw/`. Ingest is idempotent per week.
-- Teams through `fp.teams.norm_team`, names through `fp.names.search_name`.
+- Teams through each sport's teams module (NFL `fp.teams.norm_team`, NBA `fp.nba_teams.norm_team`), names through `fp.names.search_name`.
 - When a site blocks automated access, respect the block and offer a manual file import instead (ADR 0006).
 - API change: bump `fp/pipeline.py` `VERSION` and `PAGE_VERSION` in `web/refresh.js` together; the page warns when the server is older.
 - Plain HTML/JS front end, no new frameworks. Keep it simple and working.

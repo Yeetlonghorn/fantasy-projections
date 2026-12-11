@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const POS=["ALL","QB","RB","WR","TE","DST"];
-const S={pool:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},run:null,dg:null,sort:"proj",dir:-1};
+const S={pool:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},run:null,dg:null,sort:"proj",dir:-1,lus:[],lusDg:null};
 const val=p=>p.salary?p.proj/(p.salary/1000):0;
 const col={name:p=>p.name,position:p=>p.position,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val};
 
@@ -40,12 +40,13 @@ $("go").onclick=async()=>{
   $("err").textContent="";$("status").textContent="Optimizing…";$("go").disabled=true;
   try{const r=await post("/api/optimize");
     if(!r.ok){$("err").textContent=await errText(r);$("status").textContent="";return}
-    const j=await r.json();$("status").textContent=`${j.n} lineups`;$("csv").disabled=false;show(j);
+    const j=await r.json();S.lus=j.lineups||[];S.lusDg=S.dg;$("status").textContent=`${j.n} lineups`;$("csv").disabled=!S.lus.length;show(j);
   }finally{$("go").disabled=false}
 };
-$("csv").onclick=async()=>{
-  const r=await post("/api/optimize/csv");if(!r.ok){$("err").textContent=await errText(r);return}
-  const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());a.download=`dk_lineups_${S.dg}.csv`;a.click();
+$("csv").onclick=()=>{ // built from the lineups on screen, so the file always matches the cards (randomness included)
+  if(!S.lus.length)return;
+  const txt="QB,RB,RB,WR,WR,WR,TE,FLEX,DST\n"+S.lus.map(lu=>lu.players.map(p=>p.dk_player_id).join(",")).join("\n")+"\n";
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv"}));a.download=`dk_lineups_${S.lusDg}.csv`;a.click();
 };
 function show(j){
   $("expo").innerHTML=j.exposure.map(e=>`<tr><td class="l"><span class="pos ${e.position}">${e.position}</span> ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
@@ -68,7 +69,7 @@ function cards(){
     lu.players.map(p=>`<tr><td class="mut">${p.slot}</td><td class="l">${esc(p.name)}</td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>"}).join("");
 }
 async function loadPool(){
-  S.lock.clear();S.excl.clear();S.exp={};$("cards").innerHTML="";$("esum").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;
+  S.lock.clear();S.excl.clear();S.exp={};$("cards").innerHTML="";$("esum").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;S.lus=[];
   if(!S.run||!S.dg){S.pool=[];render();$("err").textContent=S.dg?"No run for this week.":"";return}
   $("err").textContent="";
   const dg=S.dg,run=S.run;

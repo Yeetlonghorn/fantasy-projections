@@ -1,0 +1,13 @@
+# NBA injuries, traded players, and when a default setting changes
+
+The Owner answered the open NBA build questions on 2026-12-11 (`docs/owner-questions.md`). Most kept the temporary answer until the backtest has 10 scored game days. Four changed how projections are built:
+
+- **Doubtful counts as OUT.** Setting `out_statuses` = OUT, DOUBT. Doubtful players rarely play, so leaving them their full minutes overstated them and starved their teammates. Their minutes flow to teammates through the position mix, exactly like OUT (ADR 0015). The page shows "DOUBT" in the Status column.
+- **Sit chance in Floor/Median/Ceiling, not in DK points.** Setting `sit_chance`. A player tagged QUES, GTD or DTD has a 50% chance to sit, and PROB has 25% (RotoWire's play-probability classes; `fp.model.nba_simulate.PLAY_CHANCE`). That share of his simulated games scores 0, which moves his Floor, Median, Ceiling and sd. His DK points (the optimizer's number) and minutes stay as if he plays: the Owner knows before lock, and late swap covers a scratch, so a cut mean would only bend the optimizer. We rejected scaling minutes by play probability for the same reason. The status decides the chance, not RotoWire's per-player percentage, because re-runs keep only the status.
+- **Just-traded players without props get 0.75 x their old team's minutes.** Setting `traded_factor`. Applies when his last game this season was for another team and he has no minutes for his new one yet. It replaces "no minutes until he plays for his new team", which zeroed real rotation players. Most traded rotation players play right away, often in a smaller role at first. The team's 241.5-minute total still bounds it. A re-run applies it only to players in the source run's snapshot, so a trade after the run adds nobody.
+- **A default setting changes only by this rule:** at least 10 scored game days; the variant beats the same-settings re-run on most days with a paired range that excludes zero; and the daily history fit (per-stat rates, ADR 0016, or implied-minutes weights) points the same way. The Owner approves each change. Nothing changes a default on its own.
+
+## Consequences
+- Each change is a setting in `fp/nba_db.py` `DEFAULT_SETTINGS`. A stored run's settings without the key (runs before 2026-12-11) keep the old behavior, so re-runs still reproduce what the site showed.
+- Questionable players' Floor is often 0 now, and their Ceiling falls a little (the 90th percentile of the mix is about the 80th of the games he plays). Floor-Ceiling coverage in the backtest will judge it.
+- All three numbers (Doubtful as OUT, the play chances, 0.75) are PROVISIONAL, pending the backtest.

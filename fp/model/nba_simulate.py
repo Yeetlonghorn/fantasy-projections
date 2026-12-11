@@ -28,6 +28,10 @@ from fp.model.simulate import summarize
 N_SIMS = 5000
 MINUTES_SD = 6.0
 MAX_MINUTES = 48.0
+# Chance an injury-tagged player plays, by status (RotoWire's play-probability classes; setting sit_chance,
+# Owner 2026-12-11). Used only for Floor/Median/Ceiling and sd: the reported mean stays "if he plays", because
+# the Owner knows before lock and late swap covers a scratch. DOUBT is treated as OUT, so it rarely reaches here.
+PLAY_CHANCE = {"DOUBT": 0.25, "QUES": 0.5, "GTD": 0.5, "DTD": 0.5, "PROB": 0.75}
 
 
 def seed_for(game_day: str, player_id: str) -> int:
@@ -54,8 +58,11 @@ def _draw(rng: np.random.Generator, stat: str, mean: float, scale: np.ndarray) -
     return out
 
 
-def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int, n: int = N_SIMS) -> dict:
-    """-> {mean, sd, p10, p50, p90, bonus, stat_sd {stat: sd}} for one player's stat means and projected minutes."""
+def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int, n: int = N_SIMS,
+                    play_chance: float = 1.0) -> dict:
+    """-> {mean, sd, p10, p50, p90, bonus, stat_sd {stat: sd}} for one player's stat means and projected minutes.
+    play_chance < 1: that share of draws (after the playing draws, so they are unchanged) score 0; sd, p10, p50
+    and p90 come from the mix, while mean, bonus and stat_sd stay as if he plays."""
     rng = np.random.default_rng(seed)
     if minutes is None or minutes <= 0:
         scale = np.ones(n)
@@ -73,7 +80,13 @@ def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int
     bonus = nba_markets.DK_DOUBLE_DOUBLE * (n_dd >= 2) + nba_markets.DK_TRIPLE_DOUBLE * (n_dd >= 3)
     bonus_mean = float(bonus.mean())
     mean = nba_markets.dk_points(means) + bonus_mean
-    out = summarize(pts + bonus, exact_mean=mean)
+    total = pts + bonus
+    out = summarize(total, exact_mean=mean)
+    if play_chance < 1.0:
+        shifted = total + (mean - float(total.mean()))       # playing draws, centred on the exact mean
+        mixed = np.where(rng.random(n) < play_chance, shifted, 0.0)
+        q10, q50, q90 = np.percentile(mixed, [10, 50, 90])
+        out.update(sd=float(mixed.std()), p10=float(min(q10, mean)), p50=float(q50), p90=float(max(q90, mean)))
     out["bonus"] = bonus_mean
     out["stat_sd"] = {s: float(d.std()) for s, d in draws.items()}
     return out
