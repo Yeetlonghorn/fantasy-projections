@@ -55,9 +55,11 @@ function render(){
   const rows=S.pool.filter(p=>(S.pos==="ALL"||rp(p).includes(S.pos))&&(!q||(p.name+" "+p.team).toLowerCase().includes(q)));
   const f=col[S.sort];
   rows.sort((a,b)=>{const x=f(a),y=f(b);return (typeof x==="string"?x.localeCompare(y):x-y)*S.dir});
+  const lineupTeams=new Set(S.pool.filter(p=>p.starter).map(p=>p.team));
   $("ntbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),X=S.excl.has(id)||S.teamsOff.has(p.team);
     const st=p.status?`<span class="inj${p.status==="OUT"?" Out":""}" title="Injury status">${esc(p.status)}</span>`:"";
-    const sc=p.starter?`<span class="st${p.starter==="confirmed"?" on":""}" title="${p.starter==="confirmed"?"Confirmed starter":"Expected starter"} (RotoWire lineups)">S</span>`:"";
+    const sc=p.starter?`<span class="st${p.starter==="confirmed"?" on":""}" title="${p.starter==="confirmed"?"Confirmed starter":"Expected starter"} (RotoWire lineups)">S</span>`
+      :p.status!=="OUT"&&lineupTeams.has(p.team)?`<span class="st no" title="Not in the starting five (RotoWire lineups)">S</span>`:"";
     const fz=p.frozen?`<span class="tipd" title="Tipped off: projection frozen, numbers will not change">🔒</span>`:"";
     return `<tr class="${L?"locked":""} ${X?"excluded":""}"><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}${sc}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${f1(p.p90)}</td>

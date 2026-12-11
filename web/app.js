@@ -83,12 +83,14 @@ async function initNba(){
   const STL={OUT:"OUT",DOUBT:"Doubtful",QUES:"Questionable",PROB:"Probable"},STR=["OUT","DOUBT","QUES","GTD","DTD","PROB"];
   const stRank=r=>{if(!r.status)return 99;const i=STR.indexOf(r.status);return i<0?50:i};
   const isOut=r=>r.minutes_source==="out"||r.status==="OUT";
-  const stTip=r=>{const inj=r._run?(r.status?STL[r.status]||r.status:"no tag"):r.injury||"no tag",sp=r.starter==="confirmed"?" · confirmed starter":r.starter==="expected"?" · expected starter":"";
+  // red S: the team's RotoWire lineup is posted (some teammate has a starter tag) and this player is not in it; not shown for OUT
+  const benched=r=>!r.starter&&!isOut(r)&&pl.some(x=>x.team===r.team&&x.starter);
+  const stTip=r=>{const inj=r._run?(r.status?STL[r.status]||r.status:"no tag"):r.injury||"no tag",sp=r.starter==="confirmed"?" · confirmed starter":r.starter==="expected"?" · expected starter":benched(r)?" · not in the starting five":"";
     if(r.status_source==="rotowire")return "RotoWire lineups: "+inj+sp;
     if(r.status_source==="sleeper")return "Sleeper injury status: "+(r._run?STL[r.status]||r.status:r.injury||r.status);
     return "No injury news"+sp};
   const stCell=r=>{const t=r.status?`<span${r.status==="OUT"?' class="out"':""}>${esc(STL[r.status]||r.status)}</span>`:"";
-    const sc=r.starter?` <span class="st${r.starter==="confirmed"?" on":""}">S</span>`:"";
+    const sc=r.starter?` <span class="st${r.starter==="confirmed"?" on":""}">S</span>`:benched(r)?` <span class="st no">S</span>`:"";
     return `<td class="l" title="${esc(stTip(r))}">${t}${sc}</td>`};
   const pulledChip=r=>{if(!r.props_pulled_at)return "";const d=new Date(r.props_pulled_at),w=isNaN(d)?r.props_pulled_at:d.toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
     return ` <span class="inj warn" title="${esc("This player's props disappeared at "+w+". Projection unchanged (warning only).")}">props pulled</span>`};
