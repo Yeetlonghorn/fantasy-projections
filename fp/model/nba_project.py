@@ -33,7 +33,7 @@ What is market and what is fill:
   props_pulled_at are stored on every row; pulled props change nothing in the numbers.
 - SIMULATION (#8, fp.model.nba_simulate; PROVISIONAL): every non-OUT row is simulated minutes first, then stats
   given minutes. With the setting sit_chance, an injury-tagged player's Floor/Median/Ceiling/sd include his chance
-  of sitting (nba_simulate.PLAY_CHANCE by status); his mean stays "if he plays". fp_projections.mean = exact linear DK points + the simulated double/triple-double bonus (stored
+  of sitting (the setting's chance to play by status); his mean stays "if he plays". fp_projections.mean = exact linear DK points + the simulated double/triple-double bonus (stored
   in bonus); sd, p10 (Floor), p50 (Median), p90 (Ceiling) come from the simulated DK points; single-stat sd from
   the draws. market_share stays the linear market fraction. OUT rows are all 0.
 - FREEZE (ADR 0005): a game that has started (status in_progress/final/suspended, or tip_utc <= now; never when
@@ -204,7 +204,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     # Keys added 2026-12-11; a stored run's settings without them (older runs) keep the old behavior.
     out_statuses = settings.get("out_statuses", [nba_status.OUT])
     traded_factor = settings.get("traded_factor")
-    sit_chance = bool(settings.get("sit_chance", False))
+    play_chances = nba_simulate.play_chances(settings.get("sit_chance"))
     out_set = {pid for pid in info if nba_status.is_out(st.get(pid), out_statuses)}
     prop_ids = sorted(p for p in single if p in info and p not in out_set)
 
@@ -358,7 +358,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     for pid in sorted(proj):
         d, p = proj[pid], info[pid]
         means = means_of[pid]
-        play = nba_simulate.PLAY_CHANCE.get((st.get(pid) or {}).get("status"), 1.0) if sit_chance else 1.0
+        play = play_chances.get((st.get(pid) or {}).get("status"), 1.0)
         sim = nba_simulate.simulate_player(means, d["minutes"], nba_simulate.seed_for(game_day, pid),
                                            play_chance=play)
         for stat in nba_db.STATS:

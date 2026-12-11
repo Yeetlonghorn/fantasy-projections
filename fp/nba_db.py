@@ -453,8 +453,10 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "out_statuses": ["OUT", "DOUBT"],   # statuses that take a player's minutes away (old: OUT only)
     "traded_factor": 0.75,              # a just-traded non-starter without props: his minutes for his old team
                                         # this season x this (old: no minutes until he plays for the new team)
-    "sit_chance": True,                 # Floor/Median/Ceiling include the chance an injury-tagged player sits
-                                        # (fp.model.nba_simulate.PLAY_CHANCE); DK points stay as if he plays
+    # Chance to play by status: Floor/Median/Ceiling include the chance an injury-tagged player sits; DK points
+    # stay as if he plays. Stored as the table itself, so a change re-runs exactly (True = the first table,
+    # fp.model.nba_simulate.PLAY_CHANCE_V1, with DTD 0.5; Owner moved DTD to 0.75 on 2026-12-11).
+    "sit_chance": {"DOUBT": 0.25, "QUES": 0.5, "GTD": 0.5, "DTD": 0.75, "PROB": 0.75},
 }
 
 

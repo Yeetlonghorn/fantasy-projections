@@ -257,3 +257,17 @@ def test_past_game_day_ignores_sleeper_out_but_rotowire_out_still_applies(client
                           lineups=[("N8", "NYK", 1, "Out")])
     assert rows["X1"]["minutes"] > 0 and rows["X1"]["status"] is None
     assert rows["N8"]["minutes"] == 0 and rows["N8"]["status"] == "OUT"
+
+
+def test_dtd_plays_three_times_in_four_so_his_median_stays_and_old_runs_keep_half(client, nba, monkeypatch):
+    from fp import nba_db
+    from fp.model import nba_simulate
+    _, base, _ = _variant(client, nba, monkeypatch, "b.db", extra_roster=[X1])
+    _, dtd, _ = _variant(client, nba, monkeypatch, "t.db", extra_roster=[X1], sleeper={"X1": "DTD"})
+    assert dtd["X1"]["status"] == "DTD" and dtd["X1"]["mean"] == pytest.approx(base["X1"]["mean"])
+    assert dtd["X1"]["p10"] == 0 and dtd["X1"]["p50"] > 0     # 25% sits: Floor 0, Median still a real game
+    assert nba_simulate.play_chances(True)["DTD"] == 0.5        # runs stored with sit_chance = true (first table)
+    assert nba_simulate.play_chances(False) == {} and nba_simulate.play_chances(None) == {}
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "sit_chance", True)
+    _, old, _ = _variant(client, nba, monkeypatch, "t0.db", extra_roster=[X1], sleeper={"X1": "DTD"})
+    assert old["X1"]["p50"] < dtd["X1"]["p50"]
