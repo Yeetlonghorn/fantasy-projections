@@ -157,6 +157,43 @@
     get("/api/nba/backtest/tuning").then(d => renderTuning(t, d)).catch(() => {
       t.innerHTML = '<h2>Season weights on past box scores</h2><div class="msg">Could not load the season weights (server older or offline).</div>';
     });
+    const iw = section("iweights", "Implied-minutes stat weights on past props");
+    get("/api/nba/backtest/implied-weights").then(d => renderImpliedWeights(iw, d)).catch(() => {
+      iw.innerHTML = '<h2>Implied-minutes stat weights on past props</h2><div class="msg">Could not load the stat weights (server older or offline).</div>';
+    });
+  }
+  const STAT_LABEL = { pts: "PTS", reb: "REB", ast: "AST", fg3m: "3PM", stl: "STL", blk: "BLK", tov: "TOV" };
+  function renderImpliedWeights(el, d) {
+    let h = '<h2>Implied-minutes stat weights on past props</h2>';
+    const r = d && d.results;
+    if (!d || !d.tuned_at || !r) { el.innerHTML = h + '<div class="msg">Not run yet. It runs once a day with the NBA refresh.</div>'; return; }
+    const stats = r.stats || Object.keys(STAT_LABEL);
+    let when = d.tuned_at;
+    const dt = new Date(d.tuned_at);
+    if (!isNaN(dt)) when = dt.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    h += '<p class="explain">Each prop implies minutes (its line over the player\'s per-minute rate). These weights decide how much each stat counts. Scored against the minutes players actually played; lower error is better. The site\'s weights never change on their own.</p>';
+    h += '<p class="mut">Updated ' + esc(when) + ' &middot; ' + dash(r.rows) + ' player-games over ' + dash(r.days) + ' of ' + dash(r.min_days) + ' game days needed' +
+      (r.first_day ? ' (' + esc(r.first_day) + ' to ' + esc(r.last_day) + ')' : '') + (r.days_waiting ? ' &middot; ' + r.days_waiting + ' more days to add' : '') + '</p>';
+    if (r.recommendation) h += '<p><b>' + esc(r.recommendation) + '</b></p>';
+    const wv = x => num(x) ? String(+Number(x).toFixed(2)).replace(/^0\./, ".") : "-";
+    h += '<div class="scroll"><table id="iwt"><thead><tr><th class="l">Weights</th>' + stats.map(s => '<th>' + (STAT_LABEL[s] || esc(s)) + '</th>').join("") +
+      '<th>Minutes error</th><th>vs current</th><th>Bias</th></tr></thead><tbody>';
+    const cands = (r.candidates || []).slice().sort((a, b) => (num(a.minutes_mae) ? a.minutes_mae : 1e9) - (num(b.minutes_mae) ? b.minutes_mae : 1e9));
+    cands.forEach(c => {
+      const p = c.paired || {};
+      const vsc = c.current ? "-" : (num(p.diff) ? sg2(p.diff) + (num(p.se) ? " &plusmn; " + Number(p.se).toFixed(2) : "") : "-");
+      h += '<tr><td class="l">' + esc(c.name) + '</td>' + stats.map(s => '<td>' + wv((c.weights || {})[s]) + '</td>').join("") +
+        '<td>' + f2(c.minutes_mae) + '</td><td class="' + (c.current ? "" : dcls(p.diff)) + '">' + vsc + '</td><td>' + sg2(c.minutes_bias) + '</td></tr>';
+    });
+    h += '</tbody></table></div>';
+    const ps = r.per_stat || [];
+    if (ps.length) {
+      h += '<table id="iwstat" class="subt"><caption>Each stat alone: minutes implied by that prop vs minutes played</caption><thead><tr><th class="l">Stat</th><th>Rows</th><th>Minutes error</th><th>Bias</th></tr></thead><tbody>';
+      ps.forEach(x => { h += '<tr><td class="l">' + (STAT_LABEL[x.stat] || esc(x.stat)) + '</td><td>' + dash(x.rows) + '</td><td>' + f2(x.minutes_mae) + '</td><td>' + sg2(x.minutes_bias) + '</td></tr>'; });
+      h += '</tbody></table>';
+    }
+    if ((r.caveats || []).length) h += '<ul class="mut small">' + r.caveats.map(x => '<li>' + esc(x) + '</li>').join("") + '</ul>';
+    el.innerHTML = h;
   }
   function renderCompare(el, d) {
     const vs = (d.variants || []);

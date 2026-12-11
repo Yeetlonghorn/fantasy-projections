@@ -309,6 +309,21 @@ CREATE TABLE IF NOT EXISTS backtest_tuning (
     results      TEXT NOT NULL,
     PRIMARY KEY (kind, tuned_at)
 );
+
+-- Single-stat prop consensus means of finished game days, kept for the implied-minutes stat-weight fit
+-- (fp/model/nba_implied_weights.py): the consensus takes ~30 s a day, so each finished day is computed once.
+CREATE TABLE IF NOT EXISTS prop_means (
+    game_day     TEXT NOT NULL,
+    player_id    TEXT NOT NULL,
+    market       TEXT NOT NULL,             -- a STATS key
+    mean         REAL NOT NULL,
+    PRIMARY KEY (game_day, player_id, market)
+);
+-- One row per finished game day whose means are in prop_means (also days with no matched props).
+CREATE TABLE IF NOT EXISTS prop_means_days (
+    game_day     TEXT PRIMARY KEY,
+    computed_at  TEXT NOT NULL
+);
 """
 
 
