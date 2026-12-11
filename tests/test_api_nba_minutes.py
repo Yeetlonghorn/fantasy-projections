@@ -217,8 +217,21 @@ def test_opening_night_falls_back_to_recent_minutes_of_any_season(client, nba):
     assert rows["B1"]["minutes_source"] == "fill"
 
 
-def test_traded_player_without_props_gets_no_fill_until_he_plays_for_new_team(client, nba):
-    # T1 is now on NYK, but every box row is for BOS.
+def test_traded_player_without_props_gets_old_team_minutes_times_traded_factor(client, nba):
+    # T1 is now on NYK, but every box row is for BOS (Owner 2026-12-11: old team's minutes x 0.75).
+    def setup(con):
+        con.execute("UPDATE box_scores SET team='BOS' WHERE player_id='T1'")
+    _seed(nba, extra_roster=[("T1", "Traded Guy", "SG", "NYK", [(25, 10)] * 5)], setup=setup)
+    _, rows, _ = _get(client)
+    t1 = rows["T1"]
+    assert t1["minutes_source"] == "fill" and t1["minutes"] > 0
+    assert t1["recent_minutes"] == pytest.approx(25 * 0.75) and "N1" in rows
+
+
+def test_traded_player_without_props_gets_no_fill_under_the_old_settings(client, nba, monkeypatch):
+    # Runs stored before 2026-12-11 have no traded_factor: he waits until he plays for his new team.
+    from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "traded_factor", None)
     def setup(con):
         con.execute("UPDATE box_scores SET team='BOS' WHERE player_id='T1'")
     _seed(nba, extra_roster=[("T1", "Traded Guy", "SG", "NYK", [(25, 10)] * 5)], setup=setup)

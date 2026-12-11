@@ -17,6 +17,7 @@ Field sim: ~1,000 lineups, each redrawing player projections from their distribu
 
 ## Status
 - Optimizer: SciPy milp, locks/excludes, exposures, optional stacking, min salary, randomness, CSV export; per-lineup "exposure sum" vs set average.
+- NFL Download CSV is built in the page from the lineups on screen (2026-12-11, Owner answer), like NBA: no second optimizer run, so randomness can no longer make the file differ from the cards. `/api/optimize/csv` stays for scripts.
 - NBA Classic optimizer built in `fp/optimizer/nba.py` (slot MILP, exclude team, locks/exposure/min-unique/randomness, DK CSV); shares its outer loop with NFL (`dk.build_lineups`).
 - NBA late swap is part of the optimizer (2026-12-10, Owner request): `swap_utc` on `/api/nba/optimize` (and /csv) leaves out players whose game tips before it unless locked; `tips` on `/api/nba/pool`. The separate engine (`nba.late_swap`, `optimize(fixed=)`) and `POST /api/nba/late_swap` were removed. API v19.
 - NBA #11 and #12 built on `wip`, awaiting Owner release. Not proven: optimizer and late swap were checked on a scratch copy of real data only (no locked slate seen); no backtest of lineups. Late swap has no DK entries-file import (Owner swaps by hand on DraftKings; backlog follow-up). A non-Classic (Showdown) CSV imported by hand gives only "no feasible lineups" (not fixed). No open BLOCKED questions for DFS.

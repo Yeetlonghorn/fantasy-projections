@@ -5,8 +5,9 @@ when he has no row there (not listed, or the page could not be read), his Sleepe
 Sleeper only knows today's status, so it is used only for today's and later game days; a past game day (old days,
 backtests) uses its kept lineups rows alone.
 
-Status codes: 'OUT' (0 minutes, his minutes go to teammates), 'DOUBT', 'QUES', 'PROB', 'GTD', 'DTD' (shown only;
-the projection does not change), None (no injury news). An unknown tag is kept upper-cased and never means OUT.
+Status codes: 'OUT' (0 minutes, his minutes go to teammates), 'DOUBT' (treated as OUT too, setting out_statuses),
+'QUES', 'PROB', 'GTD', 'DTD' (minutes unchanged; a chance he sits widens Floor/Median/Ceiling, setting sit_chance),
+None (no injury news). An unknown tag is kept upper-cased and never means OUT.
 starter = the team card's lineup status ('expected' | 'confirmed') when the player is one of RotoWire's five.
 """
 from __future__ import annotations
@@ -47,8 +48,10 @@ def today_et() -> str:
     return datetime.now(ZoneInfo("America/New_York")).date().isoformat()
 
 
-def is_out(st: Optional[dict]) -> bool:
-    return bool(st) and st.get("status") == OUT
+def is_out(st: Optional[dict], out_statuses: Iterable[str] = (OUT,)) -> bool:
+    """True when the status takes the player's minutes away. out_statuses: the NBA setting of that name
+    (default ['OUT', 'DOUBT'] since 2026-12-11; OUT only for older runs)."""
+    return bool(st) and st.get("status") in set(out_statuses)
 
 
 def day_status(con: sqlite3.Connection, game_day: str,

@@ -384,7 +384,8 @@ def test_rate_params_and_recent_games_are_settings(client, dbs):
     from fp import nba_db
     _history(dbs[1])
     s = client.get("/api/nba/settings").json()
-    assert s == {"rate_params": nba_db.DEFAULT_RATE_PARAMS, "recent_games": 5}
+    assert s == {"rate_params": nba_db.DEFAULT_RATE_PARAMS, "recent_games": 5, "out_statuses": ["OUT", "DOUBT"],
+                 "traded_factor": 0.75, "sit_chance": True}
     one = {"half_life": None, "season_decay": 0.0, "shrinkage": 0.0}
     r = client.put("/api/nba/settings", json={"rate_params": {"pts": one}, "recent_games": 2})
     assert r.status_code == 200
@@ -639,6 +640,9 @@ def test_default_slate_skips_a_slate_that_has_finished(client, dbs):
     from fp import nba_db
     con = nba_db.connect(dbs[1])
     con.execute("UPDATE dk_salaries SET tip_utc='2020-01-01T00:00:00Z' WHERE draft_group_id=500")
+    # 501 tips in the future whatever today's date is (it used to rely on 2026-12-10 not having passed yet)
+    con.execute("UPDATE dk_salaries SET tip_utc='2099-01-01T00:00:00Z' WHERE draft_group_id=501")
+    con.execute("UPDATE dk_slates SET start_utc='2099-01-01T00:00:00Z' WHERE draft_group_id=501")
     con.commit()
     con.close()
     sl = client.get("/api/nba/slates", params={"game_day": "2026-12-10"}).json()["slates"]
@@ -686,8 +690,22 @@ def test_a_dk_block_during_refresh_is_reported_plainly(client, dbs, monkeypatch)
         raise nba_draftkings.DraftKingsBlocked(nba_draftkings.BLOCKED_MSG)
     monkeypatch.setattr(nba_draftkings, "fetch", blocked)
     monkeypatch.setitem(pipeline.status("nba"), "dk_blocked", None)
+    monkeypatch.setitem(pipeline.status("nba"), "last_ok", None)
     pipeline.run_nba("2026-12-10", log=lambda *a: None)
     st = client.get("/api/status", params={"sport": "nba"}).json()
     assert nba_draftkings.BLOCKED_MSG in st["last_error"]
     j = client.get("/api/nba/slates", params={"game_day": "2026-12-10"}).json()
     assert j["blocked"] == nba_draftkings.BLOCKED_MSG and j["slates"] == []
+    # #9 review fix: a block alone is not a failed refresh, so "last updated" still moves forward
+    assert pipeline.status("nba").get("last_ok") is not None and "failed" not in st["last_error"]
+
+
+def test_nba_import_answers_503_when_the_database_is_busy(client, dbs, monkeypatch):
+    import sqlite3
+    from fp.ingest import nba_draftkings
+
+    def busy(con, text, label=None, now=None):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(nba_draftkings, "import_salary_csv", busy)
+    r = client.post("/api/nba/slates/import", content=b"Position,Name\nPG,X\n", headers={"Content-Type": "text/csv"})
+    assert r.status_code == 503 and "busy" in r.json()["detail"]

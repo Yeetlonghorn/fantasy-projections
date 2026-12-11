@@ -144,7 +144,7 @@ async function loadPool(){
   if(!r.ok){notice((await errText(r))+" Press Refresh to build projections.");render();leftUi();return}
   const j=await r.json();
   S.run=j.run_id;S.pool=j.rows||[];S.left=j.left_out||[];S.tips=j.tips||[];S.swap=defSwap();
-  notice(S.slate&&S.slate.locked?"This slate has started: DraftKings no longer takes new lineups for it. Lineups built here are for reference only.":"");
+  notice([S.slate&&S.slate.locked?"This slate has started: DraftKings no longer takes new lineups for it. Lineups built here are for reference only.":"",S.blocked||""].filter(Boolean).join(" "));
   restoreOpt();leftUi();render();
 }
 const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
@@ -156,6 +156,7 @@ async function loadSlates(){
   if(gd0!==S.gd)return; // a newer game day was chosen meanwhile
   const j=r.ok?await r.json():{slates:[],blocked:null};
   SLATES=j.slates||[];
+  S.blocked=SLATES.length&&j.blocked?"DraftKings blocked the last download; these are the salaries saved earlier. If a slate is missing, use Import DK salaries.":"";
   if(!SLATES.length){$("nslate").innerHTML='<option disabled selected>No DK slates</option>';$("nslate").disabled=true;
     notice((j.blocked?j.blocked+" ":"")+"No DraftKings slates for this game day. DraftKings may be blocking automatic downloads: open your contest on draftkings.com, click 'Export to CSV' (salary file), then use Import DK salaries.");
     return loadPool()}

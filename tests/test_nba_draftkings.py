@@ -181,3 +181,71 @@ def test_a_403_is_reported_plainly_and_stores_nothing(con, monkeypatch):
     msg = str(e.value)
     assert "403" in msg and "Import DK salaries" in msg
     assert con.execute("SELECT COUNT(*) FROM dk_slates").fetchone()[0] == 0
+
+
+# --- #9 review fixes (Owner allowed these test edits 2026-12-11)
+def _lobby_get(csv_for):
+    """requests.get stand-in: the lobby, then csv_for(draft group id) -> _Resp for each salary CSV."""
+    def fake_get(url, params=None, **kw):
+        if "getcontests" in url:
+            return _Resp(200, json.dumps(LOBBY).encode())
+        return csv_for(int(params["draftGroupId"]))
+    return fake_get
+
+
+def test_fetch_skips_a_salary_download_that_is_not_a_csv(con, monkeypatch):
+    html = _Resp(200, b"<html><body>Please sign in</body></html>")
+    monkeypatch.setattr(dk.requests, "get", _lobby_get(lambda g: html if g == 158096 else _Resp(200, NIGHT.encode())))
+    monkeypatch.setattr(dk.time, "sleep", lambda s: None)
+    res = dk.fetch(con, DAY, now=BEFORE)
+    assert 158096 in res["skipped"]
+    assert not con.execute("SELECT 1 FROM dk_slates WHERE draft_group_id=158096").fetchone()
+    assert con.execute("SELECT 1 FROM dk_slates WHERE draft_group_id=158098").fetchone()
+
+
+def test_a_block_midway_still_matches_the_slates_stored_before_it(con, monkeypatch):
+    _player(con, "p-luka", "Luka Doncic", "LAL")
+    order = []
+
+    def csv_for(g):
+        order.append(g)
+        return _Resp(200, NIGHT.encode()) if len(order) == 1 else _Resp(403, b"Forbidden")
+    monkeypatch.setattr(dk.requests, "get", _lobby_get(csv_for))
+    monkeypatch.setattr(dk.time, "sleep", lambda s: None)
+    with pytest.raises(dk.DraftKingsBlocked):
+        dk.fetch(con, DAY, now=BEFORE)
+    assert con.execute("SELECT COUNT(*) FROM dk_slates").fetchone()[0] == 1
+    assert con.execute("SELECT player_id FROM dk_salaries WHERE name='Luka Doncic'").fetchone()[0] == "p-luka"
+
+
+def test_an_imported_slate_gives_way_to_the_same_lobby_slate_before_lock_but_stays_after(con, monkeypatch):
+    monkeypatch.setattr(dk.requests, "get", _lobby_get(lambda g: _Resp(200, NIGHT.encode()) if g == 158098
+                                                         else _Resp(200, TURBO.encode())))
+    monkeypatch.setattr(dk.time, "sleep", lambda s: None)
+    imp = dk.import_salary_csv(con, NIGHT, now=BEFORE)["draft_group_id"]
+    dk.fetch(con, DAY, now=BEFORE)
+    ids = {r[0] for r in con.execute("SELECT draft_group_id FROM dk_slates")}
+    assert imp not in ids and 158098 in ids           # before lock: the lobby slate replaces the import
+
+    con.execute("DELETE FROM dk_salaries")
+    con.execute("DELETE FROM dk_slates")
+    con.commit()
+    imp = dk.import_salary_csv(con, NIGHT, now=BEFORE)["draft_group_id"]
+    dk.fetch(con, DAY, now=AFTER)                    # Night has tipped: the import stays, its twin is not stored
+    ids = {r[0] for r in con.execute("SELECT draft_group_id FROM dk_slates")}
+    assert imp in ids and 158098 not in ids
+
+
+def test_an_import_without_game_dates_is_refused(con):
+    lines = NIGHT.lstrip("﻿").splitlines()
+    head = lines[0].split(",")
+    i = head.index("Game Info")
+    blank = [",".join(c if j != i else "" for j, c in enumerate(l.split(","))) for l in lines]
+    with pytest.raises(ValueError, match="Game Info"):
+        dk.import_salary_csv(con, "\n".join(blank) + "\n", now=BEFORE)
+
+
+def test_an_unknown_team_abbreviation_keeps_its_letters_in_the_game_id():
+    text = NIGHT.replace("UTA@LAL", "XYZ@LAL")
+    row = next(r for r in dk.parse_csv(text) if r["name"] == "Luka Doncic")
+    assert row["game_id"] == "2026-12-10_XYZ_LAL" and "None" not in row["game_id"]

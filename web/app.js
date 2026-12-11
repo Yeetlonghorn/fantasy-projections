@@ -92,7 +92,7 @@ async function initNba(){
     if(r.status_source==="sleeper")return "Sleeper injury status: "+(r._run?STL[r.status]||r.status:r.injury||r.status);
     return "No injury news"+sp};
   // Status column: OUT, or the starter S chip. Other injury tags (DOUBT, QUES, GTD, DTD, PROB) show as a chip after the position.
-  const stCell=r=>{if(isOut(r))return `<td class="l" title="${esc(stTip(r))}"><span class="out">OUT</span></td>`;
+  const stCell=r=>{if(isOut(r))return `<td class="l" title="${esc(stTip(r)+(r.status==="DOUBT"?" · Doubtful counts as OUT: 0 minutes":""))}"><span class="out">${r.status==="DOUBT"?"DOUBT":"OUT"}</span></td>`;
     const sc=r.starter?`<span class="st${r.starter==="confirmed"?" on":""}">S</span>`:benched(r)?`<span class="st no">S</span>`:"";
     return `<td class="l" title="${esc(stTip(r))}">${sc}</td>`};
   const stSort=r=>isOut(r)?0:r.starter==="confirmed"?1:r.starter==="expected"?2:benched(r)?3:null;
@@ -101,7 +101,7 @@ async function initNba(){
     return ` <span class="inj warn" title="${esc("Props pulled: this player's props disappeared at "+w+". Projection unchanged (warning only).")}">Props</span>`};
   const f1=v=>v==null?"–":Number(v).toFixed(1);
   const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
-  const PTIP={p10:"10th percentile of simulated DK points (a bad night)",p50:"50th percentile (a typical night)",p90:"90th percentile (a great night)"};
+  const PTIP={p10:"10th percentile of simulated DK points (a bad night). For a player tagged Questionable, GTD, DTD or Probable, Floor, Median and Ceiling include his chance of sitting; DK points do not",p50:"50th percentile (a typical night)",p90:"90th percentile (a great night)"};
   const dkTip=r=>DKT+(r.bonus>0.05?" · includes +"+r.bonus.toFixed(1)+" expected DD/TD bonus":"");
   const DKT="DraftKings Classic points: average of 5,000 simulated games (minutes first, then stats), including the expected double-double/triple-double bonus";
   const drawPl=()=>{
@@ -160,7 +160,10 @@ async function initNba(){
     slates=j.slates||[];
     if(!slates.length){ss.innerHTML='<option disabled selected>No DK slates</option>';ss.disabled=true;
       dk.textContent=j.blocked||noDk;dk.hidden=false;return applySlate(gd)}
-    ss.disabled=false;dk.hidden=true;dk.textContent="";
+    ss.disabled=false;
+    // a block on the last refresh: these are the salaries saved earlier, so say so (a new slate may be missing)
+    if(j.blocked){dk.textContent="DraftKings blocked the last download; these are the salaries saved earlier. If a slate is missing, use Import DK salaries.";dk.hidden=false}
+    else{dk.hidden=true;dk.textContent=""}
     ss.innerHTML=slates.map(s=>`<option value="${s.draft_group_id}">${esc(s.label)} · ${s.games} game${s.games===1?"":"s"} · ${esc(tipFmt(s.start_utc))}${s.locked?" · started":""}</option>`).join("")+'<option value="all">All games</option>';
     let want=null;try{want=localStorage.getItem(LSK(sel.value))}catch(e){}
     const d=slates.find(s=>s.default);
@@ -217,7 +220,8 @@ async function initNba(){
         const np=j.rows.filter(x=>x.minutes_source!=="fill"&&x.minutes_source!=="out").length,no=j.rows.filter(x=>x.minutes_source==="out").length,npp=j.rows.filter(x=>x.props_pulled_at).length;
         const nfz=j.rows.filter(x=>x.frozen_run_id!=null).length;
         const fl=(j.teams||[]).filter(t=>t.flag);
-        m.textContent=j.rows.length+" players projected ("+np+" with props)"+(no?" · "+no+" OUT (0 minutes)":"")+(npp?" · "+npp+" with props pulled":"")+(!j.rows.some(x=>x.status_source)||j.rows.some(x=>x.status_source==="rotowire")?"":" · RotoWire lineups not loaded for this day: statuses from Sleeper")+(nfz?" · "+nfz+" frozen at tip-off":"")+(when?" · updated "+when:"");
+        const future=sel.value>new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York"}).format(new Date());   // later than today (ET)
+        m.textContent=j.rows.length+" players projected ("+np+" with props)"+(no?" · "+no+" OUT (0 minutes)":"")+(npp?" · "+npp+" with props pulled":"")+(future?" · Lineups not posted yet: RotoWire's lineups for later days are for subscribers, so injuries come from Sleeper and there are no starters until game day":!j.rows.some(x=>x.status_source)||j.rows.some(x=>x.status_source==="rotowire")?"":" · RotoWire lineups not loaded for this day: statuses from Sleeper")+(nfz?" · "+nfz+" frozen at tip-off":"")+(when?" · updated "+when:"");
         const tt=[];
         if(um.length){m.textContent+=" · "+um.length+" prop names not matched";
           tt.push(um.slice(0,30).map(u=>u.name+" ("+(u.team||"?")+")").join(", ")+(um.length>30?", …":""))}
