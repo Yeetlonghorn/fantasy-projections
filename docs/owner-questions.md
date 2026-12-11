@@ -8,7 +8,6 @@ Most are numbers the backtest will eventually judge: the Backtest page says "Not
 
 - [ ] **DraftKings block counts as a successful refresh?** (#9) When DraftKings blocks a download, "last updated" still moves forward, because blocks are normal on your network. **Now:** yes.
 - [ ] **When does "last updated" move forward?** (#10) **Now:** unless the odds step or the projections step failed. Other failures show as "Problem: ..." next to the time.
-- [ ] **Faster refreshes before later games?** (#10) The 10-minute refreshes cover only the first tip of the day. **Now:** later tips stay on 30 minutes.
 - [ ] **Allow edits to two test files?** (#9) A permission rule blocked edits to `tests/test_nba_draftkings.py` and `tests/test_api_nba.py`, so three #9 review fixes have no tests yet.
 - [ ] **Add the NBA teams module to CLAUDE.md?** CLAUDE.md says teams go through `fp.teams.norm_team`. NBA uses `fp/nba_teams.py`.
 - [ ] **What rule should change a default setting?** (#14) **Proposal:** at least 10 scored game days, the variant beats the same-settings re-run on most days with a range that excludes zero, and the history-only season-weight fit points the same way.
@@ -22,21 +21,14 @@ Most are numbers the backtest will eventually judge: the Backtest page says "Not
 - [ ] **Circa:** RotoWire has no Circa NBA player props, so Circa's 3× weight applies only to game lines. OK?
 
 **History and rates (#5)**
-- [ ] **Season weights:** **Now:** this season 1, last season 0.5, then 0.25, then 0.125. On box scores alone, faster decay (about 0.15 per season) did slightly better (+0.6%). Not applied.
-- [ ] **Recent minutes:** **Now:** average of the last 5 games played.
 - [ ] **Backfill range:** **Now:** this season plus 2023-24, 2024-25 and 2025-26.
-- [ ] **Low-minute players:** pull small samples toward their position's average? **Now:** no.
 
 **Minutes (#6)**
-- [ ] **Market vs recent minutes blend:** **Now:** 0.7 toward the market, less for thin history.
 - [ ] **Prop weights for implied minutes:** **Now:** points, rebounds and assists 1; threes 0.5; steals, blocks and turnovers 0.25.
-- [ ] **Team minutes target:** **Now:** 241.5 (240 plus a 6% overtime chance).
-- [ ] **Fill limits for players without props:** **Now:** 0.5× to 1.5× their recent minutes, at most 40 minutes. A team is flagged outside 0.67×–1.5×.
 - [ ] **Points scaling:** **Now:** only points and threes move toward the team's implied points, at half strength, capped at ±15%.
 
 **Injuries (#7)**
 - [ ] **Which statuses take minutes away?** **Now:** only OUT. Alternative: scale by RotoWire's play probability (0/25/50/75/100%).
-- [ ] **Where an OUT player's minutes go:** **Now:** half to teammates at his position, half to all teammates without props.
 - [ ] **Pulled props warning:** **Now:** shown any time on the game day, not only near tip-off.
 - [ ] **Just-traded starters:** **Now:** they use this season's recent minutes from any team.
 - [ ] **Other days:** RotoWire's lineups for tomorrow are for subscribers only, so other days use Sleeper only. OK?
@@ -46,10 +38,6 @@ Most are numbers the backtest will eventually judge: the Backtest page says "Not
 - [ ] **Stats move together only through minutes:** **Now:** no extra points/rebounds/assists link. OK?
 - [ ] **Questionable players:** add a chance they sit? **Now:** no.
 - [ ] **Draws:** **Now:** 5,000 per player, seeded so reruns match. Floor, Median and Ceiling are the 10th, 50th and 90th percentiles.
-
-**Tuning (#14)**
-- [ ] **Count 2024-25 in the season-weight fit?** About a third of 2023-24 rows don't match current players. **Proposal:** report every season, decide on 2025-26 and 2026-27.
-- [ ] **One rule for recent minutes?** **Now:** players with props use this season's last 5 games, and the rest use the team's last 5 games.
 
 ## Smaller follow-ups (no decision needed, just know)
 
