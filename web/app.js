@@ -180,9 +180,6 @@ async function initNba(){
       dk.textContent=`Imported ${j.label} — ${j.rows} players`+(j.kept?" (slate already started: kept the earlier salaries)":"");dk.hidden=false;
     }catch(e){dk.textContent="Import failed: "+e;dk.hidden=false}
     finally{b.disabled=false;b.textContent="Import DK salaries (CSV)";$("nbaimpfile").value=""}};
-  const spread=g=>{const x=g.spread_home;if(x==null)return "–";const a=Math.abs(x).toFixed(1);return x<0?g.home_team+" -"+a:x>0?g.away_team+" -"+a:"PK"};
-  const srcT={team_total:"from team total",spread_total:"from spread + total"};
-  const implied=g=>g.away_implied==null||g.home_implied==null?"–":`<span title="${esc(srcT[g.away_implied_source]||"")}">${esc(g.away_team)} ${f1(g.away_implied)}</span> · <span title="${esc(srcT[g.home_implied_source]||"")}">${esc(g.home_team)} ${f1(g.home_implied)}</span>`;
   try{
     const days=await (await fetch("/api/nba/game_days")).json();
     if(!days.length){sel.innerHTML="<option>None yet</option>";sel.disabled=true;
@@ -191,13 +188,6 @@ async function initNba(){
     const di=days.findIndex(d=>d.default);sel.selectedIndex=di>=0?di:0;
     const go=async()=>{try{
       const gd=encodeURIComponent(sel.value);
-      const gr=await fetch("/api/nba/games?game_day="+gd);
-      if(!gr.ok)throw new Error(gr.status);
-      const gs=(await gr.json()).games||[];
-      $("nbagames").innerHTML=gs.length?`<table><tr><th class="l">Tip</th><th class="l">Game</th><th class="l">Status</th><th class="l">Spread</th><th>Total</th><th class="l">Implied</th></tr>`+gs.map(g=>{
-        const sc=g.away_score==null||g.home_score==null?"":" "+g.away_score+"-"+g.home_score;
-        const stt={scheduled:"Scheduled",in_progress:"Live"+sc,final:"Final"+sc,postponed:"Postponed",canceled:"Canceled"}[g.status]||g.status;
-        return `<tr><td class="l">${esc(tipFmt(g.tip_utc))}</td><td class="l">${esc(g.away_team)} @ ${esc(g.home_team)}</td><td class="l">${esc(stt)}</td><td class="l">${esc(spread(g))}</td><td>${f1(g.total)}</td><td class="l">${implied(g)}</td></tr>`}).join("")+"</table>":"No games on this day.";
       const pr=await fetch("/api/nba/players?game_day="+gd);
       if(!pr.ok)throw new Error(pr.status);
       const pj=await pr.json();
@@ -230,7 +220,7 @@ async function initNba(){
         if(noHist)m.textContent+=" "+histNote;
       }else{m.title="";m.textContent=noHist?histNote:"No NBA projections for this game day yet."}
       dkSuf="";dkMsg();
-    }catch(e){$("nbagames").innerHTML="";$("nbaptable").innerHTML="";$("nbaq").hidden=true;m.textContent="Could not reach the server."}};
+    }catch(e){$("nbaptable").innerHTML="";$("nbaq").hidden=true;m.textContent="Could not reach the server."}};
     sel.onchange=go;go();
   }catch(e){m.textContent="Could not reach the server."}
 }
