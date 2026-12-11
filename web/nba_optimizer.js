@@ -2,8 +2,7 @@
 (function(){
 if(window.fpSport!=="nba")return;
 const POS=["ALL","PG","SG","SF","PF","C"];
-const S={tips:[],pool:[],left:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},teamsOff:new Set(),run:null,gd:null,dg:null,slate:null,sort:"proj",dir:-1,lus:[],es:null};
-window.fpNbaOpt=S; // read-only use by nba_late_swap.js
+const S={tips:[],pool:[],left:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},swap:null,run:null,gd:null,dg:null,slate:null,sort:"proj",dir:-1,lus:[],es:null};
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}return null};
 const SLK=d=>"fp.nbaSlate."+d,OPK=g=>"fp.nbaOpt."+g,SETK="fp.nbaOptSettings";
 const SET=["nn","nmin_unique","nrandomness","nmin_salary","nmax_exposure"];
@@ -20,15 +19,14 @@ const errText=async r=>{try{const j=await r.json(),d=j.detail;
 
 // ---- saved work
 function saveOpt(){if(!S.dg)return;
-  LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp,teamsOff:[...S.teamsOff]}))}
-function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};S.teamsOff=new Set();
+  LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp}))}
+function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};
   let o=null;try{o=JSON.parse(LS(OPK(S.dg))||"null")}catch(e){}
   if(!o)return;
-  const ids=new Set(S.pool.map(p=>p.dk_player_id)),teams=new Set(S.pool.map(p=>p.team));
+  const ids=new Set(S.pool.map(p=>p.dk_player_id));
   (o.lock||[]).forEach(i=>{if(ids.has(i))S.lock.add(i)});
   (o.excl||[]).forEach(i=>{if(ids.has(i)&&!S.lock.has(i))S.excl.add(i)});
   Object.entries(o.exp||{}).forEach(([k,v])=>{if(ids.has(+k))S.exp[k]=v});
-  (o.teamsOff||[]).forEach(t=>{if(teams.has(t))S.teamsOff.add(t)});
 }
 function saveSettings(){const o={};SET.forEach(k=>o[k]=$(k).value);LS(SETK,JSON.stringify(o))}
 function restoreSettings(){let o=null;try{o=JSON.parse(LS(SETK)||"null")}catch(e){}
@@ -38,10 +36,21 @@ function restoreSettings(){let o=null;try{o=JSON.parse(LS(SETK)||"null")}catch(e
 // ---- pool table
 function pillUi(){$("npills").innerHTML=POS.map(p=>`<button data-k="${p}" class="${p===S.pos?"on":""}">${p}</button>`).join("");
   $("npills").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.pos=b.dataset.k;pillUi();render()})}
-function teamsUi(){const ts=[...new Set(S.pool.map(p=>p.team))].sort();
-  $("nteams").innerHTML=ts.map(t=>`<button class="nteam${S.teamsOff.has(t)?" off":""}" data-t="${esc(t)}">${esc(t)}</button>`).join("");
-  $("nteams").querySelectorAll("button").forEach(b=>b.onclick=()=>{const t=b.dataset.t;
-    S.teamsOff.has(t)?S.teamsOff.delete(t):S.teamsOff.add(t);saveOpt();teamsUi();render()})}
+// ---- swap time (late swap): players in games that tip before it are left out unless locked
+const tipMs=t=>new Date(t).getTime();
+const early=p=>!!(S.swap&&p.tip_utc&&tipMs(p.tip_utc)<tipMs(S.swap));
+function defSwap(){const t=S.tips||[];if(!t.length)return null;const now=Date.now();
+  return (t.find(x=>tipMs(x.tip_utc)>now)||t[t.length-1]).tip_utc}
+function games(t){const seen={},out=[];
+  S.pool.concat(S.left||[]).forEach(p=>{if(t.game_ids.includes(p.game_id)&&!seen[p.game_id]&&p.team&&p.opp){seen[p.game_id]=1;out.push(p.team+"/"+p.opp)}});
+  return out.join(", ")}
+function swapUi(){const t=S.tips||[],sel=$("nswaptime");
+  sel.disabled=!t.length;
+  sel.innerHTML=t.length?t.map((x,i)=>`<option value="${esc(x.tip_utc)}"${x.tip_utc===S.swap?" selected":""}>${esc(tipFmt(x.tip_utc))}${i===0?" (whole slate)":""} · ${esc(games(x))}</option>`).join(""):"<option>No tip-off times</option>";
+  const n=S.pool.filter(early).length,lk=S.pool.filter(p=>early(p)&&S.lock.has(p.dk_player_id)).length;
+  $("nswapinfo").hidden=!n;
+  $("nswapinfo").textContent=n?`Late swap: ${n} players in games before ${tipFmt(S.swap)} are left out unless locked (${lk} locked). Lock the ones already in your lineup.`:""}
+$("nswaptime").onchange=e=>{S.swap=e.target.value;swapUi();render()};
 function leftUi(){const L=S.left||[];$("nleft").hidden=!L.length;if(!L.length)return;
   const out=L.filter(x=>/out/i.test(x.reason||"")).length,rest=L.length-out;
   $("nleft").textContent=`${L.length} left out: ${out} OUT, ${rest} without a projection`;
@@ -52,16 +61,17 @@ function render(){
   document.querySelectorAll("#nthead th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;
     if(S.sort===k)S.dir*=-1;else{S.sort=k;S.dir=k==="name"||k==="team"?1:-1}render()});
   const q=S.q.toLowerCase();
+  swapUi();
   const rows=S.pool.filter(p=>(S.pos==="ALL"||rp(p).includes(S.pos))&&(!q||(p.name+" "+p.team).toLowerCase().includes(q)));
   const f=col[S.sort];
   rows.sort((a,b)=>{const x=f(a),y=f(b);return (typeof x==="string"?x.localeCompare(y):x-y)*S.dir});
   const lineupTeams=new Set(S.pool.filter(p=>p.starter).map(p=>p.team));
-  $("ntbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),X=S.excl.has(id)||S.teamsOff.has(p.team);
+  $("ntbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),E=early(p)&&!L,X=S.excl.has(id)||E;
     const st=p.status?`<span class="inj${p.status==="OUT"?" Out":""}" title="Injury status">${esc(p.status)}</span>`:"";
     const sc=p.starter?`<span class="st${p.starter==="confirmed"?" on":""}" title="${p.starter==="confirmed"?"Confirmed starter":"Expected starter"} (RotoWire lineups)">S</span>`
       :p.status!=="OUT"&&lineupTeams.has(p.team)?`<span class="st no" title="Not in the starting five (RotoWire lineups)">S</span>`:"";
     const fz=p.frozen?`<span class="tipd" title="Tipped off: projection frozen, numbers will not change">🔒</span>`:"";
-    return `<tr class="${L?"locked":""} ${X?"excluded":""}"><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}${sc}</td>
+    return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game tips before the swap time: left out unless locked"':""}><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}${sc}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${f1(p.p90)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
     <td><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button></td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
@@ -76,7 +86,7 @@ function render(){
 function body(){
   const g=id=>+$(id).value,ex={};
   for(const [k,v] of Object.entries(S.exp))ex[k]=v/100;
-  return {game_day:S.gd,draft_group_id:S.dg,run_id:S.run,n:g("nn"),locks:[...S.lock],excludes:[...S.excl],exclude_teams:[...S.teamsOff],
+  return {game_day:S.gd,draft_group_id:S.dg,run_id:S.run,n:g("nn"),locks:[...S.lock],excludes:[...S.excl],swap_utc:S.swap,
     exposures:ex,max_exposure:g("nmax_exposure")/100,min_unique:g("nmin_unique"),randomness:g("nrandomness"),min_salary:g("nmin_salary")};
 }
 const post=url=>fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body())});
@@ -118,19 +128,18 @@ function cards(){
 function clearResults(){S.lus=[];S.es=null;$("ncards").innerHTML="";$("nesum").innerHTML="";$("nexpo").innerHTML="";$("ncsv").disabled=true;$("nstatus").textContent=""}
 
 // ---- loading
-const poolDone=()=>document.dispatchEvent(new Event("fp:nbapool"));
 async function loadPool(){
   clearResults();$("nerr").textContent="";
-  S.pool=[];S.left=[];S.run=null;S.tips=[];
-  if(!S.dg){render();teamsUi();leftUi();poolDone();return}
+  S.pool=[];S.left=[];S.run=null;S.tips=[];S.swap=null;
+  if(!S.dg){render();leftUi();return}
   const dg=S.dg,gd=S.gd;
   const r=await fetch(`/api/nba/pool?game_day=${encodeURIComponent(gd)}&draft_group_id=${dg}`);
   if(dg!==S.dg||gd!==S.gd)return; // a newer slate was chosen meanwhile
-  if(!r.ok){notice((await errText(r))+" Press Refresh to build projections.");render();teamsUi();leftUi();poolDone();return}
+  if(!r.ok){notice((await errText(r))+" Press Refresh to build projections.");render();leftUi();return}
   const j=await r.json();
-  S.run=j.run_id;S.pool=j.rows||[];S.left=j.left_out||[];S.tips=j.tips||[];
+  S.run=j.run_id;S.pool=j.rows||[];S.left=j.left_out||[];S.tips=j.tips||[];S.swap=defSwap();
   notice(S.slate&&S.slate.locked?"This slate has started: DraftKings no longer takes new lineups for it. Lineups built here are for reference only.":"");
-  restoreOpt();teamsUi();leftUi();render();poolDone();
+  restoreOpt();leftUi();render();
 }
 const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
 let SLATES=[];
@@ -154,7 +163,7 @@ async function loadSlates(){
 $("nslate").onchange=()=>{S.dg=+$("nslate").value;S.slate=SLATES.find(s=>s.draft_group_id===S.dg);LS(SLK(S.gd),String(S.dg));loadPool().catch(()=>{$("nerr").textContent="Could not reach the server."})};
 $("ngameday").onchange=()=>{S.gd=$("ngameday").value;loadSlates().catch(()=>{$("nerr").textContent="Could not reach the server."})};
 $("nq").oninput=e=>{S.q=e.target.value;render()};
-$("nclear").onclick=()=>{S.lock.clear();S.excl.clear();S.exp={};S.teamsOff.clear();saveOpt();teamsUi();render()};
+$("nclear").onclick=()=>{S.lock.clear();S.excl.clear();S.exp={};saveOpt();render()};
 $("nimp").onclick=()=>$("nimpfile").click();
 $("nimpfile").onchange=async()=>{
   const f=$("nimpfile").files[0];if(!f)return;

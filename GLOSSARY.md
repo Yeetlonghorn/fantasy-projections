@@ -118,10 +118,10 @@ Chalk: heavily owned players. Leverage: being underweight chalk or overweight lo
 Stack: a QB with his own receivers. Bring-back: a player from the opposing team in the same lineup. Both are optional settings.
 
 **Late swap**:
-Re-optimizing a lineup the Owner holds, keeping players from games that tip before the *swap time* and refilling the rest. Planning tool: the Owner makes the swap on DraftKings by hand.
+Building lineups from the *swap time* on: in the NBA Optimizer, players from games that tip before it are left out unless the Owner locks them (lock the ones already in the lineup); the rest is optimized as usual. Planning tool: the Owner makes the swap on DraftKings by hand.
 
 **Swap time**:
-The tip-off time the Owner picks for a late swap; it pretends the clock is at that time. Games tipping before it are locked, whatever the real clock says.
+The tip-off time picked in the NBA Optimizer's Swap time menu (it replaced the team-exclude bar); it pretends the clock is at that time. The first tip = the whole slate. Defaults to the next tip still to come.
 _Avoid_: lock time (DraftKings' term for the slate's first tip-off)
 
 **Not proven yet**:

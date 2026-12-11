@@ -39,7 +39,8 @@
  <div class="panel"><h2>Player pool <span class="mut" id="npinfo"></span></h2>
   <div class="bar"><div class="pills" id="npills"></div><input id="nq" placeholder="Search" size="16">
    <button id="nclear">Clear locks / excludes</button></div>
-  <div class="bar" id="nteams" title="Click a team to exclude all its players"></div>
+  <div class="bar"><label class="mut" title="Late swap: players in games that tip before this time are left out unless you lock them. Lock the ones already in your lineup.">Swap time <select id="nswaptime"></select></label></div>
+  <div class="mut" id="nswapinfo" style="margin:4px 0" hidden></div>
   <div class="mut" id="nleft" style="margin:4px 0" hidden></div>
   <div class="scroll"><table><thead id="nthead"></thead><tbody id="ntbody"></tbody></table></div>
  </div>
@@ -58,6 +59,6 @@
   <div class="panel" style="margin-top:10px"><h2>Exposure</h2><div class="scroll" style="max-height:40vh"><table><thead><tr><th class="l">Player</th><th class="l">Team</th><th>Sal</th><th>Proj</th><th>Count</th><th>%</th></tr></thead><tbody id="nexpo"></tbody></table></div></div>
  </div>
 </div>
-<div class="mut" id="nesum" style="margin:.5em 0"></div><div class="cards" id="ncards"></div><div class="panel" id="nswap" style="margin-top:14px"></div></main>
-<script src="sport.js"></script><script src="optimizer.js"></script><script src="nba_optimizer.js"></script><script src="nba_late_swap.js"></script><script src="refresh.js"></script><script src="align.js"></script>
+<div class="mut" id="nesum" style="margin:.5em 0"></div><div class="cards" id="ncards"></div></main>
+<script src="sport.js"></script><script src="optimizer.js"></script><script src="nba_optimizer.js"></script><script src="refresh.js"></script><script src="align.js"></script>
 </body></html>
