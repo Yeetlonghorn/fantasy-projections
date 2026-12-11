@@ -7,6 +7,7 @@
 ## Status
 - Rankings (tabs, positions incl. K/LB/DB/IDP, Games window), Optimizer (pool, settings, lineup cards, exposure, import salaries, CSV download), Refresh with last-updated and progress.
 - NFL | NBA header toggle (`web/sport.js`, saved in localStorage `fp.sport`; switching reloads the page). NBA mode: Rankings shows a game-day picker and an empty state, Optimizer shows a "not built yet" notice; Refresh and status follow the sport on screen (`/api/status?sport=`, `/api/refresh?sport=`). API v4. (#2, on `wip`)
+- NFL Rankings stat columns: prop-based stats in normal colour (tooltip: prop consensus, N books), usage-model fill-ins muted (tooltip: no prop), same as NBA. `/api/projections` rows gain `sources` and `n_books` per stat. API v18.
 - Next: NBA table, NBA optimizer, late-swap builder per `docs/nba-plan.md`.
 - Next (approved): save all settings in browser local storage + "Reset to original" button.
 - NBA game days (#3): game-day picker with game counts + games table with tip times and status.

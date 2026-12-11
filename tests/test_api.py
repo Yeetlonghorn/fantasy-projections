@@ -48,6 +48,11 @@ def test_projections_dk(client):
     assert all((r["injury"] or {}).get("status") != "Active" for r in rows)
     qb = next(r for r in rows if r["position"] == "QB")
     assert "pass_yds" in qb["stats"]
+    for r in rows:
+        assert set(r["sources"]) == set(r["stats"]) == set(r["n_books"])
+        assert set(r["sources"].values()) <= {"market", "model"}
+    srcs = [v for r in rows for v in r["sources"].values()]
+    assert "market" in srcs and "model" in srcs
 
 
 def test_projections_filters(client):
