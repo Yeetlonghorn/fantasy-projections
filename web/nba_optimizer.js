@@ -55,6 +55,15 @@ function leftUi(){const L=S.left||[];$("nleft").hidden=!L.length;if(!L.length)re
   const out=L.filter(x=>/out/i.test(x.reason||"")).length,rest=L.length-out;
   $("nleft").textContent=`${L.length} left out: ${out} OUT, ${rest} without a projection`;
   $("nleft").title=L.map(x=>`${x.name} (${x.team}, $${(x.salary||0).toLocaleString()}): ${x.reason}`).join("\n")}
+// ---- status chips: one-letter injury tag (full word on hover) and the starter S chip
+const INJ={OUT:["O","Out"],DOUBT:["D","Doubtful"],QUES:["Q","Questionable"],GTD:["G","Game-time decision"],DTD:["D","Day-to-day"],PROB:["P","Probable"]};
+const injChip=p=>{if(!p.status)return "";const [l,w]=INJ[p.status]||[String(p.status).charAt(0),p.status];
+  const c=p.status==="OUT"?" Out":p.status==="DOUBT"?" Doubtful":"";
+  return `<span class="inj${c}" title="${esc(w)} (${esc(p.status)})">${esc(l)}</span>`};
+let LT=null,LTpool=null; // teams whose RotoWire lineup is posted (cached per pool)
+const startChip=p=>{if(LTpool!==S.pool){LTpool=S.pool;LT=new Set(S.pool.filter(x=>x.starter).map(x=>x.team))}const lt=LT;
+  return p.starter?`<span class="st${p.starter==="confirmed"?" on":""}" title="${p.starter==="confirmed"?"Confirmed starter":"Expected starter"} (RotoWire lineups)">S</span>`
+    :p.status!=="OUT"&&lt.has(p.team)?`<span class="st no" title="Not in the starting five (RotoWire lineups)">S</span>`:""};
 function render(){
   const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"],["p90","Ceiling"]];
   $("nthead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}" class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th></tr>';
@@ -65,11 +74,8 @@ function render(){
   const rows=S.pool.filter(p=>(S.pos==="ALL"||rp(p).includes(S.pos))&&(!q||(p.name+" "+p.team).toLowerCase().includes(q)));
   const f=col[S.sort];
   rows.sort((a,b)=>{const x=f(a),y=f(b);return (typeof x==="string"?x.localeCompare(y):x-y)*S.dir});
-  const lineupTeams=new Set(S.pool.filter(p=>p.starter).map(p=>p.team));
   $("ntbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),E=early(p)&&!L,X=S.excl.has(id)||E;
-    const st=p.status?`<span class="inj${p.status==="OUT"?" Out":""}" title="Injury status">${esc(p.status)}</span>`:"";
-    const sc=p.starter?`<span class="st${p.starter==="confirmed"?" on":""}" title="${p.starter==="confirmed"?"Confirmed starter":"Expected starter"} (RotoWire lineups)">S</span>`
-      :p.status!=="OUT"&&lineupTeams.has(p.team)?`<span class="st no" title="Not in the starting five (RotoWire lineups)">S</span>`:"";
+    const st=injChip(p),sc=startChip(p);
     const fz=p.frozen?`<span class="tipd" title="Tipped off: projection frozen, numbers will not change">🔒</span>`:"";
     return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game tips before the swap time: left out unless locked"':""}><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}${sc}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${f1(p.p90)}</td>
@@ -123,7 +129,7 @@ function cards(){
     const d=Math.round(lu.exposure_sum-avg),c=d>0?"#b45309":d<0?"#2563eb":"inherit";
     const dt=d===0?"±0":(d>0?"+":"−")+Math.abs(d);
     return `<div class="card"><div class="h"><span style="flex:none">#${i+1}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()} · <span title="${esc(TIP)}">Exp ${Math.round(lu.exposure_sum)}%</span> <span style="color:${c};opacity:.85;font-size:.9em" title="${esc(TIP)}">(${dt} vs avg)</span></span></div><table>`+
-    lu.players.map(p=>`<tr><td class="mut">${esc(p.slot)}</td><td class="l">${esc(p.name)}</td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>"}).join("");
+    lu.players.map(p=>`<tr><td class="mut">${esc(p.slot)}</td><td class="l">${esc(p.name)}${injChip(p)}${startChip(p)}</td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>"}).join("");
 }
 function clearResults(){S.lus=[];S.es=null;$("ncards").innerHTML="";$("nesum").innerHTML="";$("nexpo").innerHTML="";$("ncsv").disabled=true;$("nstatus").textContent=""}
 
