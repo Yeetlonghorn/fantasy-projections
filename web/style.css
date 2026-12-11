@@ -75,7 +75,7 @@ header .refresh{display:inline-flex;align-items:center;gap:8px}
 header select{max-width:190px;text-overflow:ellipsis}
 header #imp{white-space:nowrap}
 header{flex-wrap:wrap;row-gap:6px}
-.nbaplayers{margin:8px 12px;max-width:1200px;overflow-x:auto}.nbaplayers input{margin-bottom:8px}.nbaplayers th{position:static;cursor:pointer;white-space:nowrap}.nbaplayers .sm{font-size:11px}
+.nbaplayers{margin:8px 12px;overflow-x:auto}.nbaplayers table{width:auto}.nbaplayers input{margin-bottom:8px}.nbaplayers th{position:static;cursor:pointer;white-space:nowrap}.nbaplayers .sm{font-size:11px}
 .nbaplayers td{white-space:nowrap}
 html[data-sport=nba] header{gap:12px}
 header #nbaslate{max-width:250px}header #nbaimp{white-space:nowrap;padding:4px 8px}
