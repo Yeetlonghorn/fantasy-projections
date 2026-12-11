@@ -1,4 +1,4 @@
-"""NBA refresh schedule (#10): every 10 min in the 90 min before each tip-off plus one last refresh 2 min before it,
+"""NBA refresh schedule (#10): every 10 min in the 90 min before each tip-off plus one last refresh 5 min before it,
 the normal schedule otherwise; NBA and NFL refreshes run apart; a failing NBA source is reported and the run still finishes."""
 from __future__ import annotations
 
@@ -90,21 +90,21 @@ def test_later_tips_get_their_own_pre_tip_window_and_postponed_games_dont_count(
     assert (s["refresh_minutes"], s["next_refresh"], s["pre_tip"]) == (10, "2026-12-11T23:35:00Z", True)
 
 
-def test_one_last_refresh_runs_2_minutes_before_each_tip(client, monkeypatch):
+def test_one_last_refresh_runs_5_minutes_before_each_tip(client, monkeypatch):
     from fp import pipeline
-    now = FIRST_TIP - dt.timedelta(minutes=6)  # 23:54; last refresh ended 23:53, the 10-min one would be after tip
+    now = FIRST_TIP - dt.timedelta(minutes=8)  # 23:52; last refresh ended 23:51, the 10-min one would be after tip
     monkeypatch.setattr(pipeline, "utc_now", lambda: now)
     started("nba", now - dt.timedelta(minutes=1))
-    assert nba_status(client)["next_refresh"] == "2026-12-10T23:58:00Z"
-    now = FIRST_TIP - dt.timedelta(seconds=90)  # 23:58:30, the final refresh has not run yet: due now
+    assert nba_status(client)["next_refresh"] == "2026-12-10T23:55:00Z"
+    now = FIRST_TIP - dt.timedelta(seconds=270)  # 23:55:30, the final refresh has not run yet: due now
     s = nba_status(client)
-    assert s["next_refresh"] == "2026-12-10T23:58:30Z"
-    now = FIRST_TIP - dt.timedelta(seconds=30)  # it ran and ended at 23:59: nothing more before tip
-    started("nba", FIRST_TIP - dt.timedelta(minutes=1))
-    assert nba_status(client)["next_refresh"] == "2026-12-11T00:29:00Z"  # back to the normal 30 min
-    now = dt.datetime(2026, 12, 11, 1, 52, tzinfo=UTC)  # 02:00 tip: refresh ended 01:51, next 10-min mark 02:01
+    assert s["next_refresh"] == "2026-12-10T23:55:30Z"
+    now = FIRST_TIP - dt.timedelta(minutes=2)  # it ran and ended at 23:56: nothing more before tip
+    started("nba", FIRST_TIP - dt.timedelta(minutes=4))
+    assert nba_status(client)["next_refresh"] == "2026-12-11T00:26:00Z"  # back to the normal 30 min
+    now = dt.datetime(2026, 12, 11, 1, 49, tzinfo=UTC)  # 02:00 tip: refresh ended 01:48, 10-min mark 01:58 is too late
     started("nba", now - dt.timedelta(minutes=1))
-    assert nba_status(client)["next_refresh"] == "2026-12-11T01:58:00Z"
+    assert nba_status(client)["next_refresh"] == "2026-12-11T01:55:00Z"
 
 
 def test_the_pre_tip_schedule_runs_only_for_nba(client, monkeypatch):

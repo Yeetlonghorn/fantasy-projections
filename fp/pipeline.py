@@ -260,7 +260,7 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
 # can be (lineups often turn confirmed in the last half hour).
 PRE_TIP_WINDOW = 90
 PRE_TIP_EVERY = 10
-PRE_TIP_FINAL = 2
+PRE_TIP_FINAL = 5  # minutes: a refresh takes about a minute, so this leaves room for a slow one
 
 
 def utc_now() -> datetime:
