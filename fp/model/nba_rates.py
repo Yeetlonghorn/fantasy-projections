@@ -6,12 +6,18 @@ strictly before the game day (no leakage for backtests). The season weights come
 A player with no history in the window gets the pooled rate of his primary position (labeled
 rate_source "position"); with no position or no pooled data for it, the league pool (rate_source "league");
 with no pooled data at all the rates are None (rate_source None).
+A player WITH history has his rates pulled toward that same pooled rate by PRIOR_MINUTES (PROVISIONAL): rate =
+(his weighted stat + PRIOR_MINUTES x pooled rate) / (his weighted minutes + PRIOR_MINUTES). At 150 weighted
+minutes he is halfway; a veteran barely moves. This replaced blending recent minutes into projected minutes as
+the guard against thin histories (ADR 0015).
 """
 from __future__ import annotations
 
 from typing import Dict, List, Optional, Tuple
 
 from fp import nba_db
+
+PRIOR_MINUTES = 150.0   # PROVISIONAL: weighted minutes of pooled rate mixed into every history player's rates
 
 
 def _all_player_ids(con) -> List[str]:
@@ -83,11 +89,15 @@ def player_rates(con, game_day: str, season_weights: List[float],
     for pid in (player_ids if player_ids is not None else _all_player_ids(con)):
         hm = hist.get(pid, 0.0)
         m = wmin.get(pid, 0.0)
-        if m > 0:
-            out[pid] = {"rates": {s: wstat[pid][i] / m for i, s in enumerate(stats)},
-                        "rate_source": "history", "history_minutes": hm}
-            continue
         prior, src = pooled(positions.get(pid))
+        if m > 0:
+            if prior is None:
+                rates = {s: wstat[pid][i] / m for i, s in enumerate(stats)}
+            else:
+                rates = {s: (wstat[pid][i] + PRIOR_MINUTES * prior[s]) / (m + PRIOR_MINUTES)
+                         for i, s in enumerate(stats)}
+            out[pid] = {"rates": rates, "rate_source": "history", "history_minutes": hm}
+            continue
         out[pid] = {"rates": prior, "rate_source": src, "history_minutes": hm}
     return out
 

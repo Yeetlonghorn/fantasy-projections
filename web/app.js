@@ -112,15 +112,15 @@ async function initNba(){
       if(nul(x)||nul(y)){if(nul(x)&&nul(y)){if(k==="mean"){const mx=a[0].minutes,my=b[0].minutes;if(!nul(mx)&&!nul(my)&&mx!==my)return my-mx;if(nul(mx)!==nul(my))return nul(mx)?1:-1}return a[1]-b[1]}return nul(x)?1:-1}
       return (typeof x==="number"?x-y:String(x).localeCompare(String(y)))*pdir||a[1]-b[1]}).map(a=>a[0]);
     if(!pl.length){$("nbaptable").innerHTML="";return}
-    const tipMin="Projected minutes. Players with props: implied minutes from their props blended with recent minutes. Others: recent minutes scaled so each team adds up to 240 (plus expected overtime). Hover a cell for details. OUT players get 0; their recent minutes go to teammates without props, favouring the same position.";
+    const tipMin="Projected minutes. Players with props: the minutes their props imply. Others: the minutes the prop players leave of 240 (plus expected overtime), split by position (G, F, C) and recent minutes. Hover a cell for details. OUT players get 0; teammates without props at their position take their minutes.";
     const minTip=r=>{const s=r.minutes_source;
-      if(isOut(r))return "OUT: 0 minutes; his recent minutes went to teammates without props";
+      if(isOut(r))return "OUT: 0 minutes; teammates without props at his position take his minutes";
       if(!s)return r.minutes==null?"No games played yet":"Average of the last "+r.minutes_games+" games played";
       const X=f1(r.minutes),R=f1(r.recent_minutes);
-      if(s==="props"||s==="props-position"||s==="props-thin")return `Projected ${X} min: implied by props ${f1(r.implied_minutes)} min`+(r.combo_minutes==null?"":` (combos: ${f1(r.combo_minutes)} min)`)+(s==="props-thin"||r.recent_minutes==null?"":` blended with recent minutes ${R}`)+(s==="props-position"?" · implied from position-average rates (no box-score history): rough":"")+(s==="props-thin"?" · few box-score minutes behind the rates and no games this season: rough":"");
+      if(s==="props"||s==="props-position"||s==="props-thin")return `Projected ${X} min: implied by props ${f1(r.implied_minutes)} min`+(r.combo_minutes==null?"":` (combos: ${f1(r.combo_minutes)} min)`)+(r.recent_minutes==null?"":` · recent minutes ${R} (not blended in)`)+(s==="props-position"?" · implied from position-average rates (no box-score history): rough":"")+(s==="props-thin"?" · few box-score minutes behind the rates, so they lean on the position average: rough":"");
       if(s==="recent")return `Projected ${X} min: recent minutes (props did not imply minutes)`;
       const t=tm[r.team]||{};
-      return `No props: recent minutes ${R} (last 5 team games, DNPs count 0) scaled ×${t.fill_scale==null?"?":Number(t.fill_scale).toFixed(2)} to fill the team to ${f1(t.target_minutes)} minutes`+(t.out_minutes>0?` (includes ${f1(t.out_minutes)} OUT minutes from teammates)`:"")};
+      return `No props: recent minutes ${R} (games he played of the team's last 10, divided by at least 5). Gets a share of the ${f1(t.target_minutes!=null&&t.market_minutes!=null?Math.max(0,t.target_minutes-t.market_minutes):null)} minutes the prop players leave, by position and recent minutes`+(t.out_minutes>0?` (the team has ${f1(t.out_minutes)} OUT minutes)`:"")};
     const teamCell=r=>{const t=tm[r.team];return esc(r.team)+(t&&t.flag?` <span class="inj flag" title="${esc("Minutes check: "+t.flag)}">!</span>`:"")};
     const cell=(r,s)=>{const v=r[s];if(v==null)return `<td>–</td>`;
       const src=(r.sources||{})[s];

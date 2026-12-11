@@ -65,17 +65,20 @@ def test_all_seven_props_is_pure_market(con):
     assert fp["minutes_source"] == "props-position"
 
 
-def test_pts_only_fills_other_stats(con):
+def test_pts_only_fills_other_stats(con, monkeypatch):
+    from fp.model import nba_rates
+    monkeypatch.setattr(nba_rates, "PRIOR_MINUTES", 0.0)   # hand rates below
     prop(con, "A", "pts", line=18.5)
     pts_mean = nba_props.consensus(con, DAY)[("A", "pts")]["mean"]
     run = nba_project.build_market_run(con, DAY)
     st = stats(con, run, "A")
     assert st["pts"]["source"] == "market"
-    # #6: fill stats = per-minute rate x PROJECTED minutes (implied blended with recent 25), not recent minutes.
+    # #6: fill stats = per-minute rate x PROJECTED minutes (= implied, ADR 0015), not recent minutes.
     # rates: reb 4/50, ast 6/50 per minute. Implied minutes = 18.5-ish pts / 0.4 per minute, above recent 25.
+    # 50 history minutes (< 150) -> 'props-thin'.
     fp = con.execute("SELECT * FROM fp_projections WHERE run_id=? AND player_id='A'", (run,)).fetchone()
-    assert fp["recent_minutes"] == pytest.approx(25.0) and fp["minutes_source"] == "props"
-    assert 25.0 < fp["minutes"] <= 48.0
+    assert fp["recent_minutes"] == pytest.approx(25.0) and fp["minutes_source"] == "props-thin"
+    assert fp["minutes"] == pytest.approx(fp["implied_minutes"]) and 25.0 < fp["minutes"] <= 48.0
     assert st["reb"]["source"] == "fill" and st["reb"]["n_books"] is None
     assert st["reb"]["mean"] == pytest.approx(4 / 50 * fp["minutes"])
     assert st["ast"]["mean"] == pytest.approx(6 / 50 * fp["minutes"])

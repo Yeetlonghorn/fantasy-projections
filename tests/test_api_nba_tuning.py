@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fp import db
+from fp.model import nba_rates
 
 NOW = dt.datetime(2026, 12, 10, 12, 0, tzinfo=dt.timezone.utc)
 
@@ -128,7 +129,8 @@ def cand(results, name):
     return [c for c in results["candidates"] if c["name"] == name][0]
 
 
-def test_flat_weights_beat_this_season_only_by_hand_numbers(nba, client):
+def test_flat_weights_beat_this_season_only_by_hand_numbers(nba, client, monkeypatch):
+    monkeypatch.setattr(nba_rates, "PRIOR_MINUTES", 0.0)   # hand numbers: unshrunk rates
     seed_two_players(nba)
     tuned(nba)
     res = get(client)["results"]
@@ -151,7 +153,8 @@ def test_flat_weights_beat_this_season_only_by_hand_numbers(nba, client):
     assert get(client)["tuned_at"] == "2026-12-10T12:00:00Z"
 
 
-def test_a_game_on_the_evaluated_day_does_not_change_that_days_predictions(nba, client):
+def test_a_game_on_the_evaluated_day_does_not_change_that_days_predictions(nba, client, monkeypatch):
+    monkeypatch.setattr(nba_rates, "PRIOR_MINUTES", 0.0)   # hand numbers: unshrunk rates
     seed_two_players(nba)
     player(nba, "C", "PG")
     box(nba, "2024-12-02", "C", 10, 1000)       # no history: priced from the position pool of earlier days only
@@ -179,7 +182,7 @@ def test_recent_minutes_use_this_season_only(nba, client):
     # rows with a game this season before them: 11-02 (pred 10 vs 20), 11-03 (15 vs 30), 11-04 (20 vs 25)
     for n in (3, 5, 7, 10, 15):
         assert by_n[n]["rows"] == 3 and by_n[n]["minutes_mae"] == pytest.approx(10.0)
-    assert "no-props fill uses the team's last 5 games" in res["recent_label"]
+    assert "no-props fill uses each player's minutes in the team's last 10 games" in res["recent_label"]
 
 
 def test_current_is_the_owners_saved_weights(nba, client):

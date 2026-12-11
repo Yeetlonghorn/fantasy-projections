@@ -27,21 +27,25 @@ Model-projected stats for players or stats with no props, scaled so a team's tot
 
 **Implied minutes**:
 The NBA minutes a player's prop lines imply: each prop's mean divided by the player's per-minute rate for that stat, combined across props, weighted by how reliable each one is.
-_Avoid_: projected minutes (that's the final blend with recent minutes)
+For a player with props, his projected minutes are his implied minutes (capped at 48), not blended with recent minutes (ADR 0015).
+_Avoid_: market minutes (that's the team's sum of them)
 
 **Per-minute rate**:
-A player's NBA stat per minute played from box-score history before the game day, mixing seasons by the *season weights* (settings); a player with no history gets his position's average rate.
+A player's NBA stat per minute played from box-score history before the game day, mixing seasons by the *season weights* (settings), pulled toward his position's average rate by 150 minutes' worth (a thin history leans on the position, a veteran barely moves); a player with no history gets his position's average rate.
 
 **Recent minutes**:
-The average minutes of a player's last few NBA games played (setting, default 5); the table's Minutes column until implied minutes arrive.
+The average minutes of a player's last few NBA games played (setting, default 5); the table's Minutes column until implied minutes arrive. Shown for players with props, but not part of their projected minutes.
 _Avoid_: projected minutes
 
 **Status** (NBA):
 Whether a player is expected to play on a game day: from his entry on RotoWire's lineups page, else his Sleeper injury status. OUT means 0 minutes; Doubtful, Questionable, Probable, GTD and DTD are shown only.
 _Avoid_: injury status (that's Sleeper's own field, one of the two sources)
 
+**Team fill** (NBA):
+The minutes a team's prop players leave of 240 + expected overtime (241.5), given to its players without props: split by position group (G, F, C) in the team's recent mix of minutes, then by each player's team-recent minutes (his minutes in the team's last 10 games / the games he played, at least 5), capped at 1.5x those or 40. A team goes over 241.5 only when its prop players' minutes do, and is flagged.
+
 **OUT minutes**:
-An OUT player's recent minutes with his team, handed to his teammates without props (favouring his positions) before the 240-minute fill.
+An OUT player's recent minutes with his team. They are not handed out directly: his position group's share of the team fill grows by them, so his teammates without props at his position take them.
 
 **Pulled props**:
 A player's props that disappeared from the books before tip-off; his last props are kept, so the projection does not change, and the page warns.
