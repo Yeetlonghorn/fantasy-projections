@@ -32,7 +32,10 @@ function render(){
     return (typeof x==="string"?x.localeCompare(y):x-y)*st.dir});
   $("tbody").innerHTML=rows.map(r=>{
     const inj=r.injury?`<span class="inj ${esc(r.injury.status)}" title="${esc(r.injury.detail)}">${esc((r.injury.status||"").slice(0,4).toUpperCase())}</span>`:"";
-    const stats=STATS[st.pos].map(s=>`<td class="mut">${r.stats[s]==null?"":(s.includes("yds")||s==="rush_att"?Math.round(r.stats[s]):f1(r.stats[s]))}</td>`).join("");
+    const stats=STATS[st.pos].map(s=>{const v=r.stats[s];if(v==null)return "<td></td>";
+      const t=s.includes("yds")||s==="rush_att"?Math.round(v):f1(v);
+      if((r.sources||{})[s]==="market"){const n=(r.n_books||{})[s];return `<td title="Prop consensus, ${n==null?"?":n} book${n===1?"":"s"}">${t}</td>`}
+      return `<td class="mut" title="No prop: usage model fill-in">${t}</td>`}).join("");
     const ms=r.market_share==null?"":`<span class="mkt" title="${Math.round(r.market_share*100)}% from market data"><i style="width:${r.market_share*100}%"></i></span> <span class="mut">${Math.round(r.market_share*100)}</span>`;
     const dk=st.scoring==="dk"?`<td>${r.salary?"$"+r.salary.toLocaleString():""}</td><td>${r.value?r.value.toFixed(2):""}</td>`:"";
     return `<tr><td class="l mut">${r.rank} <small>${r.pos_rank||""}</small></td><td class="l"><span class="pos ${r.position==="DEF"?"DST":r.position}">${esc(r.position)}</span> ${esc(r.name)}${inj}</td>

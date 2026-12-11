@@ -288,11 +288,15 @@ def projections(
             base = [r for r in base if ko_of.get(r["game_id"]) and ko_of[r["game_id"]] >= cutoff]
 
         stats: dict[str, dict] = {}
+        sources: dict[str, dict] = {}  # player -> stat -> 'market' (props) | 'model' (usage fill-in)
+        n_books: dict[str, dict] = {}
         for r in con.execute(
-            f"SELECT player_id, stat, mean FROM stat_projections WHERE run_id=? AND stat IN ({','.join('?' * len(KEY_STATS))})",
+            f"SELECT player_id, stat, mean, source, n_books FROM stat_projections WHERE run_id=? AND stat IN ({','.join('?' * len(KEY_STATS))})",
             [run_id, *KEY_STATS],
         ):
             stats.setdefault(r["player_id"], {})[r["stat"]] = r["mean"]
+            sources.setdefault(r["player_id"], {})[r["stat"]] = r["source"]
+            n_books.setdefault(r["player_id"], {})[r["stat"]] = r["n_books"]
 
         inj: dict[str, dict] = {}
         for r in con.execute(
@@ -329,6 +333,8 @@ def projections(
                 "market_share": r["market_share"],
                 "frozen_run_id": r["frozen_run_id"],
                 "stats": stats.get(pid, {}),
+                "sources": sources.get(pid, {}),
+                "n_books": n_books.get(pid, {}),
                 "injury": i_,
                 "salary": salary,
                 "value": round(r["mean"] / (salary / 1000), 3) if salary else None,

@@ -1,6 +1,6 @@
 // Header widget: last-updated time, Refresh button with % progress, and an out-of-date server warning.
 (function () {
-  const PAGE_VERSION = 17; // must match fp/pipeline.py VERSION
+  const PAGE_VERSION = 18; // must match fp/pipeline.py VERSION
   const SPORT = window.fpSport || "nfl";
   const sp = document.querySelector("header .sp");
   if (!sp) return;
