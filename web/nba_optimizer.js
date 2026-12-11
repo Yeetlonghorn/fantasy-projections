@@ -58,7 +58,7 @@ function leftUi(){const L=S.left||[];$("nleft").hidden=!L.length;if(!L.length)re
 // ---- status chips: one-letter injury tag (full word on hover) and the starter S chip
 const INJ={OUT:["O","Out"],DOUBT:["D","Doubtful"],QUES:["Q","Questionable"],GTD:["G","Game-time decision"],DTD:["D","Day-to-day"],PROB:["P","Probable"]};
 const injChip=p=>{if(!p.status)return "";const [l,w]=INJ[p.status]||[String(p.status).charAt(0),p.status];
-  const c=p.status==="OUT"?" Out":p.status==="DOUBT"?" Doubtful":"";
+  const c=p.status==="PROB"?"":" Out"; // red except Probable
   return `<span class="inj${c}" title="${esc(w)} (${esc(p.status)})">${esc(l)}</span>`};
 let LT=null,LTpool=null; // teams whose RotoWire lineup is posted (cached per pool)
 const startChip=p=>{if(LTpool!==S.pool){LTpool=S.pool;LT=new Set(S.pool.filter(x=>x.starter).map(x=>x.team))}const lt=LT;
