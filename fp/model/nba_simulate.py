@@ -31,7 +31,16 @@ MAX_MINUTES = 48.0
 # Chance an injury-tagged player plays, by status (RotoWire's play-probability classes; setting sit_chance,
 # Owner 2026-12-11). Used only for Floor/Median/Ceiling and sd: the reported mean stays "if he plays", because
 # the Owner knows before lock and late swap covers a scratch. DOUBT is treated as OUT, so it rarely reaches here.
-PLAY_CHANCE = {"DOUBT": 0.25, "QUES": 0.5, "GTD": 0.5, "DTD": 0.5, "PROB": 0.75}
+# The default table is the setting itself (fp.nba_db.DEFAULT_SETTINGS["sit_chance"]); this is the first version,
+# used by runs whose settings say sit_chance = True (DTD 0.5; Sleeper's DTD is loose, so it is 0.75 now).
+PLAY_CHANCE_V1 = {"DOUBT": 0.25, "QUES": 0.5, "GTD": 0.5, "DTD": 0.5, "PROB": 0.75}
+
+
+def play_chances(setting) -> dict:
+    """The NBA setting sit_chance -> {status: chance he plays}. False/None = off ({}); True = PLAY_CHANCE_V1."""
+    if setting is True:
+        return dict(PLAY_CHANCE_V1)
+    return dict(setting) if isinstance(setting, dict) else {}
 
 
 def seed_for(game_day: str, player_id: str) -> int:

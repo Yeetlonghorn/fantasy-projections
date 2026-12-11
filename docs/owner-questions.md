@@ -34,7 +34,7 @@ Most answers keep the temporary number until the backtest has 10 scored game day
 **Simulation**
 17. **Minutes spread:** keep ±6. After 10 scored days, check Floor-Ceiling coverage for players without props; widen to ±8 if they're missed more.
 18. **Stats move together only through minutes:** keep. Revisit if Ceiling comes in too low.
-19. **Questionable players' sit chance:** in Floor, Median and Ceiling only. DK points stay as if he plays (setting `sit_chance`; QUES/GTD/DTD 50%, PROB 75% to play). *Built.*
+19. **Questionable players' sit chance:** in Floor, Median and Ceiling only. DK points stay as if he plays (setting `sit_chance`; QUES/GTD 50%, DTD/PROB 75% to play; DTD moved from 50% the same day). *Built.*
 20. **Draws:** keep 5,000.
 
 ## Smaller follow-ups (no decision needed)
