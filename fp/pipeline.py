@@ -255,9 +255,12 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
 
 # --------------------------------------------------------------------------- refresh schedule (#10)
 # Auto-refresh: every FP_REFRESH_MIN minutes (the normal schedule, 0 = off) for both sports; NBA also refreshes
-# every PRE_TIP_EVERY minutes in the PRE_TIP_WINDOW minutes before a game day's first tip.
+# every PRE_TIP_EVERY minutes in the PRE_TIP_WINDOW minutes before each tip-off (every game, not only a day's first),
+# plus one last refresh PRE_TIP_FINAL minutes before each tip-off so a game's frozen pre-tip record is as fresh as it
+# can be (lineups often turn confirmed in the last half hour).
 PRE_TIP_WINDOW = 90
 PRE_TIP_EVERY = 10
+PRE_TIP_FINAL = 2
 
 
 def utc_now() -> datetime:
@@ -286,11 +289,11 @@ def normal_refresh_minutes() -> int:
         return 0
 
 
-def nba_next_first_tip(con, now: datetime) -> datetime | None:
-    """The next game day's first tip after now (postponed/canceled games don't count)."""
-    r = con.execute("""SELECT MIN(first) FROM (SELECT MIN(tip_utc) AS first FROM games
+def nba_next_tip(con, now: datetime) -> datetime | None:
+    """The next tip-off after now, of any game (postponed/canceled games don't count)."""
+    r = con.execute("""SELECT MIN(tip_utc) FROM games
                        WHERE COALESCE(status, '') NOT IN ('postponed', 'canceled') AND tip_utc IS NOT NULL
-                       GROUP BY game_day) WHERE first > ?""", (_iso(now),)).fetchone()
+                       AND tip_utc > ?""", (_iso(now),)).fetchone()
     return _utc(r[0]) if r else None
 
 
@@ -317,7 +320,9 @@ def _last_refresh(sport: str) -> datetime | None:
 
 def refresh_schedule(sport: str, now: datetime | None = None) -> dict:
     """{refresh_minutes: the interval in force now (0 = auto-refresh off), next_refresh: UTC ISO time the next
-    auto-refresh is due (None when off), pre_tip: inside NBA's pre-tip window}."""
+    auto-refresh is due (None when off), pre_tip: inside NBA's pre-tip window}. NBA: every PRE_TIP_EVERY minutes in
+    the PRE_TIP_WINDOW minutes before the next tip-off, and one last refresh PRE_TIP_FINAL minutes before it unless
+    a refresh already ended after that mark."""
     now = now or utc_now()
     normal = normal_refresh_minutes()
     if normal <= 0:
@@ -326,7 +331,7 @@ def refresh_schedule(sport: str, now: datetime | None = None) -> dict:
     if sport == "nba":
         con = nba_db.connect()
         try:
-            tip = nba_next_first_tip(con, now)
+            tip = nba_next_tip(con, now)
         finally:
             con.close()
     start = tip - timedelta(minutes=PRE_TIP_WINDOW) if tip else None
@@ -341,6 +346,9 @@ def refresh_schedule(sport: str, now: datetime | None = None) -> dict:
             fast = max(last + timedelta(minutes=PRE_TIP_EVERY), start)
             if fast < tip:
                 nxt = min(nxt, fast)
+            final = tip - timedelta(minutes=PRE_TIP_FINAL)
+            if last < final:
+                nxt = min(nxt, final)
         nxt = max(nxt, now)
     return {"refresh_minutes": PRE_TIP_EVERY if pre_tip and PRE_TIP_EVERY < normal else normal,
             "next_refresh": _iso(nxt), "pre_tip": pre_tip}
