@@ -99,6 +99,12 @@ def player_rows(df: pd.DataFrame) -> list[tuple]:
     return out
 
 
+def dst_tds(g) -> float:
+    """Every non-offensive TD: nflverse's def_tds counts only some of them (2025: 28 of 74).
+    def_tds + fumble_recovery_tds + special_teams_tds reconciles with final scores on all 2025-26 team-games."""
+    return g("def_tds") + g("fumble_recovery_tds") + g("special_teams_tds")
+
+
 def team_rows(df: pd.DataFrame, games: pd.DataFrame | None, tackles: dict | None = None) -> list[tuple]:
     pts = {}
     if games is not None:
@@ -113,7 +119,7 @@ def team_rows(df: pd.DataFrame, games: pd.DataFrame | None, tackles: dict | None
         g = lambda c: 0.0 if pd.isna(r.get(c)) else float(r.get(c))
         out.append((k[0], k[1], t, norm_team(r.get("opponent_team")), pf, pa, g("attempts"), g("carries"),
                     g("attempts") + g("carries") + g("sacks_suffered"), g("def_sacks"), g("def_interceptions"),
-                    g("fumble_recovery_opp"), g("def_tds"),
+                    g("fumble_recovery_opp"), dst_tds(g),
                     g("fg_att"), g("fg_made"), g("pat_att"), g("pat_made"),
                     (tackles or {}).get(k, tackle_stats(g)["tackles"])))
     return out

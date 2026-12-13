@@ -109,6 +109,11 @@ def test_team_columns_and_tackle_sum():
     assert len(row) == 18
 
 
+def test_team_def_tds_counts_fumble_and_return_tds():
+    t = _pdf([{"def_tds": 1, "fumble_recovery_tds": 1, "special_teams_tds": 1}]).drop(columns=["opponent_team"]).assign(opponent_team="KC")
+    assert team_rows(t, None)[0][12] == 3.0
+
+
 def test_team_tackles_in_db(tmp_path):
     c = connect(tmp_path / "t.db")
     c.execute("INSERT INTO team_week_stats(season,week,team,fg_att,fg_made,xp_att,xp_made,def_tackles) VALUES(2025,1,'HOU',3,2,4,4,13)")
