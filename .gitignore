@@ -8,3 +8,6 @@ data/exports/
 data/*.db-*
 data/*.log
 data/*.pid
+data/backups/
+data/server.txt
+data/*.download

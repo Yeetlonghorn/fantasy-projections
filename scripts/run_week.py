@@ -6,6 +6,10 @@
                                                     #   and auto-refresh odds every 30 minutes
     python scripts/run_week.py --season 2026 --week 13   # a specific week
     python scripts/run_week.py --sport nba          # NBA: Sleeper players + ESPN schedule; game day = next not yet final
+    python scripts/run_week.py --serve --host 0.0.0.0    # the PC server: reachable from the home network
+    python scripts/run_week.py --serve --from-pc 192.168.1.50   # another computer: the PC's databases, no refresh
+                                                    #   (address saved to data/server.txt; later starts use it;
+                                                    #   --live to refresh here instead)
 """
 from __future__ import annotations
 import argparse
@@ -17,7 +21,18 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 
-from fp import db, pipeline  # noqa: E402
+from fp import db, pipeline, snapshot  # noqa: E402
+
+
+def lan_address() -> str:
+    """This computer's address on the home network (for the other computer to reach the site)."""
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("10.255.255.255", 1))  # no packet is sent; picks the outgoing interface
+            return s.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
 
 
 def free_port(port: int) -> None:
@@ -53,9 +68,29 @@ def main():
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--refresh-minutes", type=int, default=30,
                     help="auto-refresh both sports every N min (NBA also every 10 min before tip-off; 0 = off)")
+    ap.add_argument("--from-pc", nargs="?", const="", default=None, metavar="ADDRESS",
+                    help="load the PC server's databases and serve them without refreshing "
+                         "(address saved to data/server.txt; used on every later start)")
+    ap.add_argument("--live", action="store_true", help="refresh here even when data/server.txt names a PC")
     a = ap.parse_args()
 
-    if a.sport == "nba":
+    server = None if a.live else (a.from_pc or snapshot.saved_server())
+    if a.from_pc == "" and not server:
+        ap.error("--from-pc needs the PC's address the first time, e.g. --from-pc 192.168.1.50")
+    if server:
+        if a.serve:
+            free_port(a.port)  # a local copy still running would hold the files being replaced
+        print(f"Loading the PC server's databases from {snapshot.base_url(server)} ...")
+        try:
+            for m in snapshot.download(server):
+                print("  " + m)
+        except Exception as e:  # noqa: BLE001
+            print(f"Could not load them ({e}). Is the site running on the PC? Using this computer's copy.")
+        if a.from_pc:
+            snapshot.SERVER_FILE.write_text(a.from_pc.strip() + "\n", encoding="utf-8")
+        a.refresh_minutes = 0  # the PC refreshes; refreshing here would make the numbers differ
+        print("Showing the PC's numbers; auto-refresh is off here (the page's Refresh button would refresh this copy).")
+    elif a.sport == "nba":
         pipeline.run(sport="nba", game_day=a.game_day)
     else:
         con = db.connect()
@@ -70,7 +105,10 @@ def main():
         if a.season and a.week:
             os.environ["FP_SEASON"], os.environ["FP_WEEK"] = str(a.season), str(a.week)
         free_port(a.port)
-        print(f"\nSite: http://localhost:{a.port}   (Ctrl+C to stop)\n")
+        print(f"\nSite: http://localhost:{a.port}   (Ctrl+C to stop)")
+        if a.host == "0.0.0.0":
+            print(f"Other computers at home: http://{lan_address()}:{a.port}")
+        print()
         uvicorn.run("fp.api.app:app", host=a.host, port=a.port, log_level="warning")
 
 

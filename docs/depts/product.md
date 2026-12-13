@@ -5,6 +5,7 @@
 **Rules:** plain HTML/JS, no frameworks; bump `pipeline.VERSION` when the API changes; test on a hard refresh.
 
 ## Status
+- PC server / Mac snapshot (2026-12-13, ADR 0024, API v26): `start.bat` serves on the home network (`--host 0.0.0.0`); `GET /api/snapshot?sport=` (home network only) gives a consistent DB copy; `run_week.py --serve --from-pc ADDR` (`fp/snapshot.py`) loads both DBs from the PC and serves them without refreshing (address saved in `data/server.txt`; `--live` to refresh locally). Tests `tests/test_snapshot.py`; end-to-end checked on copies of the real DBs over the LAN (NFL and NBA projections byte-identical). Not yet run on the Owner's PC.
 - Rankings (tabs, positions incl. K/LB/DB/IDP, Games window), Optimizer (pool, settings, lineup cards, exposure, import salaries, CSV download), Refresh with last-updated and progress.
 - NFL | NBA header toggle (`web/sport.js`, saved in localStorage `fp.sport`; switching reloads the page). NBA mode: Rankings shows a game-day picker and an empty state, Optimizer shows a "not built yet" notice; Refresh and status follow the sport on screen (`/api/status?sport=`, `/api/refresh?sport=`). API v4. (#2, on `wip`)
 - NFL Rankings stat columns: prop-based stats in normal colour (tooltip: prop consensus, N books), usage-model fill-ins muted (tooltip: no prop), same as NBA. `/api/projections` rows gain `sources` and `n_books` per stat. API v18.

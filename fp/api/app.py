@@ -992,6 +992,25 @@ def _schedule_tick(sport: str) -> bool:
     return True
 
 
+@app.get("/api/snapshot")
+def snapshot(request: Request, sport: str = "nfl"):
+    """A consistent copy of this server's database, for the Owner's other computer (ADR 0024).
+    Home network and this computer only."""
+    from starlette.background import BackgroundTask
+    from fastapi.responses import FileResponse
+    from fp import snapshot as snap
+    if not snap.is_local_client(request.client.host if request.client else None):
+        raise HTTPException(403, "database downloads are for the home network only")
+    if sport not in snap.SPORT_FILES:
+        raise HTTPException(400, "sport must be nfl or nba")
+    src = Path(nba_db.DB_PATH if sport == "nba" else db.DB_PATH)
+    if not src.exists():
+        raise HTTPException(404, f"no {src.name} on this server yet")
+    path = snap.make_snapshot(src)
+    return FileResponse(path, filename=src.name, media_type="application/octet-stream",
+                        background=BackgroundTask(path.unlink))
+
+
 @app.on_event("startup")
 def _auto_refresh():
     """One schedule thread per sport, so a long refresh of one sport never delays the other's (#10).
