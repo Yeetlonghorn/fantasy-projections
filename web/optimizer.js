@@ -69,7 +69,7 @@ function cards(){
     const d=Math.round(lu.exposure_sum-avg),c=d>0?"#b45309":d<0?"#2563eb":"inherit";
     const dt=d===0?"±0":(d>0?"+":"−")+Math.abs(d);
     return `<div class="card"><div class="h"><span style="flex:none">#${i+1}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()} · <span title="${esc(TIP)}">Exp ${Math.round(lu.exposure_sum)}%</span> <span style="color:${c};opacity:.85;font-size:.9em" title="${esc(TIP)}">(${dt} vs avg)</span></span></div><table>`+
-    lu.players.map(p=>`<tr><td class="mut">${p.slot}</td><td class="l">${esc(p.name)}</td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>"}).join("");
+    lu.players.map(p=>`<tr><td class="mut">${p.slot}</td><td class="l" title="${esc(p.name)}"><div class="nm"><span class="n">${esc(p.name)}</span>${lowMkt(p)}</div></td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>"}).join("");
 }
 async function loadPool(){
   S.lock.clear();S.excl.clear();S.exp={};$("cards").innerHTML="";$("esum").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;S.lus=[];
