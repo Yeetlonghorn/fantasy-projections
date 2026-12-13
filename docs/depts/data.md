@@ -6,6 +6,7 @@
 
 ## Status
 - NFL: RotoWire props + game lines/team totals, Sleeper players/injuries/state, ESPN schedule, nflverse history all working.
+- nflverse team `def_tds` (2026-12-13, on `wip`): now def_tds + fumble_recovery_tds + special_teams_tds (`fp.ingest.nflverse.dst_tds`); nflverse's def_tds alone missed fumble-return and return TDs (2025: 28 of 74). The sum reconciles with final scores on all 932 2025-26 regular-season team-games. Local `data/fp.db` back-filled from the saved raw files; DST TD means up ~0.01, DK up 0-0.23.
 - DraftKings lobby returns 403 on the Owner's network; `import_salary_csv` handles DK-exported CSVs.
 - NBA database shell (#2): `fp/nba_db.py` (shared contract, CEO-owned) creates `data/nba.db` (env `FP_NBA_DB`) with players, player_aliases, games (game_day, tip_utc), projection_runs (game_day), stat_projections, fp_projections (+minutes). Feed tables (props, odds, lineups, box scores, DK salaries) are added by the tickets that ingest them, through the CEO. `game_id` = `{game_day}_{AWAY}_{HOME}`.
 - NBA ingest #3: `fp/ingest/nba_sleeper.py` (Sleeper NBA players, released players keep id and lose team) and `fp/ingest/nba_espn.py` (ESPN scoreboard one ET day per request, `fetch_schedule` window skips settled past days); tests in `tests/test_nba_feeds.py`.
