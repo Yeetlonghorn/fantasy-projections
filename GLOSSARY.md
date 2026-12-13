@@ -44,6 +44,10 @@ _Avoid_: injury status (that's Sleeper's own field, one of the two sources)
 **Team fill** (NBA):
 The minutes a team's prop players leave of 240 + expected overtime (241.5), given to its players without props: split by position group (G, F, C) in the team's recent mix of minutes, then by each player's team-recent minutes (his minutes in the team's last 10 games / the games he played, at least 5), capped at 1.5x those or 40. A team goes over 241.5 only when its prop players' minutes do, and is flagged.
 
+**Points fit** (NBA):
+Fill players' minutes moved up or down so the team's projected points equal its implied points (ADR 0019): the minutes a position group's fill players lose go to that group's prop players and the other way round, never past 48; prop players' market stats stay. A player fitted over the minutes warning (setting, default 40) is flagged by name; a team the limits stop short is flagged with the gap in points.
+_Avoid_: points scale (the older half-way scaling of fill points, runs before 2026-12-12)
+
 **OUT minutes**:
 An OUT player's recent minutes with his team. They are not handed out directly: his position group's share of the team fill grows by them, so his teammates without props at his position take them.
 

@@ -387,7 +387,8 @@ def test_rate_params_and_recent_games_are_settings(client, dbs):
     assert s == {"rate_params": nba_db.DEFAULT_RATE_PARAMS, "recent_games": 5, "out_statuses": ["OUT", "DOUBT"],
                  "traded_factor": 0.75,
                  "sit_chance": {"DOUBT": 0.25, "QUES": 0.5, "GTD": 0.5, "DTD": 0.75, "PROB": 0.75},
-                 "implied_weights": nba_db.DEFAULT_SETTINGS["implied_weights"]}
+                 "implied_weights": nba_db.DEFAULT_SETTINGS["implied_weights"],
+                 "points_fit": True, "minutes_warning": 40.0}
     one = {"half_life": None, "season_decay": 0.0, "shrinkage": 0.0}
     r = client.put("/api/nba/settings", json={"rate_params": {"pts": one}, "recent_games": 2})
     assert r.status_code == 200

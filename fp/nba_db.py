@@ -224,8 +224,9 @@ CREATE INDEX IF NOT EXISTS ix_lineups_day ON lineups(game_day, player_id);
 
 -- Team minutes per run (#6): the 240-minute fill. target_minutes = 240 + expected overtime minutes;
 -- minutes_sum = sum of the team's projected minutes; market_minutes = players with props (kept as is);
--- fill_scale = factor on the recent minutes of players without props; points_scale = factor on fill players'
--- stats toward the team's implied points (NULL = no implied points); flag = plain-words reason, NULL = fine.
+-- fill_scale = factor on the recent minutes of players without props; points_scale = points fit (ADR 0019):
+-- fitted / pre-fit fill minutes; runs before it: factor on fill players' pts/3PM toward the team's implied points
+-- (NULL = no implied points); flag = plain-words reason, NULL = fine.
 -- out_minutes (#7) = team-recent minutes of the team's OUT players, handed to the fill players.
 CREATE TABLE IF NOT EXISTS team_minutes (
     run_id INTEGER NOT NULL, team TEXT NOT NULL, game_id TEXT,
@@ -462,6 +463,12 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     # comes to what players do next); the props fit (fp.model.nba_implied_weights) is the check. A run's settings
     # without this key (runs before that day) use nba_minutes.BASE_WEIGHT, the old 1 / .5 / .25.
     "implied_weights": {"pts": 0.55, "reb": 1.0, "ast": 0.15, "fg3m": 0.5, "stl": 0.45, "blk": 0.5, "tov": 0.25},
+    # Points fit (ADR 0019, Owner decision 2026-12-12): fill-player minutes are fitted so each team's projected
+    # points equal its team total, prop players' minutes moving the other way by position group. minutes_warning:
+    # any player fitted over this many minutes is flagged (the fit is not stopped; 48 is the hard limit). A run's
+    # settings without points_fit (runs before that day) keep the old half-way points scaling of fill pts/3PM.
+    "points_fit": True,
+    "minutes_warning": 40.0,
 }
 
 

@@ -282,7 +282,7 @@ def test_different_settings_change_the_numbers_and_compare_pairs_only_shared_pla
     mae_flat = sum(abs(flat[p]["proj_dk"] - act[p]) for p in shared) / 16
     c = _compare(client)
     v = {x["variant"]: x for x in c["variants"]}["rates_before"]
-    assert [x["variant"] for x in c["variants"]] == ["points_only", "rates_before"]
+    assert [x["variant"] for x in c["variants"]] == ["points_only", "rates_before", "points_fit"]
     assert v["label"].startswith("Rates as before Dec 11, 2026")
     assert v["settings_override"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]} and v["options"] == {}
     p = v["paired"]
@@ -312,7 +312,7 @@ def test_compare_is_unproven_with_one_day_and_has_no_band(client, nba):
 
 def test_variants_include_the_rates_before_adr_0016():
     from fp.model import nba_backtest
-    assert list(nba_backtest.VARIANTS) == ["live", "rerun", "points_only", "rates_before"]
+    assert list(nba_backtest.VARIANTS) == ["live", "rerun", "points_only", "rates_before", "points_fit"]
     assert nba_backtest.VARIANTS["rates_before"]["settings"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]}
 
 
@@ -444,3 +444,14 @@ def test_variants_use_the_base_dk_that_live_kept(client, nba):
     _score(nba, ["rerun", "rates_before"])
     for v in ("live", "rerun", "rates_before"):
         assert _rows(client, v)[1]["S1"]["base_dk"] == 41.5, v
+
+
+def test_a_run_before_the_points_fit_reruns_with_the_old_points_scaling():
+    # ADR 0019: stored settings without points_fit re-run as the site showed them; the variant turns the fit on.
+    import json
+    from fp.model import nba_backtest
+    old = json.dumps({"recent_games": 5})
+    assert nba_backtest._effective_settings(None, old, {})["points_fit"] is False
+    assert nba_backtest._effective_settings(None, old, nba_backtest.VARIANTS["points_fit"]["settings"])["points_fit"]
+    new = json.dumps({"recent_games": 5, "points_fit": True})
+    assert nba_backtest._effective_settings(None, new, {})["points_fit"] is True

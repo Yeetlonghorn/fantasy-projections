@@ -408,8 +408,10 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
     {stat: 'market'|'fill'} and n_books {stat: n}. unmatched = prop names not matched to a player:
     [{name, team, rows}], most rows first. teams = the run's team_minutes rows [{team, game_id, target_minutes,
     minutes_sum, market_minutes, fill_scale, points_scale, implied_points, flag, out_minutes (team-recent minutes of the team's OUT players)}] ([] when no run); fill_scale = fill minutes / the fill
-    players' team-recent minutes (a summary); flag = plain words when the prop players' minutes are over the target,
-    the fill could not reach it, or points scaling hit its clip."""
+    players' team-recent minutes (a summary); points_scale = fitted / pre-fit fill minutes under the points fit
+    (ADR 0019; older runs: the factor on fill pts/3PM); flag = plain words, parts joined by "; ": prop minutes over
+    the target, the fill could not reach it, "points fit short by X points: ..." (older runs: "points scale
+    clipped ..."), or "<name> fitted to M min (warning above W)"."""
     game_day = _game_day(game_day)
     con = nba_db.connect()
     try:
@@ -497,6 +499,8 @@ class NbaSettings(BaseModel):
     """Partial update of NBA settings; omitted keys (and, in rate_params, omitted stats) keep their stored value."""
     rate_params: Optional[Dict[str, NbaRateParam]] = None
     recent_games: Optional[int] = Field(None, ge=1, le=82)
+    points_fit: Optional[bool] = None   # ADR 0019: fit fill minutes so team points equal the team total
+    minutes_warning: Optional[float] = Field(None, ge=0, le=48)   # flag players fitted over this many minutes
 
 
 @app.get("/api/nba/settings")

@@ -21,7 +21,13 @@ Every constant below (stat weights aside) is PROVISIONAL, pending the Owner (and
          group; each fill player capped at min(1.5 x his recent minutes, 40). Minutes a group cannot place
          (no fill player there, or caps) spill to every fill player with room, in proportion to recent minutes.
          Minutes that still cannot be placed are flagged, never hidden.
-  * Points: fill players' pts and fg3m move halfway toward the team's implied points, clipped 0.85-1.15.
+  * Points fit (ADR 0019, setting points_fit; fit_points): fill players' total minutes are bisected so the team's
+    points (prop players' pts props + pts rate x minutes for everyone else) equal its implied points. Each group's
+    change in fill minutes goes the other way to that group's prop players (by minutes x share of the group, 48 hard,
+    spill to all). Flags: a player over the setting minutes_warning (default 40), and a total the limits cannot
+    reach (48-minute limit, fill caps, prop players alone over), with the gap in points.
+  * Older runs (settings without points_fit): fill players' pts and fg3m move halfway toward the team's implied
+    points, clipped 0.85-1.15 (points_scale).
 """
 from __future__ import annotations
 
@@ -48,6 +54,8 @@ _GROUP_OF = {"PG": "G", "SG": "G", "G": "G", "SF": "F", "PF": "F", "F": "F", "C"
 DEFAULT_MIX = {"G": 0.4, "F": 0.4, "C": 0.2}   # a team with no recent minutes to measure its mix from
 POINTS_PULL = 0.5           # share of the gap to the implied points closed by the fill players
 POINTS_CLIP = (0.85, 1.15)
+POINTS_TOLERANCE = 0.5      # points fit: flag when the team's points miss its team total by more than this
+DEFAULT_MINUTES_WARNING = 40.0   # points fit: flag any player fitted over this (setting minutes_warning)
 
 
 def implied_minutes(means: Dict[str, float], rates: Optional[Dict[str, float]],
@@ -140,24 +148,18 @@ def _water_fill(amount: float, weights: Dict[str, float], room: Dict[str, float]
     return {p: min(w * hi, room[p]) for p, w in live.items()}
 
 
-def team_fill(fill_recent: Dict[str, float], positions: Dict[str, Optional[str]], prop_minutes: float,
-              prop_groups: Dict[str, float], mix: Dict[str, float], target: float = TEAM_MINUTES
-              ) -> Tuple[Dict[str, float], float, Optional[str]]:
-    """Fill the team's minutes left after the prop players (see module docstring): (minutes per fill player,
-    minutes moved off their position group, flag text or None). fill_recent = fill player -> recent minutes
-    (> 0); positions = player -> position text; prop_groups = the prop players' minutes per group."""
-    left = target - prop_minutes
+def _place(left: float, fill_recent: Dict[str, float], positions: Dict[str, Optional[str]],
+           prop_groups: Dict[str, float], mix: Dict[str, float], target: float
+           ) -> Tuple[Dict[str, float], float]:
+    """Steps 3-4 of the team fill for `left` minutes: (minutes per fill player, minutes moved off their group).
+    Places less than left only when every fill player is at his cap."""
     minutes = {p: 0.0 for p in fill_recent}
-    if prop_minutes > target + FLAG_SUM_TOLERANCE:
-        return minutes, 0.0, "prop minutes %.1f are over the %.1f-minute target" % (prop_minutes, target)
     if left <= 0 or not fill_recent:
-        if left > FLAG_SUM_TOLERANCE:
-            return minutes, 0.0, "no players without props to fill %.1f minutes" % left
-        return minutes, 0.0, None
+        return minutes, 0.0
     need = {g: max(0.0, mix.get(g, 0.0) * target - prop_groups.get(g, 0.0)) for g in GROUPS}
     tot = sum(need.values())
     need = {g: (left * n / tot if tot > 0 else left * mix.get(g, 0.0)) for g, n in need.items()}
-    caps = {p: min(r * FILL_CAP_FACTOR, FILL_CAP_MINUTES) for p, r in fill_recent.items()}
+    caps = fill_caps(fill_recent)
     share = {p: position_groups(positions.get(p)) for p in fill_recent}
     spill = 0.0
     for g in GROUPS:   # each group's need by recent minutes x share of the group; caps applied after
@@ -175,11 +177,145 @@ def team_fill(fill_recent: Dict[str, float], positions: Dict[str, Optional[str]]
     moved = _water_fill(spill, fill_recent, {p: caps[p] - minutes[p] for p in minutes})
     for p, x in moved.items():
         minutes[p] += x
+    return minutes, sum(moved.values())
+
+
+def fill_caps(fill_recent: Dict[str, float]) -> Dict[str, float]:
+    """Each fill player's most minutes: min(1.5 x his recent minutes, 40)."""
+    return {p: min(r * FILL_CAP_FACTOR, FILL_CAP_MINUTES) for p, r in fill_recent.items()}
+
+
+def team_fill(fill_recent: Dict[str, float], positions: Dict[str, Optional[str]], prop_minutes: float,
+              prop_groups: Dict[str, float], mix: Dict[str, float], target: float = TEAM_MINUTES
+              ) -> Tuple[Dict[str, float], float, Optional[str]]:
+    """Fill the team's minutes left after the prop players (see module docstring): (minutes per fill player,
+    minutes moved off their position group, flag text or None). fill_recent = fill player -> recent minutes
+    (> 0); positions = player -> position text; prop_groups = the prop players' minutes per group."""
+    left = target - prop_minutes
+    minutes = {p: 0.0 for p in fill_recent}
+    if prop_minutes > target + FLAG_SUM_TOLERANCE:
+        return minutes, 0.0, "prop minutes %.1f are over the %.1f-minute target" % (prop_minutes, target)
+    if left <= 0 or not fill_recent:
+        if left > FLAG_SUM_TOLERANCE:
+            return minutes, 0.0, "no players without props to fill %.1f minutes" % left
+        return minutes, 0.0, None
+    minutes, moved = _place(left, fill_recent, positions, prop_groups, mix, target)
     total = prop_minutes + sum(minutes.values())
     flag = None
     if total < target - FLAG_SUM_TOLERANCE:
         flag = "capped at %.0f of %.1f minutes" % (total, target)
-    return minutes, sum(moved.values()), flag
+    return minutes, moved, flag
+
+
+def _shift_props(prop_min: Dict[str, float], positions: Dict[str, Optional[str]],
+                 change: Dict[str, float]) -> Tuple[Dict[str, float], float]:
+    """Move change[g] minutes onto (positive) or off (negative) the prop players of each group, spread by minutes x
+    share of the group, never past 48 or under 0; what a group cannot take spills to every prop player with room, by
+    minutes. -> (new minutes, signed minutes that could not be placed)."""
+    new = dict(prop_min)
+    share = {p: position_groups(positions.get(p)) for p in new}
+    rest = 0.0
+
+    def move(amount, weights):
+        if amount > 0:
+            got = _water_fill(amount, weights, {p: MAX_MINUTES - new[p] for p in new})
+            for p, x in got.items():
+                new[p] += x
+            return amount - sum(got.values())
+        got = _water_fill(-amount, weights, {p: new[p] for p in new})
+        for p, x in got.items():
+            new[p] -= x
+        return amount + sum(got.values())
+    for g in GROUPS:
+        c = change.get(g, 0.0)
+        if abs(c) > 1e-12:
+            rest += move(c, {p: new[p] * share[p].get(g, 0.0) for p in new})
+    if abs(rest) > 1e-9:
+        rest = move(rest, {p: max(new[p], 1e-6) for p in new})
+    return new, rest
+
+
+def fit_points(implied_points: Optional[float], fill_recent: Dict[str, float], positions: Dict[str, Optional[str]],
+               mix: Dict[str, float], prop: Dict[str, dict], fill_pts_rate: Dict[str, Optional[float]],
+               target: float = TEAM_MINUTES, warn: Optional[float] = None,
+               names: Optional[Dict[str, str]] = None, fixed_points: float = 0.0) -> dict:
+    """Points fit (ADR 0019): the fill players' total minutes F that make the team's projected points equal its
+    team total (implied_points). prop = prop player -> {minutes, pts (market mean, None without a pts prop),
+    pts_rate}; fill_pts_rate = fill player -> pts per minute; fixed_points = other points that count but do not move
+    (pts props of prop players without minutes). For each F the fill is placed as in team_fill (left = F); each
+    group's change in fill minutes goes the other way to that group's prop players (by minutes x share of the group,
+    never past 48). Team points = pts props (fixed) + pts rate x minutes of everyone else. F is searched by bisection
+    between the most the prop players can give and take; points need not rise with F (a prop player without a pts
+    prop may score faster than the fill players), so the search follows the sign, not a direction.
+    -> {prop: {pid: minutes}, fill: {pid: minutes}, points, baseline_fill, fill_total, flags: [text]}.
+    implied_points None: today's fill, no fit, no flags."""
+    prop_min = {p: float(d.get("minutes") or 0.0) for p, d in prop.items()}
+    prop_groups = group_minutes(prop_min, positions)
+    pmin = sum(prop_min.values())
+    base, _ = _place(max(0.0, target - pmin), fill_recent, positions, prop_groups, mix, target) \
+        if pmin <= target + FLAG_SUM_TOLERANCE else ({p: 0.0 for p in fill_recent}, 0.0)
+    base_groups = group_minutes(base, positions)
+    f0 = sum(base.values())
+    fixed = fixed_points + sum(d["pts"] for d in prop.values() if d.get("pts") is not None)
+
+    def at(f):
+        fill = _place(f, fill_recent, positions, prop_groups, mix, target)[0] if f > 0 \
+            else {p: 0.0 for p in fill_recent}
+        g = group_minutes(fill, positions)
+        props, rest = _shift_props(prop_min, positions, {k: base_groups[k] - g[k] for k in GROUPS})
+        pts = fixed + sum((d.get("pts_rate") or 0.0) * props[p] for p, d in prop.items() if d.get("pts") is None)
+        pts += sum((fill_pts_rate.get(p) or 0.0) * m for p, m in fill.items())
+        return {"prop": props, "fill": fill, "points": pts, "fill_total": sum(fill.values()), "rest": rest}
+
+    before = dict(base, **prop_min)
+    if implied_points is None:
+        return _finish(at(f0), None, f0, before, warn, names)
+    room = sum(MAX_MINUTES - m for m in prop_min.values())
+    lo = max(0.0, f0 - room)
+    hi = max(f0, min(sum(fill_caps(fill_recent).values()), f0 + pmin))
+    a, b = at(lo), at(hi)
+    da, db = a["points"] - implied_points, b["points"] - implied_points
+    why = None
+    if da * db > 0:   # the total is out of reach: the end that comes closest
+        if abs(da) <= abs(db):
+            out, why = a, ("prop players alone project %.1f" % a["points"] if lo <= 1e-9
+                           else "prop players at the 48-minute limit")
+        else:
+            out, why = b, ("no players without props to take minutes" if not fill_recent
+                           else "fill players at their minutes caps")
+    else:
+        for _ in range(60):
+            mid = (lo + hi) / 2.0
+            if (at(mid)["points"] - implied_points) * da > 0:
+                lo, da = mid, at(mid)["points"] - implied_points
+            else:
+                hi = mid
+        out = at((lo + hi) / 2.0)
+    out = _finish(out, implied_points, f0, before, warn, names)
+    gap = out["points"] - implied_points
+    if why and abs(gap) > POINTS_TOLERANCE:
+        out["flags"].insert(0, "points fit short by %.1f points: %s, %s the %.1f team total" % (
+            abs(gap), why, "over" if gap > 0 else "under", implied_points))
+    return out
+
+
+def _finish(out: dict, implied_points: Optional[float], f0: float, before: Dict[str, float],
+            warn: Optional[float], names: Optional[Dict[str, str]]) -> dict:
+    """Adds baseline_fill and flags: minutes the prop players could not take, and the players the fit pushed over
+    the minutes warning (a player already over it before the fit, and not raised, is not flagged)."""
+    rest = out.pop("rest", 0.0)
+    out.update(baseline_fill=f0, flags=[])
+    if implied_points is None:
+        return out
+    if abs(rest) > FLAG_SUM_TOLERANCE:
+        out["flags"].append("points fit could not place %.1f minutes on the prop players" % abs(rest))
+    if warn is not None:
+        mins = dict(out["fill"], **out["prop"])
+        for p in sorted(mins, key=lambda x: -mins[x]):
+            if mins[p] > warn + 1e-9 and mins[p] > before.get(p, 0.0) + 0.05:
+                out["flags"].append("%s fitted to %.1f min (warning above %g)" % (
+                    (names or {}).get(p, p), mins[p], warn))
+    return out
 
 
 def points_scale(implied_points: Optional[float], prop_points: float,
@@ -191,7 +327,7 @@ def points_scale(implied_points: Optional[float], prop_points: float,
     k = (implied_points - prop_points) / fill_points
     raw = 1.0 + POINTS_PULL * (k - 1.0)
     k_eff = min(max(raw, POINTS_CLIP[0]), POINTS_CLIP[1])
-    if k_eff != raw:
+    if round(k_eff, 2) != round(raw, 2):   # a float hair past the clip is not a clip ("1.15x, wanted 1.15x")
         return k_eff, "points scale clipped at %.2fx (wanted %.2fx toward %.1f implied points)" % (
             k_eff, raw, implied_points)
     return k_eff, None

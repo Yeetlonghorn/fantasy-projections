@@ -128,6 +128,7 @@ def test_bos_cannot_reach_target_is_flagged_and_capped(client, nba):
 
 def test_prop_players_keep_market_minutes_and_fill_players_move(client, nba, monkeypatch):
     from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "points_fit", False)   # the fill before the points fit
     own = {"half_life": None, "season_decay": 0.5, "shrinkage": 0.0}   # own rate: implied = 36 by hand
     monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "rate_params", {s: own for s in nba_db.STATS})
     _seed(nba)
@@ -177,7 +178,9 @@ def test_player_without_minutes_in_team_last_ten_games_is_not_projected(client, 
     assert "O1" not in rows and "N1" in rows
 
 
-def test_stale_prior_season_minutes_do_not_drag_a_prop_player(client, nba):
+def test_stale_prior_season_minutes_do_not_drag_a_prop_player(client, nba, monkeypatch):
+    from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "points_fit", False)   # implied minutes before the points fit
     # W1's only box scores are 6-minute games from the previous season; his pts prop implies ~40 minutes.
     def setup(con):
         for d in range(1, 6):
@@ -239,7 +242,9 @@ def test_traded_player_without_props_gets_no_fill_under_the_old_settings(client,
     assert "T1" not in rows and "N1" in rows
 
 
-def test_fill_points_move_toward_team_implied_points(client, nba):
+def test_fill_points_move_toward_team_implied_points_in_old_runs(client, nba, monkeypatch):
+    from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "points_fit", False)   # runs before ADR 0019
     _seed(nba)
     _, rows, teams = _get(client)
     nyk_pts = sum(r["pts"] for r in rows.values() if r["team"] == "NYK")
@@ -249,6 +254,24 @@ def test_fill_points_move_toward_team_implied_points(client, nba):
     unscaled = prop_pts + (nyk_pts - prop_pts) / ps
     assert abs(nyk_pts - 115.5) <= abs(unscaled - 115.5) + 1e-9
     assert ps == pytest.approx(1.0, abs=0.15) and teams["NYK"]["flag"] is None
+
+
+def test_points_fit_lands_team_points_on_the_team_total(client, nba):
+    # ADR 0019: NYK's projected points equal its 115.5 team total; prop players keep their market pts.
+    _seed(nba)
+    _, rows, teams = _get(client)
+    nyk = [r for r in rows.values() if r["team"] == "NYK"]
+    t = teams["NYK"]
+    assert t["implied_points"] == pytest.approx(115.5, abs=0.5)
+    assert t["flag"] is None
+    assert sum(r["pts"] for r in nyk) == pytest.approx(t["implied_points"], abs=0.05)
+    assert all(r["minutes"] <= 48.0 + 1e-9 for r in nyk)
+    assert sum(r["minutes"] for r in nyk) == pytest.approx(t["minutes_sum"])
+    for p in ("S1", "R1"):
+        assert rows[p]["sources"]["pts"] == "market"
+    # fill players' whole line moves with minutes: reb / minutes is the player's rate, not scaled
+    n1 = rows["N1"]
+    assert n1["pts"] / n1["minutes"] == pytest.approx(15 / 30, rel=0.2)
 
 
 def test_combo_only_player_is_fill_and_combo_minutes_reported(client, nba, monkeypatch):

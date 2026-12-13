@@ -140,6 +140,8 @@ def test_out_starter_gets_zero_minutes_and_same_position_teammate_gains_more(cli
 
 
 def test_out_player_with_props_leaves_market_minutes_and_fill_players_absorb_them(client, nba, monkeypatch):
+    from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "points_fit", False)   # the fill before the points fit
     props = [("N1", "pts", 14.5)]
     _, base, bteams = _variant(client, nba, monkeypatch, "b.db", extra_props=props)
     _, rows, teams = _variant(client, nba, monkeypatch, "o.db", extra_props=props,
