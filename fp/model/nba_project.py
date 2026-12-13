@@ -15,6 +15,11 @@ What is market and what is fill:
   fill pts and fg3m move halfway toward the implied points (clipped), points_scale = that factor. Stats are rate x minutes, source 'fill'; market_share 0. A team
   that cannot reach the target is flagged in team_minutes.flag, never hidden. team_minutes.fill_scale = fill
   minutes / the fill players' team-recent minutes (a summary; no single scale is applied any more).
+  ADR 0023 (settings starter_minutes, fill_flag_factor): the fill splits by BASELINE minutes = team-recent minutes,
+  raised to at least starter_minutes (27) for a RotoWire starter (one with none joins the pool at 27); no 1.5x cap
+  (48 hard). Flags on the player's row (fp_projections.minutes_flag), not the team: a starter whose baseline was
+  raised ('Spot starter'), a fill player past fill_flag_factor (1.5) x his baseline. Runs whose settings lack
+  these keys: no starter floor, fill capped at min(1.5 x team-recent, 40).
 - Recent minutes of a prop player (shown, and used only when no prop implies minutes) count only games of the
   game day's season.
 - Team-recent minutes = his minutes in the team's last 10 final games this season / the games he PLAYED in them,
@@ -268,6 +273,25 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     for team in team_game:
         fill_recent[team] = {p: m for p, m in team_recent[team].items() if p not in single and p not in out_set}
         out_recent[team] = {p: team_recent[team].get(p, 0.0) for p in by_team.get(team, []) if p in out_set}
+    # ADR 0023: fill_recent becomes each fill player's baseline; raw_recent keeps team-recent minutes for display.
+    raw_recent = {team: dict(pool) for team, pool in fill_recent.items()}
+    starter_floor = settings.get("starter_minutes")
+    flag_factor = settings.get("fill_flag_factor")
+    cap_factor = None if flag_factor else nba_minutes.FILL_CAP_FACTOR
+    fill_starters = set()
+    minutes_flags: Dict[str, List[str]] = {}   # player -> flags shown on his row (fp_projections.minutes_flag)
+    if starter_floor:
+        for pid, r in info.items():
+            if (r["team"] in fill_recent and pid not in single and pid not in out_set
+                    and st.get(pid, {}).get("starter") is not None):
+                fill_starters.add(pid)
+                pool = fill_recent[r["team"]]
+                if pool.get(pid, 0.0) < float(starter_floor):
+                    rec = raw_recent[r["team"]].get(pid)
+                    minutes_flags.setdefault(pid, []).append(
+                        "Spot starter: %s team-recent min, fill baseline raised to %g" % (
+                            "no" if not rec else "%.1f" % rec, float(starter_floor)))
+                pool[pid] = max(pool.get(pid, 0.0), float(starter_floor))
     # OUT players that would have been projected get a zero row.
     out_rows = sorted(p for p in out_set if p in single or team_recent[info[p]["team"]].get(p, 0.0) > 0
                       or st[p].get("starter") is not None)
@@ -311,14 +335,15 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         team_props = {p: (proj[p]["minutes"] or 0.0) for p in prop_ids if info[p]["team"] == team}
         prop_min = sum(team_props.values())
         mins, _moved, flag = nba_minutes.team_fill(
-            fill_recent[team], positions, prop_min, nba_minutes.group_minutes(team_props, positions), mix[team])
-        rsum = sum(fill_recent[team].values())
+            fill_recent[team], positions, prop_min, nba_minutes.group_minutes(team_props, positions), mix[team],
+            cap_factor=cap_factor)
+        rsum = sum(raw_recent[team].values())
         scale = sum(mins.values()) / rsum if rsum > 0 else None
         team_info[team] = {"prop_min": prop_min, "scale": scale, "flag": flag, "fill": mins}
         for pid, m in mins.items():
             rate = (rates.get(pid) or {}).get("rates")
             combo_means = {c: v["mean"] for c, v in combos.get(pid, {}).items()}
-            proj[pid] = {"minutes": m, "implied": None, "recent": fill_recent[team][pid], "source": "fill",
+            proj[pid] = {"minutes": m, "implied": None, "recent": raw_recent[team].get(pid), "source": "fill",
                          "combo_min": nba_minutes.combo_minutes(combo_means, rate), "rate": rate, "prop": False}
 
     # Points fit (ADR 0019, setting points_fit): fill minutes move so the team's points equal its team total; prop
@@ -346,17 +371,25 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
             fit = nba_minutes.fit_points(
                 ti["implied"], fill_recent[team], positions, mix[team], prop,
                 {p: (proj[p]["rate"] or {}).get("pts") for p in ti["fill"]}, warn=warn,
-                names={p: info[p]["full_name"] for p in list(prop) + list(ti["fill"])}, fixed_points=still)
+                names={p: info[p]["full_name"] for p in list(prop) + list(ti["fill"])}, fixed_points=still,
+                cap_factor=cap_factor)
             for p, m in list(fit["prop"].items()) + list(fit["fill"].items()):
                 proj[p]["minutes"] = m
             ti["fill"] = fit["fill"]
             ti["prop_min"] = sum((proj[p]["minutes"] or 0.0) for p in prop_ids if info[p]["team"] == team)
-            rsum = sum(fill_recent[team].values())
+            rsum = sum(raw_recent[team].values())
             ti["scale"] = sum(fit["fill"].values()) / rsum if rsum > 0 else None
             # team_minutes.points_scale under the fit = fitted fill minutes / the fill before the fit
             ti["points_scale"] = fit["fill_total"] / fit["baseline_fill"] if fit["baseline_fill"] > 0 else None
             if fit["flags"]:
                 ti["flag"] = "; ".join(([ti["flag"]] if ti["flag"] else []) + fit["flags"])
+
+    # ADR 0023: flag fill players past fill_flag_factor x their baseline (after the fit, when there is one), on
+    # the player's own row, not the team's.
+    for team in team_game:
+        for pid, text in nba_minutes.over_baseline_flags(team_info[team]["fill"], fill_recent[team], flag_factor,
+                                                         fill_starters).items():
+            minutes_flags.setdefault(pid, []).append(text)
 
     # Stats; then (old runs) points scaling of the fill players toward each team's implied points.
     means_of: Dict[str, Dict[str, float]] = {}
@@ -388,7 +421,8 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     fp_rows = []
     def status_cols(pid):
         s_ = st.get(pid) or {}
-        return (s_.get("status"), s_.get("source"), s_.get("starter"), pulled.get(pid))
+        return (s_.get("status"), s_.get("source"), s_.get("starter"), pulled.get(pid),
+                "; ".join(minutes_flags[pid]) if pid in minutes_flags and pid not in out_set else None)
 
     for pid in out_rows:
         p = info[pid]
@@ -473,8 +507,8 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
         con.executemany(
             "INSERT INTO fp_projections (run_id, player_id, scoring, name, position, team, opp, game_id, minutes, "
             "implied_minutes, recent_minutes, combo_minutes, minutes_source, mean, market_share, bonus, sd, p10, "
-            "p50, p90, status, status_source, starter, props_pulled_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [(run_id,) + r for r in fp_rows])
+            "p50, p90, status, status_source, starter, props_pulled_at, minutes_flag) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [(run_id,) + r for r in fp_rows])
         con.executemany(
             "INSERT INTO team_minutes (run_id, game_id, team, target_minutes, minutes_sum, market_minutes, "
             "fill_scale, points_scale, implied_points, flag, out_minutes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -483,10 +517,10 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
             con.execute(
                 "INSERT INTO fp_projections (run_id, player_id, scoring, name, position, team, opp, game_id, minutes, "
                 "implied_minutes, recent_minutes, combo_minutes, minutes_source, status, status_source, starter, "
-                "props_pulled_at, mean, sd, p10, p50, p90, market_share, frozen_run_id, bonus) "
+                "props_pulled_at, mean, sd, p10, p50, p90, market_share, frozen_run_id, bonus, minutes_flag) "
                 "SELECT ?, player_id, scoring, name, position, team, opp, game_id, minutes, implied_minutes, "
                 "recent_minutes, combo_minutes, minutes_source, status, status_source, starter, props_pulled_at, "
-                "mean, sd, p10, p50, p90, market_share, COALESCE(frozen_run_id, run_id), bonus "
+                "mean, sd, p10, p50, p90, market_share, COALESCE(frozen_run_id, run_id), bonus, minutes_flag "
                 "FROM fp_projections WHERE run_id=? AND game_id=?", (run_id, src, gid))
             con.execute(
                 "INSERT INTO stat_projections (run_id, player_id, stat, mean, sd, source, n_books) "

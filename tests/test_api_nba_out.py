@@ -142,6 +142,8 @@ def test_out_starter_gets_zero_minutes_and_same_position_teammate_gains_more(cli
 def test_out_player_with_props_leaves_market_minutes_and_fill_players_absorb_them(client, nba, monkeypatch):
     from fp import nba_db
     monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "points_fit", False)   # the fill before the points fit
+    monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "starter_minutes")      # the capped fill before ADR 0023
+    monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "fill_flag_factor")
     props = [("N1", "pts", 14.5)]
     _, base, bteams = _variant(client, nba, monkeypatch, "b.db", extra_props=props)
     _, rows, teams = _variant(client, nba, monkeypatch, "o.db", extra_props=props,
@@ -273,3 +275,42 @@ def test_dtd_plays_three_times_in_four_so_his_median_stays_and_old_runs_keep_hal
     monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "sit_chance", True)
     _, old, _ = _variant(client, nba, monkeypatch, "t0.db", extra_roster=[X1], sleeper={"X1": "DTD"})
     assert old["X1"]["p50"] < dtd["X1"]["p50"]
+
+
+# N9 = a second SF with N6's 10 team-recent minutes.
+N9 = ("N9", "Nyk Deep Two", "SF", "NYK", [(10, 3)] * 5)
+
+
+def test_a_rotowire_starter_without_props_fills_from_a_27_minute_baseline(client, nba, monkeypatch):
+    # ADR 0023: spot starters average ~27 minutes whatever their recent minutes; a fill starter's baseline is at
+    # least starter_minutes. N6 and N9 are the same player but for N6 starting.
+    from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "points_fit", False)
+    _seed(nba, extra_roster=[N9], lineups=[("N6", "NYK", 1, None)])
+    _, rows, teams = _get(client)
+    n6, n9 = rows["N6"], rows["N9"]
+    assert n6["recent_minutes"] == pytest.approx(10.0) and n9["recent_minutes"] == pytest.approx(10.0)
+    assert n6["minutes"] / n9["minutes"] == pytest.approx(2.7, abs=0.01)   # same group, baselines 27 vs 10
+    assert n6["minutes_flag"].startswith("Spot starter: 10.0 team-recent min, fill baseline raised to 27")
+    assert n9["minutes_flag"] is None or "Spot starter" not in n9["minutes_flag"]
+    assert teams["NYK"]["flag"] is None or "Spot starter" not in teams["NYK"]["flag"]
+    assert teams["NYK"]["minutes_sum"] == pytest.approx(241.5, abs=0.5)
+
+
+def test_a_starter_with_no_minutes_at_all_joins_the_fill_at_the_baseline(client, nba, monkeypatch):
+    # B9 has no history and no props: no projection unless he starts; starting, he joins the BOS fill.
+    _seed(nba, lineups=[("B9", "BOS", 1, None)])
+    _, rows, _ = _get(client)
+    assert rows["B9"]["minutes_source"] == "fill" and rows["B9"]["minutes"] > 0
+    assert rows["B9"]["recent_minutes"] is None
+    assert rows["B9"]["minutes_flag"].startswith("Spot starter: no team-recent min")
+
+
+def test_old_runs_have_no_starter_floor(client, nba, monkeypatch):
+    from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "points_fit", False)
+    monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "starter_minutes")
+    monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "fill_flag_factor")
+    _seed(nba, extra_roster=[N9], lineups=[("N6", "NYK", 1, None)])
+    _, rows, _ = _get(client)
+    assert rows["N6"]["minutes"] == pytest.approx(rows["N9"]["minutes"])

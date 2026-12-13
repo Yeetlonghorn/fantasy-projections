@@ -116,7 +116,28 @@ def test_nyk_minutes_sum_to_target_and_team_rows(client, nba):
     assert set(teams) == {"NYK", "BOS"}
 
 
-def test_bos_cannot_reach_target_is_flagged_and_capped(client, nba):
+def _old_fill(monkeypatch):
+    # Runs before ADR 0023: settings without starter_minutes / fill_flag_factor keep the 1.5x / 40 fill cap.
+    from fp import nba_db
+    monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "starter_minutes")
+    monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "fill_flag_factor")
+
+
+def test_bos_without_the_cap_goes_to_48_and_flags_players_past_1_5x(client, nba):
+    # ADR 0023: no 1.5x cap; the three BOS fill players go to the 48-minute limit (144 of 241.5, still flagged
+    # short) and each is named in the flag.
+    _seed(nba)
+    _, rows, teams = _get(client)
+    bos = teams["BOS"]
+    assert bos["minutes_sum"] == pytest.approx(3 * 48.0, abs=0.01) and "capped at 144" in bos["flag"]
+    assert "baseline" not in bos["flag"]   # the 1.5x flag is on the player's row, not the team's
+    for pid in ("B1", "B2", "B3"):
+        assert rows[pid]["minutes"] == pytest.approx(48.0)
+        assert rows[pid]["minutes_flag"] == "48.0 min is 2.4x his 20.0-min baseline (flag above 1.5x)"
+
+
+def test_bos_cannot_reach_target_is_flagged_and_capped(client, nba, monkeypatch):
+    _old_fill(monkeypatch)
     _seed(nba)
     _, rows, teams = _get(client)
     bos = teams["BOS"]
