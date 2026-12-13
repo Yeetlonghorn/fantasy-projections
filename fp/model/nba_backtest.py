@@ -38,6 +38,8 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
     ("rates_before", {"label": "Rates as before Dec 11, 2026 (seasons 1/.5/.25/.125 for every stat, no recency, "
                                "shrinkage 150)",
                       "settings": {"season_weights": [1.0, 0.5, 0.25, 0.125]}, "options": {}}),
+    ("points_fit", {"label": "Points fit: fill minutes fitted so team points equal the team total (ADR 0019)",
+                    "settings": {"points_fit": True, "minutes_warning": 40.0}, "options": {}}),
 ])
 
 
@@ -286,11 +288,15 @@ def _not_reproducible(con, game_day: str, plan: Dict[str, Any]) -> Dict[str, str
 
 def _effective_settings(con, run_settings: Optional[str], override: Dict[str, Any]) -> Dict[str, Any]:
     base = dict(nba_db.DEFAULT_SETTINGS)
+    stored = {}
     if run_settings:
         try:
-            base.update(json.loads(run_settings))
+            stored = json.loads(run_settings)
         except ValueError:
             pass
+    if "points_fit" not in stored:   # a run before ADR 0019 (or with no stored settings) re-runs the old way
+        stored["points_fit"] = False
+    base.update(stored)
     base.update(override)
     return base
 

@@ -8,8 +8,11 @@ What is market and what is fill:
   'fill'. 'props-thin' when his box-score history is under 150 minutes (his rates lean on the position average).
 - FILL PLAYERS (no single-stat prop, combo-only included): the minutes the prop players leave of 240 + expected
   overtime, split by position group (G/F/C) in the team's recent mix, then by team-recent minutes (ADR 0015).
-  Prop minutes over the target: fill players get 0 and the team is flagged. Their pts and fg3m move halfway
-  toward the team's implied points (clipped). Stats are rate x minutes, source 'fill'; market_share 0. A team
+  Prop minutes over the target: fill players get 0 and the team is flagged. Points fit (ADR 0019, setting
+  points_fit): fill minutes then move up or down so the team's points equal its implied points, prop players'
+  minutes moving the other way inside their position group (market stats kept, 48 hard, players over setting
+  minutes_warning flagged); team_minutes.points_scale = fitted / pre-fit fill minutes. Runs without points_fit:
+  fill pts and fg3m move halfway toward the implied points (clipped), points_scale = that factor. Stats are rate x minutes, source 'fill'; market_share 0. A team
   that cannot reach the target is flagged in team_minutes.flag, never hidden. team_minutes.fill_scale = fill
   minutes / the fill players' team-recent minutes (a summary; no single scale is applied any more).
 - Recent minutes of a prop player (shown, and used only when no prop implies minutes) count only games of the
@@ -318,7 +321,44 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
             proj[pid] = {"minutes": m, "implied": None, "recent": fill_recent[team][pid], "source": "fill",
                          "combo_min": nba_minutes.combo_minutes(combo_means, rate), "rate": rate, "prop": False}
 
-    # Stats; then points scaling of the fill players toward each team's implied points.
+    # Points fit (ADR 0019, setting points_fit): fill minutes move so the team's points equal its team total; prop
+    # players' minutes move the other way inside their position group; their market stats stay. Runs whose stored
+    # settings have no points_fit (before 2026-12-12) keep the old points scaling below.
+    points_fit = bool(settings.get("points_fit"))
+    if points_fit:
+        warn = settings.get("minutes_warning", nba_minutes.DEFAULT_MINUTES_WARNING)
+        for team in team_game:
+            ti = team_info[team]
+            ti["implied"] = implied_pts.get(team)
+            ti["points_scale"] = None
+            if ti["implied"] is None:
+                continue
+            prop, still = {}, 0.0   # still: pts props of prop players without minutes (count, never move)
+            for p in prop_ids:
+                if info[p]["team"] != team:
+                    continue
+                c = single[p].get("pts")
+                if proj[p]["minutes"] is None:
+                    still += c["mean"] if c else 0.0
+                    continue
+                prop[p] = {"minutes": proj[p]["minutes"], "pts": c["mean"] if c else None,
+                           "pts_rate": (proj[p]["rate"] or {}).get("pts")}
+            fit = nba_minutes.fit_points(
+                ti["implied"], fill_recent[team], positions, mix[team], prop,
+                {p: (proj[p]["rate"] or {}).get("pts") for p in ti["fill"]}, warn=warn,
+                names={p: info[p]["full_name"] for p in list(prop) + list(ti["fill"])}, fixed_points=still)
+            for p, m in list(fit["prop"].items()) + list(fit["fill"].items()):
+                proj[p]["minutes"] = m
+            ti["fill"] = fit["fill"]
+            ti["prop_min"] = sum((proj[p]["minutes"] or 0.0) for p in prop_ids if info[p]["team"] == team)
+            rsum = sum(fill_recent[team].values())
+            ti["scale"] = sum(fit["fill"].values()) / rsum if rsum > 0 else None
+            # team_minutes.points_scale under the fit = fitted fill minutes / the fill before the fit
+            ti["points_scale"] = fit["fill_total"] / fit["baseline_fill"] if fit["baseline_fill"] > 0 else None
+            if fit["flags"]:
+                ti["flag"] = "; ".join(([ti["flag"]] if ti["flag"] else []) + fit["flags"])
+
+    # Stats; then (old runs) points scaling of the fill players toward each team's implied points.
     means_of: Dict[str, Dict[str, float]] = {}
     src_of: Dict[str, Dict[str, str]] = {}
     for pid, d in proj.items():
@@ -330,7 +370,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
             elif d["rate"] and d["minutes"] is not None and d["rate"].get(stat) is not None:
                 means[stat], src[stat] = d["rate"][stat] * d["minutes"], "fill"
         means_of[pid], src_of[pid] = means, src
-    for team in team_game:
+    for team in ([] if points_fit else team_game):
         ti = team_info[team]
         prop_pts = sum(means_of[p].get("pts", 0.0) for p in prop_ids if info[p]["team"] == team)
         fill_pts = sum(means_of[p].get("pts", 0.0) for p in ti["fill"])

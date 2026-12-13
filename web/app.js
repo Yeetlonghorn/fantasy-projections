@@ -3,6 +3,11 @@ const POS=["ALL","QB","RB","WR","TE","FLEX","DST","K","LB","DB","IDP"];
 const NON_DK=["K","LB","DB","IDP"];  // DraftKings has no kickers / IDP
 const NO_MKT=["K","LB","DB","IDP"];
 const $=id=>document.getElementById(id);
+// NBA team flag text joins its parts with "; ": name each part by its check. "points fit ..." (ADR 0019) and
+// "points scale ..." (older runs) = the team-total check; "<name> fitted to N min (warning above W)" = a player
+// the points fit pushed over the minutes warning; anything else = the 240-minute fill.
+const flagText=f=>String(f).split("; ").map(x=>(x.indexOf("points ")===0?"Points check: ":
+  / fitted to [\d.]+ min \(warning above /.test(x)?"Minutes warning: ":"Minutes check: ")+x).join("\n");
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const st={scoring:"ppr",pos:"ALL",week:null,rows:[],sort:"rank",dir:1,q:""};
 const f1=v=>v==null?"":(+v).toFixed(1);
@@ -121,7 +126,7 @@ async function initNba(){
       if(s==="recent")return `Projected ${X} min: recent minutes (props did not imply minutes)`;
       const t=tm[r.team]||{};
       return `No props: recent minutes ${R} (games he played of the team's last 10, divided by at least 5). Gets a share of the ${f1(t.target_minutes!=null&&t.market_minutes!=null?Math.max(0,t.target_minutes-t.market_minutes):null)} minutes the prop players leave, by position and recent minutes`+(t.out_minutes>0?` (the team has ${f1(t.out_minutes)} OUT minutes)`:"")};
-    const teamCell=r=>{const t=tm[r.team];return esc(r.team)+(t&&t.flag?` <span class="inj flag" title="${esc("Minutes check: "+t.flag)}">!</span>`:"")};
+    const teamCell=r=>{const t=tm[r.team];return esc(r.team)+(t&&t.flag?` <span class="inj flag" title="${esc(flagText(t.flag))}">!</span>`:"")};
     const cell=(r,s)=>{const v=r[s];if(v==null)return `<td>–</td>`;
       const src=(r.sources||{})[s];
       if(src==="fill")return `<td class="mut" title="No prop: per-minute rate × projected minutes">${f1(v)}</td>`;
@@ -225,8 +230,8 @@ async function initNba(){
         const tt=[];
         if(um.length){m.textContent+=" · "+um.length+" prop names not matched";
           tt.push(um.slice(0,30).map(u=>u.name+" ("+(u.team||"?")+")").join(", ")+(um.length>30?", …":""))}
-        if(fl.length){m.textContent+=" · "+fl.length+" team"+(fl.length===1?"":"s")+" flagged for minutes scaling";
-          tt.push(fl.map(t=>t.team+": "+t.flag).join("\n"))}
+        if(fl.length){m.textContent+=" · "+fl.length+" team"+(fl.length===1?"":"s")+" flagged (minutes or points check)";
+          tt.push(fl.map(t=>t.team+": "+flagText(t.flag)).join("\n"))}
         m.title=tt.join("\n");
         if(noHist)m.textContent+=" "+histNote;
       }else{m.title="";m.textContent=noHist?histNote:"No NBA projections for this game day yet."}
