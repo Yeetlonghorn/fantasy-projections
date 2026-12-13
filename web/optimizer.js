@@ -3,6 +3,9 @@ const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&g
 const POS=["ALL","QB","RB","WR","TE","DST"];
 const S={pool:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},run:null,dg:null,sort:"proj",dir:-1,lus:[],lusDg:null};
 const val=p=>p.salary?p.proj/(p.salary/1000):0;
+// red ! = little of the projection came from market data (DST market share is only its INT points, so flag only 0)
+const lowMkt=p=>{const m=p.market_share;if(m==null||m>=(p.position==="DST"?1e-9:0.5))return "";
+  return ` <span class="lowmkt" title="Low market share: ${Math.round(m*100)}% of the projection from betting markets">!</span>`};
 const col={name:p=>p.name,position:p=>p.position,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val};
 
 function pillUi(){$("pills").innerHTML=POS.map(p=>`<button data-k="${p}" class="${p===S.pos?"on":""}">${p}</button>`).join("");
@@ -17,7 +20,7 @@ function render(){
   const f=col[S.sort];
   rows.sort((a,b)=>{const x=f(a),y=f(b);return (typeof x==="string"?x.localeCompare(y):x-y)*S.dir});
   $("tbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),X=S.excl.has(id);
-    return `<tr class="${L?"locked":""} ${X?"excluded":""}"><td class="l"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}</td>
+    return `<tr class="${L?"locked":""} ${X?"excluded":""}"><td class="l"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}${lowMkt(p)}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
     <td><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button></td><td><button class="tg excl ${X?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");

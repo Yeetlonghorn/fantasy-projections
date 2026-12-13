@@ -19,7 +19,7 @@ def load_pool(con, run_id: int, draft_group_id: int) -> Tuple[List[dict], List[d
         """SELECT s.dk_player_id, s.player_id, s.name, s.position, s.roster_positions, s.salary, s.team, s.opp,
                   s.game_id, s.tip_utc, s.dk_status,
                   p.player_id AS fp_pid, p.mean, p.sd, p.p10, p.p50, p.p90, p.minutes, p.minutes_source,
-                  p.status, p.starter, p.frozen_run_id
+                  p.status, p.starter, p.frozen_run_id, p.market_share
            FROM dk_salaries s
            LEFT JOIN fp_projections p
              ON p.player_id = s.player_id AND p.run_id = ? AND p.scoring = 'dk'
@@ -45,7 +45,7 @@ def load_pool(con, run_id: int, draft_group_id: int) -> Tuple[List[dict], List[d
             "team": r["team"], "opp": r["opp"], "game_id": r["game_id"], "tip_utc": r["tip_utc"],
             "dk_status": r["dk_status"], "proj": float(r["mean"] or 0.0), "sd": r["sd"], "p10": r["p10"],
             "p50": r["p50"], "p90": r["p90"], "minutes": r["minutes"], "status": r["status"], "starter": r["starter"],
-            "frozen": r["frozen_run_id"] is not None,
+            "frozen": r["frozen_run_id"] is not None, "market_share": r["market_share"],
         })
     key = lambda d: (-d["salary"], d["name"])
     pool.sort(key=key)
