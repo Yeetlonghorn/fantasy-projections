@@ -12,6 +12,7 @@
 - Optimizer pool and lineup cards (NFL and NBA): red "!" after the name when market share is low (< 50%; DST only at 0%, since DST market share is just its INT points share, ADR 0020); hover shows the %. On the cards only the name truncates; chips and the ! always show. `/api/pool` and `/api/nba/pool` rows gain `market_share`. API v23.
 - NBA Rankings table: no 1200px width cap; the table takes its natural width so the last column (Market) is not clipped in a wide window.
 - Table alignment (every page, `web/align.js`): a column whose widest value fits under its header is centered; a column with a value wider than its header is left-aligned (header too). Re-applies on redraw, sport switch, show/hide and resize.
+- NFL swap time (2026-12-13, same as NBA): "Swap time" menu under the NFL Optimizer position pills (the pool's kickoff times with day, first = whole slate, default = next kickoff to come); players in earlier games are dimmed and left out unless locked; a line counts them and how many are locked; sent as `swap_utc` on `/api/optimize`. API v25. Screenshot `docs/screenshots/nfl_swap_time.png`.
 - NFL Rankings Proj column: the frozen-at-kickoff lock sits in reserved space at the cell edge, so projections line up whether or not a row has a lock.
 - Next: NBA table, NBA optimizer, late-swap builder per `docs/nba-plan.md`.
 - Next (approved): save all settings in browser local storage + "Reset to original" button.

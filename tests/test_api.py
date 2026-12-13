@@ -272,3 +272,25 @@ def test_import_slate_endpoint(client, monkeypatch):
         time.sleep(0.05)
     assert calls == [(2026, 14)] and not pipeline.STATUS["running"]
     assert client.post("/api/slates/import", content="  ", headers={"Content-Type": "text/csv"}).status_code == 400
+
+
+def test_optimize_swap_time(client):
+    """Late swap: players kicking off before swap_utc are left out unless locked."""
+    base = _req(client)
+    pool = client.get("/api/pool", params=base).json()
+    kos = sorted({p["kickoff_utc"] for p in pool if p["kickoff_utc"]})
+    assert len(kos) >= 2
+    swap = kos[1]
+    early = {p["dk_player_id"] for p in pool if p["kickoff_utc"] and p["kickoff_utc"] < swap}
+    r = client.post("/api/optimize", json={**base, "n": 3, "qb_stack": 0, "swap_utc": swap})
+    assert r.status_code == 200, r.text
+    for lu in r.json()["lineups"]:
+        assert not early & {p["dk_player_id"] for p in lu["players"]}
+    held = next(p for p in pool if p["dk_player_id"] in early and p["position"] in ("RB", "WR"))
+    r = client.post("/api/optimize", json={**base, "n": 2, "qb_stack": 0, "swap_utc": swap,
+                                           "locks": [held["dk_player_id"]]})
+    assert r.status_code == 200, r.text
+    for lu in r.json()["lineups"]:
+        ids = {p["dk_player_id"] for p in lu["players"]}
+        assert held["dk_player_id"] in ids and not (early - {held["dk_player_id"]}) & ids
+    assert client.post("/api/optimize", json={**base, "swap_utc": "soon"}).status_code == 422
