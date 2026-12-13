@@ -53,10 +53,12 @@ tbody tr:hover{background:var(--panel2)}
 .tg.excl.on{background:var(--bad);color:#fff;border-color:var(--bad)}
 tr.locked{background:rgba(57,196,138,.08)}tr.excluded{opacity:.4}
 td input.ex{width:54px;padding:1px 4px}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;margin-top:12px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:10px;margin-top:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px;min-width:0}
 .card .h{display:flex;justify-content:space-between;gap:8px;align-items:baseline;font-weight:700;margin-bottom:4px}
 .card table td{padding:2px 4px;border:0}
+/* the name column takes the leftover width and truncates, so salary and Proj are never pushed out of the card */
+.card table td.l{width:100%;max-width:0;overflow:hidden;text-overflow:ellipsis}
 .err{color:var(--bad);margin:8px 0}
 .refresh{display:inline-flex;gap:8px;align-items:center;margin-right:12px;font-size:12px}
 .refresh button{padding:4px 10px}
