@@ -90,11 +90,48 @@ def test_scoring_arithmetic():
 
 def test_dst_int_from_qb_prop_else_model():
     from fp.model import dst
-    ctx = {"team": "KC", "opp_implied": 22.5, "hist": {"def_int": 2.0}}
-    assert dst.dst_means(ctx)["def_int"] == pytest.approx(0.7 * 0.75 + 0.3 * 2.0)
+    ctx = {"team": "KC", "opp_implied": 22.5, "implied": 22.5, "hist": {"def_int": 2.0}}
+    c = dst.params()["means"]["def_int"]
+    lg = dst.params()["league"]["own_def_int"]
+    assert dst.dst_means(ctx)["def_int"] == pytest.approx(math.exp(c["const"] + c["own"] * (2.0 - lg)))
     assert dst.dst_sources(ctx) == {}
     ctx["opp_qb_int"] = (0.42, 3)
     assert dst.dst_means(ctx)["def_int"] == 0.42 and dst.dst_sources(ctx) == {"def_int": 3}
+
+
+def test_dst_fitted_model():
+    """ADR 0021: fitted means, TDs from turnovers, lumpy points allowed with the right mean."""
+    from fp.model import dst
+    p = dst.params()
+    weak = dst.dst_means({"team": "A", "opp_implied": 16.0, "implied": 26.0})
+    strong = dst.dst_means({"team": "B", "opp_implied": 29.0, "implied": 19.0})
+    assert weak["sacks"] > strong["sacks"] and weak["fum_rec"] > strong["fum_rec"]
+    assert strong["pts_allowed"] - weak["pts_allowed"] == pytest.approx(13.0, abs=0.01)
+    assert weak["pts_allowed"] == pytest.approx(16.0 + p["pa"]["offset"], abs=0.01)
+    # a market INT number moves TDs too
+    lo = dst.dst_means({"team": "A", "opp_implied": 22.0, "opp_qb_int": (0.4, 3)})
+    hi = dst.dst_means({"team": "A", "opp_implied": 22.0, "opp_qb_int": (1.0, 3)})
+    assert hi["def_td"] - lo["def_td"] == pytest.approx(0.6 * p["td"]["per_int"])
+    # real scores are lumpy: 20 and 17 far likelier than 19 and 18
+    pmf = dst._pmf(21.0)
+    assert pmf.sum() == pytest.approx(1.0) and pmf[20] > 2 * pmf[19] and pmf[17] > 2 * pmf[18]
+    # the simulation keeps the means (TDs built from INT/FR draws)
+    m, sds, d = dst.project_dst({"team": "A", "opp_implied": 22.0, "implied": 23.0}, n=40000)
+    ev = sum(w * m[k] for k, w in scoring.DST_WEIGHTS.items()) + float(pmf_tiers(dst._pmf(22.0)))
+    assert d["mean"] == pytest.approx(ev, abs=0.1) and d["p10"] < d["p50"] < d["p90"]
+
+
+def pmf_tiers(pmf):
+    return pmf @ scoring.dst_points_allowed(np.arange(len(pmf)))
+
+
+def test_team_history_turnovers_given_up():
+    con = db.connect(":memory:")
+    con.executemany("INSERT INTO team_week_stats (season, week, team, opp, def_int, fumbles_rec) VALUES(?,?,?,?,?,?)",
+                    [(2026, 1, "KC", "BUF", 1, 0), (2026, 1, "BUF", "KC", 3, 2), (2026, 2, "KC", "DEN", 0, 1)])
+    h = team.team_history(con, 2026, 3)
+    assert h["KC"]["int_thrown"] == 3 and h["KC"]["fum_lost"] == 2   # DEN row missing: that game left out
+    assert h["BUF"]["int_thrown"] == 1 and h["BUF"]["fum_lost"] == 0
 
 
 def test_dst_scoring():

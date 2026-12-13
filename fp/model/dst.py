@@ -1,47 +1,57 @@
-"""DraftKings DST projection from the opponent's implied total (+ recent defensive/opponent history).
+"""DraftKings DST projection, every number fitted on 2015-2025 nflverse team-games (ADR 0021; fp.model.dst_fit
+writes dst_params.json).
 
-Means (league priors scaled by d = 22.5 - opponent implied points, i.e. a weaker opposing offense
-helps), blended with history when present:
-  sacks        2.4*(1+0.025d)  -> 40% prior, 30% own recent sacks, 30% opponent's recent sacks taken
-  INT          opposing starting QB's pass_int prop consensus (100%, ADR 0020); without that prop:
-               0.75*(1+0.03d)  -> 70% prior, 30% own recent INTs
-  fumble rec   0.55*(1+0.03d)  -> 70% prior, 30% own recent
-  def/ST TD    0.14*(1+0.04d)  -> 80% prior, 20% own recent def_tds
-  safety 0.02, blocked kick 0.04
-Simulation: points allowed ~ round(Normal(opp implied, 4 + 0.25*implied)) floored at 0; turnovers/TDs are Poisson
-with a multiplier exp(-0.035*(PA - implied)) (normalized to mean 1) so bad defensive days have fewer
-splash plays. DK: sack 1, INT 2, FR 2, TD 6, safety 2, block 2; PA 0:10, 1-6:7, 7-13:4, 14-20:1,
-21-27:0, 28-34:-1, 35+:-4.
+Means (d = opponent implied - 22.5, margin = own implied - opponent implied; history = last 6 games):
+  sacks      exp(const + a*d + own*(own sacks avg - league) + opp*(opponent's sacks-taken avg - league))
+  INT        opposing starting QB's pass_int prop consensus (100%, ADR 0020); without that prop:
+             exp(const + a*d + b*margin + own*(own INTs avg - lg) + opp*(opponent's INTs-thrown avg - lg))
+  fumble rec exp(const + a*d)   (own recoveries / opponent's fumbles lost carried no signal out of sample)
+  def/ST TD  per_int * INT mean + per_fr * fumble rec mean + other (return and blocked-kick TDs)
+  safety, blocked kick (punt/FG/PAT): league rates
+Simulation: points allowed drawn from historical scores of offenses with a similar implied total (Gaussian kernel),
+tilted so the mean = implied + the historical offset (keeps the real lumps at 3/7/10/13/14/17/20/24/27); sacks,
+INTs, fumble recoveries Poisson around mean * exp(k*(PA - implied)) normalized to mean 1 (fitted k per stat);
+TDs = Binomial(INT draws, per_int) + Binomial(FR draws, per_fr) + Poisson(other). DK: sack 1, INT 2, FR 2, TD 6,
+safety 2, block 2; PA 0:10, 1-6:7, 7-13:4, 14-20:1, 21-27:0, 28-34:-1, 35+:-4.
 """
 from __future__ import annotations
 
+import json
 import zlib
+from functools import lru_cache
 
 import numpy as np
 
+from fp.model.dst_fit import PARAMS_PATH, pa_pmf, stat_mean
 from fp.model.scoring import DST_WEIGHTS, dst_points_allowed
 from fp.model.simulate import N_SIMS, summarize
 
 
-def _blend(prior, hist, w):
-    return prior if hist is None else (1 - w) * prior + w * hist
+@lru_cache(maxsize=1)
+def params() -> dict:
+    return json.loads(PARAMS_PATH.read_text())
+
+
+@lru_cache(maxsize=256)
+def _pmf(implied: float) -> np.ndarray:
+    return pa_pmf(params(), implied)
 
 
 def dst_means(ctx: dict) -> dict:
+    p = params()
     opp_imp = ctx["opp_implied"]
-    d = 22.5 - opp_imp
+    imp = ctx.get("implied", opp_imp)
     h, oh = ctx.get("hist") or {}, ctx.get("opp_hist") or {}
     qb_int = ctx.get("opp_qb_int")  # (mean, n_books) of the opposing starter's pass_int props, or None
-    sack_prior = 2.4 * (1 + 0.025 * d)
-    sacks = 0.4 * sack_prior + 0.3 * (h.get("sacks") if h.get("sacks") is not None else sack_prior) + \
-        0.3 * (oh.get("sacks_taken") if oh.get("sacks_taken") is not None else sack_prior)
-    return {
-        "sacks": max(0.5, sacks),
-        "def_int": qb_int[0] if qb_int else max(0.2, _blend(0.75 * (1 + 0.03 * d), h.get("def_int"), 0.3)),
-        "fum_rec": max(0.15, _blend(0.55 * (1 + 0.03 * d), h.get("fumbles_rec"), 0.3)),
-        "def_td": max(0.04, _blend(0.14 * (1 + 0.04 * d), h.get("def_tds"), 0.2)),
-        "safety": 0.02, "blocked_kick": 0.04, "pts_allowed": opp_imp,
-    }
+    sacks = stat_mean(p, "sacks", opp_imp, imp, h.get("sacks"), oh.get("sacks_taken"))
+    ints = qb_int[0] if qb_int else stat_mean(p, "def_int", opp_imp, imp, h.get("def_int"), oh.get("int_thrown"))
+    fr = stat_mean(p, "fum_rec", opp_imp, imp, h.get("fumbles_rec"), oh.get("fum_lost"))
+    td = p["td"]
+    pmf = _pmf(round(float(opp_imp), 2))
+    return {"sacks": sacks, "def_int": ints, "fum_rec": fr,
+            "def_td": td["per_int"] * ints + td["per_fr"] * fr + td["other"],
+            "safety": p["safety"], "blocked_kick": p["blocked_kick"],
+            "pts_allowed": float(pmf @ np.arange(len(pmf)))}
 
 
 def dst_sources(ctx: dict) -> dict:
@@ -52,15 +62,21 @@ def dst_sources(ctx: dict) -> dict:
 
 def project_dst(ctx: dict, n: int = N_SIMS) -> tuple[dict, dict, dict]:
     """-> (stat means, stat sds, DK summary {mean, sd, p10, p50, p90})."""
+    p = params()
     m = dst_means(ctx)
+    opp_imp = float(ctx["opp_implied"])
     rng = np.random.default_rng(zlib.crc32(("DST" + ctx["team"]).encode()))
-    pa = np.maximum(0, np.round(rng.normal(m["pts_allowed"], 4.0 + 0.25 * m["pts_allowed"], n)))
-    mult = np.exp(-0.035 * (pa - m["pts_allowed"]))
-    mult /= mult.mean()
+    pmf = _pmf(round(opp_imp, 2))
+    pa = rng.choice(len(pmf), size=n, p=pmf).astype(float)
     draws = {"pts_allowed": pa}
-    for k in DST_WEIGHTS:
-        f = np.sqrt(mult) / np.sqrt(mult).mean() if k == "sacks" else mult
-        draws[k] = rng.poisson(m[k] * f).astype(float)
+    for k in ("sacks", "def_int", "fum_rec"):
+        mult = np.exp(p["bad_day"][k] * (pa - opp_imp))
+        draws[k] = rng.poisson(m[k] * mult / mult.mean()).astype(float)
+    td = p["td"]
+    draws["def_td"] = (rng.binomial(draws["def_int"].astype(np.int64), td["per_int"])
+                       + rng.binomial(draws["fum_rec"].astype(np.int64), td["per_fr"])
+                       + rng.poisson(td["other"], n)).astype(float)
+    for k in ("safety", "blocked_kick"):
+        draws[k] = rng.poisson(m[k], n).astype(float)
     pts = sum(w * draws[k] for k, w in DST_WEIGHTS.items()) + dst_points_allowed(pa)
-    m["pts_allowed"] = float(pa.mean())
     return m, {k: float(v.std()) for k, v in draws.items()}, summarize(pts)
