@@ -128,8 +128,11 @@ async function initNba(){
       if(s==="recent")return `Projected ${X} min: recent minutes (props did not imply minutes)`;
       const t=tm[r.team]||{};
       return `No props: recent minutes ${R} (games he played of the team's last 10, divided by at least 5). Gets a share of the ${f1(t.target_minutes!=null&&t.market_minutes!=null?Math.max(0,t.target_minutes-t.market_minutes):null)} minutes the prop players leave, by position and recent minutes`+(t.out_minutes>0?` (the team has ${f1(t.out_minutes)} OUT minutes)`:"")};
-    // One yellow "!" after the team: the team's flags (on every row of the team) and this player's own minutes flags.
-    const teamCell=r=>{const t=tm[r.team],w=(t&&t.flag?[flagText(t.flag)]:[]).concat(minFlags(r));return esc(r.team)+(w.length?` <span class="inj flag" title="${esc(w.join("\n"))}">!</span>`:"")};
+    // One yellow "!" after the team: the team's flags (on every row of the team), except a "<name> fitted to N min
+    // (warning above W)" part, which shows on that player's row only; plus this player's own minutes flags.
+    const FIT=/^(.*) fitted to [\d.]+ min \(warning above /;
+    const teamFlags=(t,r)=>!t||!t.flag?[]:String(t.flag).split("; ").filter(x=>{const f=FIT.exec(x);return !f||f[1]===r.name}).map(flagText);
+    const teamCell=r=>{const t=tm[r.team],w=teamFlags(t,r).concat(minFlags(r));return esc(r.team)+(w.length?` <span class="inj flag" title="${esc(w.join("\n"))}">!</span>`:"")};
     const cell=(r,s)=>{const v=r[s];if(v==null)return `<td>–</td>`;
       const src=(r.sources||{})[s];
       if(src==="fill")return `<td class="mut" title="No prop: per-minute rate × projected minutes">${f1(v)}</td>`;
