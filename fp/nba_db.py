@@ -368,7 +368,9 @@ _ADDED_COLUMNS: Dict[str, List[Tuple[str, str]]] = {
                        ("status", "TEXT"), ("status_source", "TEXT"), ("starter", "TEXT"),
                        ("props_pulled_at", "TEXT"),
                        # #8: expected DD/TD bonus inside mean.
-                       ("bonus", "REAL")],
+                       ("bonus", "REAL"),
+                       # ADR 0023: flags on this player's minutes (spot starter, past 1.5x his baseline); NULL = none.
+                       ("minutes_flag", "TEXT")],
     "players": [("injury_status", "TEXT")],
     # #13: JSON of the NBA settings a run was built with, and code_version = fp.pipeline.VERSION (the API
     # version: it is not bumped by model-only changes, so it does not identify the projection code exactly).
@@ -469,6 +471,12 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     # settings without points_fit (runs before that day) keep the old half-way points scaling of fill pts/3PM.
     "points_fit": True,
     "minutes_warning": 40.0,
+    # Fill baseline (ADR 0023, Owner decision 2026-12-13): a RotoWire starter without props has a fill baseline of
+    # at least starter_minutes (spot starters with under 20 recent minutes averaged ~27 in 2023-26 box scores); the
+    # old fill cap (1.5x team-recent, 40 most) is gone, and a fill player past fill_flag_factor x his baseline flags
+    # his team. A run's settings without these keys keep the old cap and no starter floor.
+    "starter_minutes": 27.0,
+    "fill_flag_factor": 1.5,
 }
 
 

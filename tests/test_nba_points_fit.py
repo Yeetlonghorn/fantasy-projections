@@ -168,3 +168,21 @@ def test_a_player_over_the_warning_before_the_fit_is_not_flagged_unless_raised()
     assert up["prop"]["pg"] <= 42.0 and not any("Star" in f for f in up["flags"])
     down = M.fit_points(base["points"] - 20.0, **args)   # far fewer fill minutes: the guards lose some too
     assert down["prop"]["pg"] > 42.0 and any(f.startswith("Star fitted to") for f in down["flags"])
+
+
+def test_without_the_cap_fill_players_go_past_1_5x_up_to_48():
+    # ADR 0023: cap_factor None -> only the 48-minute limit holds the fill players.
+    args = _team(cap_factor=None)
+    res = M.fit_points(200.0, **args)
+    assert max(res["fill"].values()) <= M.MAX_MINUTES + 1e-9
+    assert res["fill_total"] > sum(min(r * 1.5, 40.0) for r in args["fill_recent"].values())
+    assert any("48-minute limit" in f or "48-minute" in f for f in res["flags"])
+
+
+def test_over_baseline_flags_name_players_past_the_factor():
+    flags = M.over_baseline_flags({"a": 31.0, "b": 15.0, "c": 20.0}, {"a": 20.0, "b": 10.0, "c": 27.0}, 1.5,
+                                  starters={"c"})
+    assert flags == {"a": "31.0 min is 1.6x his 20.0-min baseline (flag above 1.5x)"}
+    assert M.over_baseline_flags({"a": 31.0}, {"a": 20.0}, None) == {}
+    assert M.over_baseline_flags({"c": 45.0}, {"c": 27.0}, 1.5, starters={"c"}) == {
+        "c": "45.0 min is 1.7x his 27.0-min starter baseline (flag above 1.5x)"}
