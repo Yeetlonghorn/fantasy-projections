@@ -88,6 +88,15 @@ def test_scoring_arithmetic():
     assert scoring.game_points(wr, "dk") == pytest.approx(8 + 10.4 + 6 + 3)
 
 
+def test_dst_int_from_qb_prop_else_model():
+    from fp.model import dst
+    ctx = {"team": "KC", "opp_implied": 22.5, "hist": {"def_int": 2.0}}
+    assert dst.dst_means(ctx)["def_int"] == pytest.approx(0.7 * 0.75 + 0.3 * 2.0)
+    assert dst.dst_sources(ctx) == {}
+    ctx["opp_qb_int"] = (0.42, 3)
+    assert dst.dst_means(ctx)["def_int"] == 0.42 and dst.dst_sources(ctx) == {"def_int": 3}
+
+
 def test_dst_scoring():
     assert [int(scoring.dst_points_allowed(x)) for x in (0, 6, 7, 13, 14, 20, 21, 27, 28, 34, 35)] == \
         [10, 7, 4, 4, 1, 1, 0, 0, -1, -1, -4]
@@ -165,6 +174,12 @@ def test_run_projections_fixture(fx):
     # sources
     assert st["KC_WR1"]["rec_yds"][1] == "market" and st["KC_WR3"]["rec_yds"][1] == "model"
     assert fp[("KC_WR1", "dk")]["market_share"] > 0.9 and fp[("KC_WR3", "dk")]["market_share"] == 0
+    # DST INTs = the opposing starter's pass_int prop consensus (ADR 0020)
+    from fp.model.props import market_consensus
+    cons = market_consensus(fx, 2026, 13)
+    for t, o in (("KC", "BUF"), ("BUF", "KC"), ("PHI", "NYG"), ("NYG", "PHI")):
+        assert st[t]["def_int"] == (pytest.approx(cons[(f"{o}_QB1", "pass_int")]["mean"]), "market")
+        assert 0 < fp[(t, "dk")]["market_share"] < 1
     # injured player zeroed, backup QB zeroed, rookie low but positive
     assert dk("PHI_WR2") == 0 and dk("KC_QB2") == 0
     assert 0.5 < dk("NYG_WR4") < 6

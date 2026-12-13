@@ -25,6 +25,7 @@ from fp.model import dst as dst_mod
 from fp.model import idp as idp_mod
 from fp.model import kicker as kicker_mod
 from fp.model.props import market_consensus
+from fp.model.scoring import DST_WEIGHTS
 from fp.model.simulate import fantasy_distribution
 from fp.model.team import build_team_contexts, week_games
 from fp.model.usage import allocate_team, availability, load_history, recent_player_rows
@@ -266,6 +267,7 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
     created = now_dt.replace(microsecond=0).isoformat()
     stat_rows, fp_rows = [], []
     n_players = 0
+    starters: dict[str, str | None] = {}  # team -> starting QB pid (allocated teams only)
     for team, roster in sorted(rosters.items()):
         c = ctx[team]
         for p in roster:
@@ -275,6 +277,7 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
         except Exception:  # noqa: BLE001
             notes.append(f"{team}: allocation failed: {traceback.format_exc(limit=1).strip().splitlines()[-1]}")
             continue
+        starters[team] = T.get("starter_qb")
         for p in roster:
             stats = alloc.get(p["pid"])
             if stats is None:
@@ -292,14 +295,23 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
                 d = dist[sc]
                 fp_rows.append((p["pid"], sc, p["name"], p["pos"], team, c["opp"], c["game_id"], d["mean"], d["sd"],
                                 d["p10"], d["p50"], d["p90"], _market_share(stats, sc)))
-        # DST
+
+    # DST (after every offense, so the opposing starter is known): INTs = his pass_int props (ADR 0020)
+    for team in sorted(starters):
+        c = ctx[team]
         try:
+            qb = starters.get(c["opp"])
+            c["opp_qb_int"] = (by_player.get(qb) or {}).get("pass_int") if qb else None
             m, sds, d = dst_mod.project_dst(c)
+            src = dst_mod.dst_sources(c)
             for k, v in m.items():
-                stat_rows.append((team, k, v, sds.get(k), "model", 0))
+                stat_rows.append((team, k, v, sds.get(k), "market" if k in src else "model", src.get(k, 0)))
+            stat_pts = {k: w * m[k] for k, w in DST_WEIGHTS.items()}
+            tot = sum(abs(v) for v in stat_pts.values()) + abs(d["mean"] - sum(stat_pts.values()))
+            share = sum(abs(stat_pts[k]) for k in src) / tot if tot > 0 else 0.0
             for sc in SCORING_SYSTEMS:  # DK DST rules used for every scoring system
                 fp_rows.append((team, sc, f"{team} DST", "DST", team, c["opp"], c["game_id"], d["mean"], d["sd"],
-                                d["p10"], d["p50"], d["p90"], 0.0))
+                                d["p10"], d["p50"], d["p90"], share))
         except Exception:  # noqa: BLE001
             notes.append(f"{team}: DST failed")
 
