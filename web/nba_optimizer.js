@@ -77,7 +77,7 @@ function render(){
   $("ntbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),E=early(p)&&!L,X=S.excl.has(id)||E;
     const st=injChip(p),sc=startChip(p);
     const fz=p.frozen?`<span class="tipd" title="Tipped off: projection frozen, numbers will not change">🔒</span>`:"";
-    return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game tips before the swap time: left out unless locked"':""}><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}${sc}</td>
+    return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game tips before the swap time: left out unless locked"':""}><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}${sc}${lowMkt(p)}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${f1(p.p90)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
     <td><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button></td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");

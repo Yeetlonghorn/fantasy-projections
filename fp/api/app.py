@@ -788,7 +788,7 @@ def _nba_pool(game_day: str, draft_group_id: int, run_id: Optional[int]):
 def nba_pool(game_day: str, draft_group_id: int, run_id: Optional[int] = None):
     """Player pool of one DK NBA slate for the optimizer. rows = salary rows with a projection in the run
     (proj = fp_projections mean incl. the expected DD/TD bonus; sd, p10/p50/p90 = Floor/Median/Ceiling, minutes,
-    status, frozen = the game had tipped and the row is the frozen pre-tip one) plus dk_player_id, player_id, name,
+    status, frozen = the game had tipped and the row is the frozen pre-tip one, market_share 0-1) plus dk_player_id, player_id, name,
     position (DK listed), roster_positions (slots 'PG/SG/G/UTIL'), salary, team, opp, game_id, tip_utc, dk_status.
     left_out = salary rows not in the pool [{dk_player_id, player_id, name, team, salary, reason 'OUT'|'no projection',
     position, roster_positions, opp, game_id, tip_utc}]. tips = the slate's distinct tip times, sorted

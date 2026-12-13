@@ -18,7 +18,7 @@ def load_pool(con, run_id: int, draft_group_id: int) -> list[dict]:
     rows = con.execute(
         """SELECT s.dk_player_id, s.player_id, s.name, s.position, s.roster_positions, s.salary,
                   s.team, s.opp, s.game_id, s.kickoff_utc,
-                  COALESCE(p.mean, 0) AS proj, p.sd AS sd, p.p90 AS p90
+                  COALESCE(p.mean, 0) AS proj, p.sd AS sd, p.p90 AS p90, p.market_share AS market_share
            FROM dk_salaries s
            LEFT JOIN fp_projections p
              ON p.player_id = s.player_id AND p.run_id = ? AND p.scoring = 'dk'
@@ -26,7 +26,7 @@ def load_pool(con, run_id: int, draft_group_id: int) -> list[dict]:
         (run_id, draft_group_id),
     ).fetchall()
     keys = ["dk_player_id", "player_id", "name", "position", "roster_positions", "salary",
-            "team", "opp", "game_id", "kickoff_utc", "proj", "sd", "p90"]
+            "team", "opp", "game_id", "kickoff_utc", "proj", "sd", "p90", "market_share"]
     out = []
     for r in rows:
         d = {k: r[k] for k in keys}
