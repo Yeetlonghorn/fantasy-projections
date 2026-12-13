@@ -22,6 +22,7 @@ from typing import Optional
 from fp import db
 from fp.markets import IDP_POSITIONS, SCORING, SCORING_SYSTEMS
 from fp.model import dst as dst_mod
+from fp.model import dst_sacks
 from fp.model import idp as idp_mod
 from fp.model import kicker as kicker_mod
 from fp.model.props import market_consensus
@@ -36,7 +37,7 @@ POSITIONS = ("QB", "RB", "WR", "TE")
 # K / IDP positions (Sleeper detail positions mapped onto the contract's K, LB, DB)
 DEF_POS_MAP = {"K": "K", "PK": "K", "LB": "LB", "ILB": "LB", "OLB": "LB", "MLB": "LB",
                "DB": "DB", "CB": "DB", "S": "DB", "SS": "DB", "FS": "DB"}
-KICK_IDP_MARKETS = {"fg_made", "xp_made", "kicking_pts", "tackles", "tackles_solo", "tackle_assists"}
+KICK_IDP_MARKETS = {"fg_made", "xp_made", "kicking_pts", "tackles", "tackles_solo", "tackle_assists", "def_sacks"}
 SKIP_PLAYER_STATUS = {"inactive", "practice squad"}
 OUT_PLAYER_STATUS = {"injured reserve", "physically unable to perform", "suspended", "non football injury"}
 
@@ -296,19 +297,28 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
                 fp_rows.append((p["pid"], sc, p["name"], p["pos"], team, c["opp"], c["game_id"], d["mean"], d["sd"],
                                 d["p10"], d["p50"], d["p90"], _market_share(stats, sc)))
 
-    # DST (after every offense, so the opposing starter is known): INTs = his pass_int props (ADR 0020)
+    # DST (after every offense, so the opposing starter is known): INTs = his pass_int props (ADR 0020);
+    # sacks = defenders' sack props + the model for defenders without one (ADR 0022)
+    try:
+        sack_mkt = dst_sacks.sack_market(con, season, week, by_player,
+                                         {t: dst_mod.model_sacks(ctx[t]) for t in starters}, notes)
+    except Exception as e:  # noqa: BLE001
+        sack_mkt = {}
+        notes.append(f"DST sack props failed: {e}")
     for team in sorted(starters):
         c = ctx[team]
         try:
             qb = starters.get(c["opp"])
             c["opp_qb_int"] = (by_player.get(qb) or {}).get("pass_int") if qb else None
+            c["sack_market"] = sack_mkt.get(team)
             m, sds, d = dst_mod.project_dst(c)
             src = dst_mod.dst_sources(c)
+            frac = dst_mod.market_fraction(c, m)
             for k, v in m.items():
                 stat_rows.append((team, k, v, sds.get(k), "market" if k in src else "model", src.get(k, 0)))
             stat_pts = {k: w * m[k] for k, w in DST_WEIGHTS.items()}
             tot = sum(abs(v) for v in stat_pts.values()) + abs(d["mean"] - sum(stat_pts.values()))
-            share = sum(abs(stat_pts[k]) for k in src) / tot if tot > 0 else 0.0
+            share = sum(abs(stat_pts[k]) * frac.get(k, 0.0) for k in src) / tot if tot > 0 else 0.0
             for sc in SCORING_SYSTEMS:  # DK DST rules used for every scoring system
                 fp_rows.append((team, sc, f"{team} DST", "DST", team, c["opp"], c["game_id"], d["mean"], d["sd"],
                                 d["p10"], d["p50"], d["p90"], share))

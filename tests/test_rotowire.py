@@ -114,3 +114,17 @@ def test_store_game_lines_and_totals_freeze():
         assert _counts(con, table) == {g: 1 for g in ids}
         got = dict(con.execute(f"SELECT game_id, fetched_at FROM {table}"))
         assert got == {"2026_13_DET_ATL": "old", "2026_13_SF_NYG": "new"}
+
+
+def test_parse_sack_props_yes_only_line():
+    """'sack' -> def_sacks; FanDuel/DK yes-only bets come as line 0.25 with no under: stored as a 0.5 line."""
+    row = {"gameID": "1", "name": "Adetomiwa Adebawore", "team": "IND", "opp": "@PHI",
+           "fanduel_sack": "0.25", "fanduel_sackUnder": "", "fanduel_sackOver": "154",
+           "hardrock_sack": "0.5", "hardrock_sackUnder": "-250", "hardrock_sackOver": "180",
+           "mgm_sack": None, "mgm_sackUnder": None, "mgm_sackOver": None}
+    html = "settings = { data: " + json.dumps([row]) + ", columns: [] };"
+    rows = {r[8]: r for r in parse_props(html, 2026, 14, "t")}
+    assert set(rows) == {"fanduel", "hardrock"} and all(r[7] == "def_sacks" for r in rows.values())
+    assert rows["fanduel"][9] == 0.5 and rows["fanduel"][10] == 154 and rows["fanduel"][11] is None
+    assert rows["hardrock"][9] == 0.5 and rows["hardrock"][11] == -250
+    assert rows["hardrock"][3] == "2026_14_IND_PHI"

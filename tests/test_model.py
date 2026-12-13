@@ -99,6 +99,77 @@ def test_dst_int_from_qb_prop_else_model():
     assert dst.dst_means(ctx)["def_int"] == 0.42 and dst.dst_sources(ctx) == {"def_int": 3}
 
 
+def test_dst_sacks_combine():
+    """team sacks = c * sum(props) + model * (1 - share); c anchors the slate's level to the model (ADR 0022)."""
+    from fp.model import dst_sacks
+    model = {t: 2.4 for t in "ABCDEF"}
+    props = {t: {"p1": (0.5, 3), "p2": (0.3, 2)} for t in "ABCDE"}
+    props["F"] = {"p1": (1.6, 4)}
+    share = {t: 0.5 for t in "ABCDEF"}
+    out, c = dst_sacks.combine(model, props, share)
+    assert c == pytest.approx(6 * 2.4 * 0.5 / (5 * 0.8 + 1.6))
+    assert out["F"]["mean"] == pytest.approx(c * 1.6 + 1.2) and out["F"]["n_books"] == 4
+    assert out["A"]["mean"] < 2.4 < out["F"]["mean"]
+    assert sum(v["mean"] for v in out.values()) == pytest.approx(6 * 2.4)   # slate level unchanged
+    del props["F"]
+    assert dst_sacks.combine(model, {t: props[t] for t in "ABC"}, share) == ({}, None)  # < MIN_TEAMS: model only
+
+
+def test_dst_sack_market_in_means():
+    from fp.model import dst
+    ctx = {"team": "KC", "opp_implied": 22.5, "implied": 22.5}
+    base = dst.dst_means(ctx)["sacks"]
+    assert base == pytest.approx(dst.model_sacks(ctx))
+    ctx["sack_market"] = {"mean": 3.0, "market": 1.5, "share": 0.5, "n_books": 5}
+    m = dst.dst_means(ctx)
+    assert m["sacks"] == 3.0 and dst.dst_sources(ctx) == {"sacks": 5}
+    assert dst.market_fraction(ctx, m) == {"sacks": 0.5}
+
+
+def test_dst_sacks_from_defender_props_end_to_end(tmp_path, monkeypatch):
+    """Defender sack props on enough teams -> DST sacks source 'market'; shares from player def_sacks history."""
+    from fp.model import dst_sacks
+    monkeypatch.setattr(dst_sacks, "MIN_TEAMS", 2)  # the fixture has 4 teams
+    con = make_fixture_db(tmp_path / "fx.db")
+    teams = [r[0] for r in con.execute("SELECT DISTINCT team FROM team_week_stats")]
+    week = con.execute("SELECT MAX(week) FROM props").fetchone()[0]
+    season = con.execute("SELECT MAX(season) FROM props").fetchone()[0]
+    for i, t in enumerate(teams):
+        pid = f"edge_{t}"
+        con.execute("INSERT INTO players (player_id, full_name, position, team, search_name) VALUES (?,?,?,?,?)",
+                    (pid, f"Edge {t}", "DL", t, f"edge {t.lower()}"))
+        for w in range(1, 4):
+            con.execute("INSERT INTO player_week_stats (season, week, gsis_id, player_id, name, position, team, def_sacks) "
+                        "VALUES (?,?,?,?,?,?,?,?)", (season, w, f"g_{t}", pid, f"Edge {t}", "DL", t, 1.0))
+        con.execute("INSERT INTO props (fetched_at, season, week, player_id, raw_name, team, market, book, line, "
+                    "over_price, under_price) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    ("t", season, week, pid, f"Edge {t}", t, "def_sacks", "draftkings", 0.5, 100 + 20 * i, -150))
+    con.commit()
+    rid = run_projections(con, season, week)
+    src = {r[0]: r[1] for r in con.execute(
+        "SELECT player_id, source FROM stat_projections WHERE run_id=? AND stat='sacks'", (rid,))}
+    notes = con.execute("SELECT notes FROM projection_runs WHERE run_id=?", (rid,)).fetchone()[0]
+    assert len(src) == 4 and set(src.values()) == {"market"}, notes
+    assert "DST sacks from defender props: 4 teams" in notes
+    sk = {r[0]: r[1] for r in con.execute(
+        "SELECT player_id, mean FROM stat_projections WHERE run_id=? AND stat='sacks'", (rid,))}
+    from fp.model import dst
+    from fp.model.team import build_team_contexts
+    from fp.model.project import week_games
+    ctx = build_team_contexts(con, season, week, week_games(con, season, week))
+    model = {t: dst.model_sacks(ctx[t]) for t in sk}
+    by_player = {f"edge_{t}": {"def_sacks": v} for t, v in
+                 ((k[0][5:], (m["mean"], m["n_books"])) for k, m in props.market_consensus(con, season, week).items()
+                  if k[1] == "def_sacks")}
+    pr = dst_sacks.defender_props(con, season, week, by_player)
+    want, _ = dst_sacks.combine(model, pr, dst_sacks.shares(con, season, week, pr))
+    for t in sk:
+        assert sk[t] == pytest.approx(want[t]["mean"])
+    # same history and share for every edge: the shortest over price (likeliest sack) adds the most to the model
+    lift = {t: sk[t] - model[t] * (1 - want[t]["share"]) for t in sk}
+    assert lift[teams[0]] > lift[teams[-1]]
+
+
 def test_dst_fitted_model():
     """ADR 0021: fitted means, TDs from turnovers, lumpy points allowed with the right mean."""
     from fp.model import dst

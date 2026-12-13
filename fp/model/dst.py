@@ -2,7 +2,8 @@
 writes dst_params.json).
 
 Means (d = opponent implied - 22.5, margin = own implied - opponent implied; history = last 6 games):
-  sacks      exp(const + a*d + own*(own sacks avg - league) + opp*(opponent's sacks-taken avg - league))
+  sacks      exp(const + a*d + own*(own sacks avg - league) + opp*(opponent's sacks-taken avg - league));
+             with defender sack props (ADR 0022): c * sum(listed defenders' props) + that model * (1 - their share)
   INT        opposing starting QB's pass_int prop consensus (100%, ADR 0020); without that prop:
              exp(const + a*d + b*margin + own*(own INTs avg - lg) + opp*(opponent's INTs-thrown avg - lg))
   fumble rec exp(const + a*d)   (own recoveries / opponent's fumbles lost carried no signal out of sample)
@@ -44,6 +45,9 @@ def dst_means(ctx: dict) -> dict:
     h, oh = ctx.get("hist") or {}, ctx.get("opp_hist") or {}
     qb_int = ctx.get("opp_qb_int")  # (mean, n_books) of the opposing starter's pass_int props, or None
     sacks = stat_mean(p, "sacks", opp_imp, imp, h.get("sacks"), oh.get("sacks_taken"))
+    sm = ctx.get("sack_market")  # fp.model.dst_sacks: {'mean', 'market', 'share', 'n_books'} or None
+    if sm:
+        sacks = sm["mean"]
     ints = qb_int[0] if qb_int else stat_mean(p, "def_int", opp_imp, imp, h.get("def_int"), oh.get("int_thrown"))
     fr = stat_mean(p, "fum_rec", opp_imp, imp, h.get("fumbles_rec"), oh.get("fum_lost"))
     td = p["td"]
@@ -54,10 +58,34 @@ def dst_means(ctx: dict) -> dict:
             "pts_allowed": float(pmf @ np.arange(len(pmf)))}
 
 
+def model_sacks(ctx: dict) -> float:
+    """The fitted sacks mean alone (no defender props)."""
+    h, oh = ctx.get("hist") or {}, ctx.get("opp_hist") or {}
+    return stat_mean(params(), "sacks", ctx["opp_implied"], ctx.get("implied", ctx["opp_implied"]),
+                     h.get("sacks"), oh.get("sacks_taken"))
+
+
 def dst_sources(ctx: dict) -> dict:
-    """stat -> n_books for the market-driven DST stats (def_int when the opposing QB has an INT prop)."""
+    """stat -> n_books for the market-driven DST stats: def_int when the opposing QB has an INT prop (ADR 0020),
+    sacks when the team's defenders have sack props (ADR 0022)."""
+    out = {}
     qb_int = ctx.get("opp_qb_int")
-    return {"def_int": qb_int[1]} if qb_int else {}
+    if qb_int:
+        out["def_int"] = qb_int[1]
+    if ctx.get("sack_market"):
+        out["sacks"] = ctx["sack_market"]["n_books"]
+    return out
+
+
+def market_fraction(ctx: dict, means: dict) -> dict:
+    """stat -> part of its mean that comes from a market (INTs 1; sacks only the listed defenders' part)."""
+    out = {}
+    if ctx.get("opp_qb_int"):
+        out["def_int"] = 1.0
+    sm = ctx.get("sack_market")
+    if sm and means.get("sacks"):
+        out["sacks"] = min(sm["market"] / means["sacks"], 1.0)
+    return out
 
 
 def project_dst(ctx: dict, n: int = N_SIMS) -> tuple[dict, dict, dict]:

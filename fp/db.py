@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS player_week_stats (
     xp_att REAL, xp_made REAL, xp_missed REAL,
     tackles_solo REAL, tackle_assists REAL, tackles REAL,   -- tackles = solo + assists
     defense_snaps REAL, defense_pct REAL,
+    def_sacks REAL,
     PRIMARY KEY (season, week, gsis_id)
 );
 
@@ -202,7 +203,7 @@ _ADDED_COLUMNS = {
     "player_week_stats": [
         "fg_att", "fg_made", "fg_made_0_39", "fg_made_40_49", "fg_made_50p", "fg_missed",
         "xp_att", "xp_made", "xp_missed", "tackles_solo", "tackle_assists", "tackles",
-        "defense_snaps", "defense_pct",
+        "defense_snaps", "defense_pct", "def_sacks",
     ],
     "team_week_stats": ["fg_att", "fg_made", "xp_att", "xp_made", "def_tackles"],
     "fp_projections": ["frozen_run_id"],

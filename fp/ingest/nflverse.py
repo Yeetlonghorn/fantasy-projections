@@ -69,7 +69,7 @@ KICK_COLS = ["fg_att", "fg_made", "fg_made_0_39", "fg_made_40_49", "fg_made_50p"
 TACKLE_COLS = ["tackles_solo", "tackle_assists", "tackles"]
 PLAYER_COLS = ("season,week,gsis_id,player_id,name,position,team,opp,pass_att,pass_cmp,pass_yds,pass_tds,pass_int,"
                "rush_att,rush_yds,rush_tds,targets,rec,rec_yds,rec_tds,fumbles_lost,two_pt,target_share,air_yards_share,"
-               "offense_snaps,offense_pct,dk_pts," + ",".join(KICK_COLS + TACKLE_COLS))
+               "offense_snaps,offense_pct,dk_pts," + ",".join(KICK_COLS + TACKLE_COLS) + ",def_sacks")
 
 
 def player_rows(df: pd.DataFrame) -> list[tuple]:
@@ -94,7 +94,7 @@ def player_rows(df: pd.DataFrame) -> list[tuple]:
             g("carries"), s["rush_yds"], s["rush_tds"],
             g("targets"), s["rec"], s["rec_yds"], s["rec_tds"], s["fumbles_lost"], s["two_pt"],
             _n(r.get("target_share")), _n(r.get("air_yards_share")), None, None, dk_points(s),
-            *[kick[c] for c in KICK_COLS], *[tk[c] for c in TACKLE_COLS],
+            *[kick[c] for c in KICK_COLS], *[tk[c] for c in TACKLE_COLS], g("def_sacks"),
         ))
     return out
 
@@ -164,7 +164,7 @@ def fetch_weekly(con, seasons: list[int]) -> int:
         rows = player_rows(pdf)
         with con:
             con.execute("DELETE FROM player_week_stats WHERE season=?", (s,))
-            con.executemany("INSERT OR REPLACE INTO player_week_stats (" + PLAYER_COLS + ") VALUES(" + ",".join("?" * 39) + ")", rows)
+            con.executemany("INSERT OR REPLACE INTO player_week_stats (" + PLAYER_COLS + ") VALUES(" + ",".join("?" * len(PLAYER_COLS.split(","))) + ")", rows)
         total += len(rows)
         tdf = _csv(f"{BASE}/stats_team/stats_team_week_{s}.csv", f"stats_team_week_{s}.csv")
         if tdf is not None:

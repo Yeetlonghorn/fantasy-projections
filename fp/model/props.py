@@ -6,6 +6,7 @@ integer lines: we match P(X>line) / (P(X>line) + P(X<line))).
 
 Distribution choices (documented assumptions):
   * TDs / INTs:            Poisson. anytime_td: lambda = -ln(1 - p).
+  * defender sacks:        Poisson (def_sacks, an extra market used by fp.model.dst_sacks).
   * receptions:            negative binomial, size r=12  (mild overdispersion vs Poisson)
   * rush attempts:         negative binomial, r=20
   * pass attempts:         negative binomial, r=60  (near Poisson; sd ~6-7 at 35 att)
@@ -36,11 +37,11 @@ from scipy import optimize, stats
 from fp.markets import MARKETS
 from fp.model.devig import novig_over
 
-POISSON = {"pass_tds", "pass_int", "rush_tds", "rec_tds", "anytime_td", "fg_made", "xp_made"}
+POISSON = {"pass_tds", "pass_int", "rush_tds", "rec_tds", "anytime_td", "fg_made", "xp_made", "def_sacks"}
 NB_SIZE = {"rec": 12.0, "rush_att": 20.0, "pass_att": 60.0, "pass_cmp": 100.0, "targets": 10.0,
            "tackles": 15.0, "tackles_solo": 15.0, "tackle_assists": 6.0}
 KICK_PTS_FG_SHARE = 0.68   # share of kicking points from FGs (league ~1.65 FG made, ~2.35 XP made)
-IDP_EXTRA_MARKETS = ("tackles_solo", "tackle_assists")
+IDP_EXTRA_MARKETS = ("tackles_solo", "tackle_assists", "def_sacks")
 BOOK_WEIGHTS = {"pinnacle": 3.0, "circa": 3.0, "circasports": 3.0, "bookmaker": 2.0, "betcris": 2.0, "betonline": 1.5}
 
 
