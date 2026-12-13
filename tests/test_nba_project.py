@@ -134,3 +134,29 @@ def test_each_call_new_run(con):
     assert r2 > r1
     row = con.execute("SELECT game_day, created_at FROM projection_runs WHERE run_id=?", (r2,)).fetchone()
     assert row["game_day"] == DAY and len(row["created_at"]) >= 19
+
+
+def test_implied_minutes_use_the_settings_weights_and_old_runs_the_old_ones(con, monkeypatch):
+    """ADR 0018: implied minutes weigh each stat by the settings' implied_weights; settings without the key (runs
+    before it) use nba_minutes.BASE_WEIGHT (1 / .5 / .25)."""
+    from fp.model import nba_minutes, nba_rates
+    prop(con, "A", "pts", line=18.5)
+    prop(con, "A", "ast", line=2.5)
+    cons = nba_props.consensus(con, DAY)
+    means = {m: cons[("A", m)]["mean"] for m in ("pts", "ast")}
+
+    def implied(settings):
+        run = nba_project.build_market_run(con, DAY)
+        got = con.execute("SELECT implied_minutes FROM fp_projections WHERE run_id=? AND player_id='A'",
+                          (run,)).fetchone()[0]
+        rates = nba_rates.player_rates(con, DAY, settings, ["A"])["A"]["rates"]
+        return got, rates
+
+    s_new = nba_db.get_settings(con)
+    got, rates = implied(s_new)
+    want_new = nba_minutes.implied_minutes(means, rates, 25.0, s_new["implied_weights"])[0]
+    want_old = nba_minutes.implied_minutes(means, rates, 25.0, nba_minutes.BASE_WEIGHT)[0]
+    assert got == pytest.approx(want_new, abs=0.06) and abs(want_new - want_old) > 0.5
+    monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "implied_weights")
+    got_old, _ = implied(nba_db.get_settings(con))
+    assert got_old == pytest.approx(want_old, abs=0.06)

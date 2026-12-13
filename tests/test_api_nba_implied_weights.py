@@ -154,7 +154,10 @@ def test_fit_runs_over_finished_days_and_api_reads_it(nba, client):
     names = [c["name"] for c in r["candidates"]]
     assert names[0] == "current" and any(c["fitted"] for c in r["candidates"])
     cur = r["candidates"][0]
-    assert cur["weights"]["pts"] == 1.0 and cur["weights"]["stl"] == 0.25
+    from fp import nba_db
+    assert cur["weights"] == nba_db.DEFAULT_SETTINGS["implied_weights"]       # current = the settings' weights
+    old = next(c for c in r["candidates"] if c["name"] == "old 1 / .5 / .25")
+    assert old["weights"]["pts"] == 1.0 and old["weights"]["stl"] == 0.25
     assert cur["paired"] == {"diff": None, "se": None} and cur["minutes_mae"] is not None
     ps = {x["stat"]: x for x in r["per_stat"]}
     assert ps["pts"]["rows"] == 8 and ps["stl"]["rows"] == 0

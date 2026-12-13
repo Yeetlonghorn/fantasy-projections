@@ -156,8 +156,8 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
                 cons: Optional[dict] = None, freeze: bool = True) -> Optional[dict]:
     """Everything build_market_run does except the writes -> {fp_rows, stat_rows, team_rows, frozen, notes,
     settings} (rows are the tuples build_market_run inserts), or None when nothing would be written.
-    settings: None = the stored NBA settings. options: {"implied_weights": {stat: weight}} replaces
-    nba_minutes.BASE_WEIGHT. cons: a precomputed nba_props.consensus (re-runs reuse it). freeze False: no frozen
+    settings: None = the stored NBA settings. options: {"implied_weights": {stat: weight}} replaces the
+    settings' implied_weights (none there: nba_minutes.BASE_WEIGHT, runs before ADR 0018). cons: a precomputed nba_props.consensus (re-runs reuse it). freeze False: no frozen
     copies, every game is computed fresh. snapshot {player_id: {team, status, status_source, starter}} replaces
     the day's status lookup and (for those players) the team: a re-run of an earlier run's inputs."""
     now = _aware(now)
@@ -205,6 +205,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     out_statuses = settings.get("out_statuses", [nba_status.OUT])
     traded_factor = settings.get("traded_factor")
     play_chances = nba_simulate.play_chances(settings.get("sit_chance"))
+    implied_w = options.get("implied_weights") or settings.get("implied_weights")   # None: BASE_WEIGHT (old runs)
     out_set = {pid for pid in info if nba_status.is_out(st.get(pid), out_statuses)}
     prop_ids = sorted(p for p in single if p in info and p not in out_set)
 
@@ -289,8 +290,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         hist = (rates.get(pid) or {}).get("history_minutes") or 0.0
         r_recent = recent.get(pid)
         means = {s: c["mean"] for s, c in single[pid].items()}
-        implied, weight = nba_minutes.implied_minutes(means, rate, r_recent,
-                                                       options.get("implied_weights"))
+        implied, weight = nba_minutes.implied_minutes(means, rate, r_recent, implied_w)
         minutes = nba_minutes.projected_minutes(implied, r_recent)
         if implied is None:
             source = "recent" if minutes is not None else None

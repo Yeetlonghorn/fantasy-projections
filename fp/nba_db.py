@@ -457,6 +457,11 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     # stay as if he plays. Stored as the table itself, so a change re-runs exactly (True = the first table,
     # fp.model.nba_simulate.PLAY_CHANCE_V1, with DTD 0.5; Owner moved DTD to 0.75 on 2026-12-11).
     "sit_chance": {"DOUBT": 0.25, "QUES": 0.5, "GTD": 0.5, "DTD": 0.75, "PROB": 0.75},
+    # Implied-minutes stat weights (ADR 0018, Owner decision 2026-12-12): how much each propped stat's minutes guess
+    # counts. Fitted on 2024-25 to 2026-27 box scores by fp.model.nba_minutes_weights (how close each stat's rate
+    # comes to what players do next); the props fit (fp.model.nba_implied_weights) is the check. A run's settings
+    # without this key (runs before that day) use nba_minutes.BASE_WEIGHT, the old 1 / .5 / .25.
+    "implied_weights": {"pts": 0.55, "reb": 1.0, "ast": 0.15, "fg3m": 0.5, "stl": 0.45, "blk": 0.5, "tov": 0.25},
 }
 
 

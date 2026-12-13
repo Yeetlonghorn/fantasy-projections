@@ -26,7 +26,7 @@ _Avoid_: implied total (use "implied points" for the derived number)
 Model-projected stats for players or stats with no props, scaled so a team's totals add up.
 
 **Implied minutes**:
-The NBA minutes a player's prop lines imply: each prop's mean divided by the player's per-minute rate for that stat, combined across props, weighted by how reliable each one is.
+The NBA minutes a player's prop lines imply: each prop's mean divided by the player's per-minute rate for that stat, combined across props, weighted by how well our rate for that stat holds up (setting `implied_weights`, fitted on box scores, ADR 0018) and by its expected count.
 For a player with props, his projected minutes are his implied minutes (capped at 48), not blended with recent minutes (ADR 0015).
 _Avoid_: market minutes (that's the team's sum of them)
 
