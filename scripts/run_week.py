@@ -7,6 +7,7 @@
     python scripts/run_week.py --season 2026 --week 13   # a specific week
     python scripts/run_week.py --sport nba          # NBA: Sleeper players + ESPN schedule; game day = next not yet final
     python scripts/run_week.py --serve --host 0.0.0.0    # the PC server: reachable from the home network
+    python scripts/run_week.py --serve --host 0.0.0.0 --copy-from 192.168.1.77   # once: take the Mac's databases
     python scripts/run_week.py --serve --from-pc 192.168.1.50   # another computer: the PC's databases, no refresh
                                                     #   (address saved to data/server.txt; later starts use it;
                                                     #   --live to refresh here instead)
@@ -72,7 +73,18 @@ def main():
                     help="load the PC server's databases and serve them without refreshing "
                          "(address saved to data/server.txt; used on every later start)")
     ap.add_argument("--live", action="store_true", help="refresh here even when data/server.txt names a PC")
+    ap.add_argument("--copy-from", metavar="ADDRESS",
+                    help="once: replace this computer's databases with another computer's (e.g. the Mac's, to set up "
+                         "the PC server), then run as usual; the address is not saved")
     a = ap.parse_args()
+
+    if a.copy_from:
+        if a.serve:
+            free_port(a.port)
+        print(f"Copying the databases from {snapshot.base_url(a.copy_from)} (one time) ...")
+        for m in snapshot.download(a.copy_from):  # an error stops here: nothing was replaced
+            print("  " + m)
+        a.live = True
 
     server = None if a.live else (a.from_pc or snapshot.saved_server())
     if a.from_pc == "" and not server:
