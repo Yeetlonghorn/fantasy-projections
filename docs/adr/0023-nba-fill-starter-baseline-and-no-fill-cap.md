@@ -18,7 +18,7 @@ A spot starter plays about 27 minutes whatever his recent minutes; bench players
 The Owner decided (2026-12-13):
 
 1. **No 1.5x cap.** A fill player is held only by the 48-minute limit. A fill player past **1.5x his baseline** is flagged on his own row: `20.3 min is 1.6x his 12.4-min baseline (flag above 1.5x)` ("starter baseline" for a starter). Setting `fill_flag_factor` (1.5).
-3. **Flags on the player, not the team** (Owner, same day): both flags are `fp_projections.minutes_flag` (new column; API row key `minutes_flag`, v24), shown as a chip after the name ("Spot starter", "Min 1.6x"); the team flag (`team_minutes.flag`) keeps only the team-level checks (points fit, minutes warning, target not reached).
+3. **Flags on the player, not the team** (Owner, same day): both flags are `fp_projections.minutes_flag` (new column; API row key `minutes_flag`, v24), shown as the yellow "!" after the team on that player's row only (hover: "Minutes check: <name> at 20.3 min is 1.6x ..." or "<name>: Spot starter: ..."; merged into the team's "!" when the team is flagged too); the team flag (`team_minutes.flag`) keeps only the team-level checks (points fit, minutes warning, target not reached).
 2. **Starters first.** A fill player listed as a RotoWire starter (expected or confirmed) has a baseline of max(team-recent minutes, `starter_minutes`) (27). A starter with no minutes at all joins the fill pool at 27. A starter whose baseline was raised is flagged `Spot starter: 8.1 team-recent min, fill baseline raised to 27`. The baseline replaces team-recent minutes as the fill's weight inside the position group and in the spill; the Minutes column (`recent_minutes`) and `team_minutes.fill_scale` still use team-recent minutes.
 
 ## Consequences
