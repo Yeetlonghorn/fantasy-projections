@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const POS=["ALL","QB","RB","WR","TE","DST"];
-const S={pool:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},run:null,dg:null,sort:"proj",dir:-1,lus:[],lusDg:null};
+const S={pool:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},run:null,dg:null,sort:"proj",dir:-1,lus:[],lusDg:null,kicks:[],swap:null};
 const val=p=>p.salary?p.proj/(p.salary/1000):0;
 // red ! = little of the projection came from market data (DST market share is only its INT points, so flag only 0)
 const lowMkt=p=>{const m=p.market_share;if(m==null||m>=(p.position==="DST"?1e-9:0.5))return "";
@@ -10,7 +10,25 @@ const col={name:p=>p.name,position:p=>p.position,team:p=>p.team,salary:p=>p.sala
 
 function pillUi(){$("pills").innerHTML=POS.map(p=>`<button data-k="${p}" class="${p===S.pos?"on":""}">${p}</button>`).join("");
  $("pills").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.pos=b.dataset.k;pillUi();render()})}
+// ---- swap time (late swap): players in games that kick off before it are left out unless locked
+const koMs=t=>new Date(t).getTime();
+const koFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleString([],{weekday:"short",hour:"numeric",minute:"2-digit"}):"TBD";
+const early=p=>!!(S.swap&&p.kickoff_utc&&koMs(p.kickoff_utc)<koMs(S.swap));
+function kicks(pool){const by={};  // distinct kickoff times, sorted, with their games
+  pool.forEach(p=>{if(!p.kickoff_utc)return;const k=by[p.kickoff_utc]||(by[p.kickoff_utc]={kickoff_utc:p.kickoff_utc,games:{}});
+    const g=p.game_id||[p.team,p.opp].sort().join("/");if(!k.games[g]&&p.team&&p.opp&&p.position!=="DST")k.games[g]=p.team+"/"+p.opp});
+  return Object.values(by).sort((a,b)=>koMs(a.kickoff_utc)-koMs(b.kickoff_utc)).map(k=>({kickoff_utc:k.kickoff_utc,games:Object.values(k.games)}))}
+function defSwap(){const t=S.kicks;if(!t.length)return null;const now=Date.now();
+  return (t.find(x=>koMs(x.kickoff_utc)>now)||t[t.length-1]).kickoff_utc}
+function swapUi(){const t=S.kicks,sel=$("swaptime");
+  sel.disabled=!t.length;
+  sel.innerHTML=t.length?t.map((x,i)=>`<option value="${esc(x.kickoff_utc)}"${x.kickoff_utc===S.swap?" selected":""}>${esc(koFmt(x.kickoff_utc))}${i===0?" (whole slate)":""} · ${esc(x.games.join(", "))}</option>`).join(""):"<option>No kickoff times</option>";
+  const n=S.pool.filter(early).length,lk=S.pool.filter(p=>early(p)&&S.lock.has(p.dk_player_id)).length;
+  $("swapinfo").hidden=!n;
+  $("swapinfo").textContent=n?`Late swap: ${n} players in games before ${koFmt(S.swap)} are left out unless locked (${lk} locked). Lock the ones already in your lineup.`:""}
+$("swaptime").onchange=e=>{S.swap=e.target.value;render()};
 function render(){
+  swapUi();
   const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"]];
   $("thead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}" class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th></tr>';
   document.querySelectorAll("#thead th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;
@@ -19,11 +37,11 @@ function render(){
   const rows=S.pool.filter(p=>(S.pos==="ALL"||p.position===S.pos)&&(!q||(p.name+" "+p.team).toLowerCase().includes(q)));
   const f=col[S.sort];
   rows.sort((a,b)=>{const x=f(a),y=f(b);return (typeof x==="string"?x.localeCompare(y):x-y)*S.dir});
-  $("tbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),X=S.excl.has(id);
-    return `<tr class="${L?"locked":""} ${X?"excluded":""}"><td class="l"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}${lowMkt(p)}</td>
+  $("tbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),E=early(p)&&!L,X=S.excl.has(id)||E;
+    return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game kicks off before the swap time: left out unless locked"':""}><td class="l"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}${lowMkt(p)}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
-    <td><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button></td><td><button class="tg excl ${X?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
+    <td><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button></td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
   $("pinfo").textContent=`(${rows.length}/${S.pool.length})`;
   document.querySelectorAll("[data-l]").forEach(b=>b.onclick=()=>{const id=+b.dataset.l;S.lock.has(id)?S.lock.delete(id):(S.lock.add(id),S.excl.delete(id));render()});
   document.querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>{const id=+b.dataset.x;S.excl.has(id)?S.excl.delete(id):(S.excl.add(id),S.lock.delete(id));render()});
@@ -35,7 +53,7 @@ function body(){
   for(const [k,v] of Object.entries(S.exp))ex[k]=v/100;
   return {run_id:S.run,draft_group_id:S.dg,n:g("n"),locks:[...S.lock],excludes:[...S.excl],exposures:ex,
     max_exposure:g("max_exposure")/100,min_unique:g("min_unique"),qb_stack:g("qb_stack"),min_salary:g("min_salary"),bring_back:g("bring_back"),
-    randomness:g("randomness"),no_opp_dst:$("no_opp_dst").checked};
+    randomness:g("randomness"),no_opp_dst:$("no_opp_dst").checked,swap_utc:S.swap};
 }
 async function post(url){return fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body())})}
 async function errText(r){try{const j=await r.json();return j.detail||r.status}catch{return r.status}}
@@ -73,12 +91,12 @@ function cards(){
 }
 async function loadPool(){
   S.lock.clear();S.excl.clear();S.exp={};$("cards").innerHTML="";$("esum").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;S.lus=[];
-  if(!S.run||!S.dg){S.pool=[];render();$("err").textContent=S.dg?"No run for this week.":"";return}
+  if(!S.run||!S.dg){S.pool=[];S.kicks=[];S.swap=null;render();$("err").textContent=S.dg?"No run for this week.":"";return}
   $("err").textContent="";
   const dg=S.dg,run=S.run;
   const pool=await (await fetch(`/api/pool?run_id=${run}&draft_group_id=${dg}`)).json();
   if(dg!==S.dg||run!==S.run)return; // a newer slate/week was chosen meanwhile
-  S.pool=pool;render();
+  S.pool=pool;S.kicks=kicks(pool);S.swap=defSwap();render();
 }
 async function loadWeek(){
   const [s,w]=$("week").value.split("-");

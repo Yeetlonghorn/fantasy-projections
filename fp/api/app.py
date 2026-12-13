@@ -683,7 +683,24 @@ class OptimizeRequest(BaseModel):
     randomness: float = Field(0.0, ge=0, le=1)
     max_per_team: int = Field(4, ge=1, le=8)
     min_salary: int = Field(0, ge=0)
+    swap_utc: Optional[str] = None     # late swap: players kicking off before it are left out unless locked
     seed: Optional[int] = None
+
+
+def _swap_excludes(pool, swap_utc: Optional[str], locks, time_key: str) -> set:
+    """Late swap: dk_player_ids whose game starts (pool[time_key]) before swap_utc, locked players kept.
+    422 when swap_utc is not a date and time."""
+    if not swap_utc:
+        return set()
+    swap = _parse_utc(swap_utc)
+    if swap is None:
+        raise HTTPException(422, f"Swap time {swap_utc!r} is not a date and time.")
+    out = set()
+    for p in pool:
+        t = _parse_utc(p.get(time_key))
+        if t is not None and t < swap and p["dk_player_id"] not in locks:
+            out.add(p["dk_player_id"])
+    return out
 
 
 def _dk():
@@ -712,9 +729,11 @@ def _run_optimize(req: OptimizeRequest):
     conv = lambda xs: tuple(lookup[str(x)] for x in xs if str(x) in lookup)
     exposures = {lookup[str(k)]: (0.0, max(0.0, min(1.0, float(v))))
                  for k, v in req.exposures.items() if str(k) in lookup}
+    locks = conv(req.locks)
+    excludes = tuple(set(conv(req.excludes)) | _swap_excludes(pool, req.swap_utc, locks, "kickoff_utc"))
     try:
         lineups = dk.optimize(
-            pool, n=req.n, locks=conv(req.locks), excludes=conv(req.excludes),
+            pool, n=req.n, locks=locks, excludes=excludes,
             max_exposure=req.max_exposure, min_unique=req.min_unique, qb_stack=req.qb_stack,
             bring_back=req.bring_back, no_opp_dst=req.no_opp_dst, max_per_team=req.max_per_team,
             min_salary=req.min_salary, randomness=req.randomness, seed=req.seed,
@@ -835,15 +854,8 @@ def _nba_run_optimize(req: NbaOptimizeRequest):
     exposures = {lookup[str(k)]: (0.0, max(0.0, min(1.0, float(v))))
                  for k, v in req.exposures.items() if str(k) in lookup}
     teams = tuple(t for t in (nba_teams.norm_team(x) for x in req.exclude_teams) if t)
-    locks, excludes = conv(req.locks), set(conv(req.excludes))
-    if req.swap_utc:
-        swap = _parse_utc(req.swap_utc)
-        if swap is None:
-            raise HTTPException(422, f"Swap time {req.swap_utc!r} is not a date and time.")
-        for p in pool:
-            tip = _parse_utc(p.get("tip_utc"))
-            if tip is not None and tip < swap and p["dk_player_id"] not in locks:
-                excludes.add(p["dk_player_id"])
+    locks = conv(req.locks)
+    excludes = set(conv(req.excludes)) | _swap_excludes(pool, req.swap_utc, locks, "tip_utc")
     try:
         lineups = nbaopt.optimize(
             pool, n=req.n, locks=locks, excludes=tuple(excludes), exclude_teams=teams,
