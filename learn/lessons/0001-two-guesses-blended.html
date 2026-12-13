@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lesson 1 · Minutes = two guesses, blended</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body><main>
+<div class="kicker">Lesson 1 · NBA minutes</div>
+<h1>Minutes are two guesses, blended</h1>
+<p class="sub">How the site gets a minutes number for a player who has props. Takes about 5 minutes.</p>
+<div class="callout"><strong>Changed 2026-12-10 (ADR 0015):</strong> you removed the blend. A prop player's minutes are now just Guess 1, the implied minutes. McDaniels would be 40.0, not 37.7. The blend below is kept as the history of how it used to work. For rookies, the safety net is now in the per-minute rate, which is pulled toward the position average.</div>
+
+<h2>The whole idea in one sentence</h2>
+<p>The site makes <strong>one guess from the betting lines</strong> and <strong>one guess from his last 5 games</strong>, then takes a weighted average, leaning about 70% on the lines.</p>
+
+<h2>Guess 1 · What the lines say (implied minutes)</h2>
+<p>A sportsbook won't tell you minutes, but it does tell you points. If you know how fast he scores, you can work backwards:</p>
+<div class="formula">implied minutes = stat line ÷ how much of that stat he gets per minute</div>
+<p>“Per minute” comes from his own box scores over the last four seasons, this season counted most
+<span class="side">(weights 1, ½, ¼, ⅛, see <a href="../../fp/model/nba_rates.py">nba_rates.py</a>)</span>.
+The site does this for every stat that has a prop, then averages them. Points, rebounds and assists count the most.</p>
+
+<p>Here is tonight's real example, <strong>Jaden McDaniels</strong> (MIN), from run 29:</p>
+<table>
+<tr><th>Stat</th><th>Line (mean)</th><th>Per minute</th><th>Implies</th></tr>
+<tr><td>Points</td><td>18.29</td><td>0.455</td><td>40.2 min</td></tr>
+<tr><td>Rebounds</td><td>6.22</td><td>0.159</td><td>39.2 min</td></tr>
+<tr><td>Assists</td><td>3.43</td><td>0.080</td><td>42.7 min</td></tr>
+<tr><td>3-pointers</td><td>1.69</td><td>0.043</td><td>39.6 min</td></tr>
+<tr><td>Steals / blocks</td><td>1.36 / 0.96</td><td>0.036 / 0.028</td><td>37.9 / 34.5</td></tr>
+<tr class="total"><td>Weighted average</td><td></td><td></td><td>40.2 min</td></tr>
+</table>
+
+<h2>Guess 2 · What he's actually been playing (recent minutes)</h2>
+<p>The average of his last 5 games this season, counting only games he actually played. McDaniels: <strong>32.4 min</strong>.</p>
+
+<h2>Blend them</h2>
+<div class="formula">projected = 0.7 × implied + 0.3 × recent<br><span class="side">(0.7 is the most it can be; it shrinks for players with little history)</span></div>
+<p>McDaniels has over 9,000 career minutes, so he gets nearly the full 0.7 (0.69):</p>
+<div class="formula">0.69 × 40.2 + 0.31 × 32.4 = <strong>37.7 minutes</strong></div>
+<p>That 37.7 is the Minutes number on the site. For players with props, <strong>it's never adjusted after this</strong>. It doesn't get squeezed to fit the team's 240 minutes, and it doesn't react when a teammate is OUT
+<span class="side">(<a href="../../fp/model/nba_minutes.py">nba_minutes.py</a>, “These minutes are never rescaled”)</span>.</p>
+
+<div class="callout"><strong>Remember this:</strong> minutes = (lines ÷ per-minute rate) blended with his last 5 games.</div>
+
+<h2>Practice</h2>
+<div class="q" data-type="num" data-answer="35" data-tol="0.3" data-why="21 ÷ 0.6 = 35. The lines 'say' he plays 35 minutes.">
+<p class="prompt">1. A player's points line is <strong>21</strong>. Over his career he scores <strong>0.6 points per minute</strong>. What are his implied minutes from points?</p></div>
+
+<div class="q" data-type="num" data-answer="27" data-tol="0.3" data-why="0.7 × 30 + 0.3 × 20 = 21 + 6 = 27.">
+<p class="prompt">2. A veteran's implied minutes are <strong>30</strong> and his recent minutes are <strong>20</strong>. Use 0.7 for the blend. Projected minutes?</p></div>
+
+<div class="q" data-type="mc" data-answer="2" data-why="Collin Sexton tonight: 0.68 × 22.3 + 0.32 × 12.6 ≈ 19.2. The lines pull hard, but his recent 12.6 holds the number back.">
+<p class="prompt">3. Collin Sexton (LAL) tonight: the lines imply <strong>22.3</strong> min, his recent minutes are <strong>12.6</strong>. Which number did the site project?</p>
+<button class="opt">12.6 minutes</button><button class="opt">15.8 minutes</button><button class="opt">19.2 minutes</button><button class="opt">22.3 minutes</button></div>
+
+<div class="q" data-type="mc" data-answer="0" data-why="The per-minute rate comes from his history, so it doesn't move. A higher line ÷ the same rate can only come out as more minutes: 15 ÷ 0.5 = 30, but 19 ÷ 0.5 = 38. That's a possible flaw: more shots gets read as more minutes.">
+<p class="prompt">4. A star is OUT tonight. His teammate will <em>shoot more</em> but play his usual 30 minutes, so the teammate's points line goes from 15 to 19. What does the model do with the teammate's minutes?</p>
+<button class="opt">Projects more minutes for him</button><button class="opt">Projects fewer minutes for him</button><button class="opt">Keeps his minutes the same</button><button class="opt">Ignores the new points line</button></div>
+
+<h2>Read next</h2>
+<p><strong>Primary source:</strong> the 15-line docstring at the top of <a href="../../fp/model/nba_minutes.py"><code>fp/model/nba_minutes.py</code></a>. It's the whole method, with every number. Then see “Implied minutes” and “Recent minutes” in <a href="../../GLOSSARY.md"><code>GLOSSARY.md</code></a>.</p>
+<p>Cheat sheet: <a href="../reference/minutes-cheatsheet.html">How minutes are projected</a>.</p>
+
+<nav class="foot">If anything is unclear, ask Claude in the terminal. Ask follow-ups like “why 0.7?” or “show me this for player X”.
+<br>Next: Lesson 2, players with no props (the 240-minute fill). Coming soon.</nav>
+</main><script src="../assets/quiz.js"></script></body></html>
