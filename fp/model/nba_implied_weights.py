@@ -1,5 +1,6 @@
-"""Implied-minutes stat weights fitted on past game days with stored props. Evidence only: never changes
-nba_minutes.BASE_WEIGHT (the Owner decides).
+"""Implied-minutes stat weights fitted on past game days with stored props. Evidence only: the check on the default
+weights (nba_db settings implied_weights, fitted on box scores by fp.model.nba_minutes_weights, ADR 0018); never
+changes them (the Owner decides).
 
 For every player-game of a finished game day that had single-stat props and played (box score minutes > 0):
   * each propped stat gives its own minutes estimate x_s = market mean / per-minute rate (clipped 0-48), with
@@ -46,6 +47,7 @@ def _named(current: Dict[str, float]) -> List[dict]:
     out = [
         {"name": "current", "weights": cur, "current": True},
         {"name": "equal", "weights": {s: 1.0 for s in STATS}},
+        {"name": "old 1 / .5 / .25", "weights": {s: float(nba_minutes.BASE_WEIGHT.get(s, 0.0)) for s in STATS}},
         {"name": "points half", "weights": dict(cur, pts=cur["pts"] * 0.5)},
         {"name": "no points", "weights": dict(cur, pts=0.0)},
         {"name": "points only", "weights": {s: (1.0 if s == "pts" else 0.0) for s in STATS}},
@@ -298,7 +300,7 @@ def tune(con, today: str, now: Optional[dt.datetime] = None, limit: int = NEW_DA
     new = cache_means(con, days, now, limit)
     settings = nba_db.get_settings(con)
     data = build_rows(con, days, settings)
-    current = dict(nba_minutes.BASE_WEIGHT)
+    current = dict(settings.get("implied_weights") or nba_minutes.BASE_WEIGHT)
     results = evaluate(data, current)
     results["days_waiting"] = len([d for d in days if d not in set(r[0] for r in con.execute(
         "SELECT game_day FROM prop_means_days"))])

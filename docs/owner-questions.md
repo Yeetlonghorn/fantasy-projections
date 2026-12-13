@@ -22,7 +22,7 @@ Most answers keep the temporary number until the backtest has 10 scored game day
 10. **Backfill range:** keep this season plus 3 back.
 
 **Minutes**
-11. **Prop weights for implied minutes:** keep, and wait for the daily fit (14 game days).
+11. **Prop weights for implied minutes:** fitted on box scores now (2026-12-12, ADR 0018); the props fit (14 game days) is the check.
 12. **Points scaling for players without props:** keep (half strength, ±15%).
 
 **Injuries**

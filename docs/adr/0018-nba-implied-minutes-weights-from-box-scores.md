@@ -1,0 +1,16 @@
+# NBA implied-minutes stat weights fitted on box scores
+
+The Owner decided (2026-12-12) that the stat weights in implied minutes should be fitted on past data, like the per-minute rates (ADR 0016), instead of the hand-set pts/reb/ast 1, 3PM 0.5, stl/blk/tov 0.25. The props fit (`fp/model/nba_implied_weights.py`) is the direct test, implied minutes against minutes played. It had only 2 game days of saved props and needs 14. So the weights are fitted on 3 seasons of box scores now, and the props fit becomes the check.
+
+Each stat's implied minutes are the market mean divided by our per-minute rate. If the market's mean is right, that guess misses the minutes by exactly as much as our rate misses the player's true rate. So the weights should trust the stats whose rates hold up. `fp/model/nba_minutes_weights.py` measures that. For every played player-game of 2024-25 to 2026-27 it takes the live rate from games before the day, and his rate over his next 10 games of the season stands in for the true rate. It then picks the weights that minimize the squared minutes error of the same formula the site uses (weight x e/(e+1), averaged). The next 10 games carry counting noise that a market line does not, which would make blocks and steals look worse than they are. That noise (Poisson; points counted as made 2s, 3s and free throws, sharing the 3s with 3PM) is subtracted from the error. The six stats that get props are fitted together, then turnovers with those held.
+
+New default (setting `implied_weights`): pts 0.55, reb 1, ast 0.15, 3PM 0.5, stl 0.45, blk 0.5, tov 0.25. Scored leave-one-season-out on 45k player-games, the rate-driven minutes error falls from 2.38 to 2.15 min RMSE vs the old weights (MSE -1.03 ± 0.18, player-clustered). Equal weights land at 2.28. Each held-out season's fit is close (pts 0.4-0.7, ast 0.1-0.2, blk 0.35-0.65).
+
+Used alone, rebounds give the best minutes (3.1 min RMSE), then points (3.3), turnovers (4.6), assists (5.2), steals (5.3), blocks (7.2) and 3PM (10.7). Points most likely end up below 1 because their misses move together with 3PM and assists (a role change shifts all three), so they partly count the same thing twice.
+
+## Consequences
+- The Owner approved this default change directly. ADR 0017's rule (10 scored game days, backtest agreement) could not apply yet: no NBA game day is scored.
+- What the box-score fit cannot see: a line that moves because of usage (a star teammate out raises his points line, not his minutes). The props fit sees it. It now lists "old 1 / .5 / .25" beside "current", and once it has 14 days it confirms or argues against these weights. The Owner decides.
+- On 2026-12-12's slate, prop players' minutes moved 0.5 min on average (largest 3.3). Their DK points barely move, because their stats come from props. Fill players move through the team fill (0.24 DK pts on average, largest 5.4).
+- A run's settings without `implied_weights` (runs before this) use `nba_minutes.BASE_WEIGHT`, the old weights, so re-runs reproduce what the site showed.
+- Refit: `python -m fp.model.nba_minutes_weights` (about 20 s; stores a `backtest_tuning` row, kind `implied_weights_box`). It is not in the daily refresh and has no page section yet.

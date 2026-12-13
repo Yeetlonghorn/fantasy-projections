@@ -1,9 +1,10 @@
 """NBA implied minutes, projected minutes and the team fill to 240 + expected overtime (#6). Pure functions, no
 database.
 
-Every constant below is PROVISIONAL, pending the Owner (and the backtest, #14).
+Every constant below (stat weights aside) is PROVISIONAL, pending the Owner (and the backtest, #14).
   * Implied minutes: a propped stat's market mean / the player's per-minute rate, averaged over the propped
-    stats, each weighted by BASE[stat] * e / (e + 1), e = expected count of that stat (rate x recent minutes).
+    stats, each weighted by w[stat] * e / (e + 1), e = expected count of that stat (rate x recent minutes);
+    w = the settings' implied_weights, fitted on box scores (ADR 0018).
   * Projected minutes (players with props) = implied minutes, capped at 48. Recent minutes are NOT blended in
     (injury exits, blowouts and foul trouble bend them); a thin box-score history is handled in the rates
     instead (fp.model.nba_rates pulls them toward the position average). Recent minutes are used only when no
@@ -28,7 +29,8 @@ from typing import Dict, List, Optional, Tuple
 
 from fp import nba_markets
 
-# PROVISIONAL (pending the Owner)
+# The first, hand-set stat weights. Used only by runs whose settings have no implied_weights (before ADR 0018);
+# the default now lives in nba_db.DEFAULT_SETTINGS["implied_weights"], fitted by fp.model.nba_minutes_weights.
 BASE_WEIGHT: Dict[str, float] = {"pts": 1.0, "reb": 1.0, "ast": 1.0, "fg3m": 0.5, "stl": 0.25, "blk": 0.25,
                                  "tov": 0.25}
 DEFAULT_RECENT = 30.0       # minutes assumed for the weight when a player has no recent minutes
