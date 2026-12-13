@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cheat sheet · How NBA minutes are projected</title>
+<link rel="stylesheet" href="../assets/style.css"></head>
+<body><main>
+<div class="kicker">Reference</div>
+<h1>How NBA minutes are projected</h1>
+<p class="sub">Terms follow the repo's <a href="../../GLOSSARY.md">GLOSSARY.md</a>.</p>
+
+<h2>Who gets which method</h2>
+<table>
+<tr><th>Group</th><th>Who</th><th>Minutes from</th></tr>
+<tr><td>Prop player</td><td>has a single-stat prop</td><td>implied blended with recent</td></tr>
+<tr><td>Fill player</td><td>no single-stat prop, played lately</td><td>share of what's left of 240 <span class="side">(lesson 2)</span></td></tr>
+<tr><td>OUT</td><td>status OUT</td><td>0, and his minutes go to fill players</td></tr>
+</table>
+
+<h2>Prop players (<a href="../lessons/0001-two-guesses-blended.html">lesson 1</a>)</h2>
+<ol class="steps">
+<li><strong>Per-minute rate</strong>: his box scores, last 4 seasons, weighted 1 · ½ · ¼ · ⅛.</li>
+<li><strong>Implied minutes</strong> = line ÷ rate, for each propped stat, then a weighted average. Pts/reb/ast weigh 1, 3PM ½, stl/blk/tov ¼. Capped at 48.</li>
+<li><strong>Recent minutes</strong>: average of his last 5 games <em>played</em> this season.</li>
+<li><strong>Blend</strong>: α × implied + (1 − α) × recent, α = 0.7 × H/(H+150), H = his career minutes. A veteran's α ≈ 0.7.</li>
+<li><strong>Done.</strong> Never rescaled to 240 and never changed by OUT teammates.</li>
+</ol>
+
+<h2>Worked example</h2>
+<div class="formula">McDaniels: implied 40.2, recent 32.4, α 0.69<br>0.69 × 40.2 + 0.31 × 32.4 = 37.7</div>
+
+<h2>Where to look in the code</h2>
+<table>
+<tr><td>Method and constants</td><td><code>fp/model/nba_minutes.py</code></td></tr>
+<tr><td>Rates, recent minutes</td><td><code>fp/model/nba_rates.py</code></td></tr>
+<tr><td>Grouping and wiring</td><td><code>fp/model/nba_project.py</code> 184–267</td></tr>
+<tr><td>Live numbers</td><td><code>data/nba.db</code> → <code>fp_projections</code></td></tr>
+</table>
+</main></body></html>

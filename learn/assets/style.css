@@ -1,0 +1,36 @@
+/* Shared stylesheet for every lesson and reference page. Tufte-ish: one readable column, quiet colour. */
+:root { --ink:#1d1d1b; --muted:#6b6b66; --rule:#e4e2dc; --paper:#fffdf8; --accent:#a33a2a; --good:#2f6b3a; --bad:#a33a2a; --tint:#f5f1e8; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--paper); color:var(--ink); font:19px/1.6 "Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif; }
+main { max-width:680px; margin:0 auto; padding:56px 24px 96px; }
+h1 { font-weight:400; font-size:2.1em; line-height:1.15; margin:0 0 .2em; }
+h2 { font-weight:400; font-style:italic; font-size:1.35em; margin:2.2em 0 .5em; }
+.kicker { font:600 13px/1 -apple-system,system-ui,sans-serif; letter-spacing:.12em; text-transform:uppercase; color:var(--accent); margin-bottom:14px; }
+.sub { color:var(--muted); font-size:1.05em; margin-top:0; }
+code, .num { font-family:"SF Mono",Menlo,Consolas,monospace; font-size:.82em; }
+.formula { background:var(--tint); border-left:3px solid var(--accent); padding:14px 18px; margin:1.2em 0; font-family:"SF Mono",Menlo,monospace; font-size:.85em; line-height:1.7; }
+table { border-collapse:collapse; width:100%; margin:1em 0; font-size:.88em; }
+th, td { padding:6px 10px; border-bottom:1px solid var(--rule); text-align:right; }
+th:first-child, td:first-child { text-align:left; }
+th { font:600 12px/1.2 -apple-system,system-ui,sans-serif; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+tr.total td { border-top:2px solid var(--ink); font-weight:600; }
+.side { color:var(--muted); font-size:.85em; }
+.callout { border:1px solid var(--rule); padding:14px 18px; margin:1.4em 0; background:#fff; }
+.callout strong { color:var(--accent); }
+.steps { counter-reset:s; list-style:none; padding:0; }
+.steps li { counter-increment:s; position:relative; padding-left:40px; margin:.8em 0; }
+.steps li::before { content:counter(s); position:absolute; left:0; top:2px; width:26px; height:26px; border-radius:50%; background:var(--ink); color:var(--paper); font:600 14px/26px -apple-system,system-ui,sans-serif; text-align:center; }
+a { color:var(--accent); }
+nav.foot { margin-top:3em; padding-top:1em; border-top:1px solid var(--rule); font-size:.9em; color:var(--muted); }
+/* quiz */
+.q { margin:1.6em 0; padding:16px 18px; border:1px solid var(--rule); background:#fff; }
+.q p.prompt { margin:0 0 .7em; }
+.q button.opt { display:block; width:100%; text-align:left; margin:6px 0; padding:9px 12px; font:inherit; font-size:.92em; background:var(--paper); border:1px solid var(--rule); cursor:pointer; }
+.q button.opt:hover { border-color:var(--ink); }
+.q button.opt.right { border-color:var(--good); background:#eef5ef; }
+.q button.opt.wrong { border-color:var(--bad); background:#f8ecea; }
+.q input { font:inherit; font-size:.95em; width:7em; padding:6px 8px; border:1px solid var(--rule); }
+.q button.check { font:600 14px -apple-system,system-ui,sans-serif; padding:8px 14px; margin-left:8px; background:var(--ink); color:var(--paper); border:0; cursor:pointer; }
+.q .fb { margin-top:.7em; font-size:.92em; min-height:1em; }
+.q .fb.right { color:var(--good); } .q .fb.wrong { color:var(--bad); }
+@media print { body { background:#fff; font-size:12pt; } main { padding:0; max-width:none; } .q button.check, nav.foot { display:none; } }
