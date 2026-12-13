@@ -153,10 +153,17 @@ def team_history(con: sqlite3.Connection, season: int, week: int, n: int = 6) ->
     except sqlite3.Error:
         return out
     by = defaultdict(list)
+    game = {}  # (season, week, team) -> row: the opponent's row gives a team's INTs thrown / fumbles lost
     for r in rows:
         t = norm_team(r["team"])
+        game[(r["season"], r["week"], t)] = r
         if t and len(by[t]) < n:
             by[t].append(dict(r))
+    for t, rs in by.items():
+        for x in rs:
+            o = game.get((x["season"], x["week"], norm_team(x["opp"] or "")))
+            x["int_thrown"] = o["def_int"] if o is not None else None
+            x["fum_lost"] = o["fumbles_rec"] if o is not None else None
     for t, rs in by.items():
         def avg(k):
             v = [x.get(k) for x in rs if x.get(k) is not None]
@@ -168,7 +175,7 @@ def team_history(con: sqlite3.Connection, season: int, week: int, n: int = 6) ->
             db_rate = (pa + sacks_taken) / pl
         out[t] = {"n": len(rs), "plays": pl, "db_rate": db_rate, "sacks_taken": sacks_taken, "pf": avg("points_for"), "pa": avg("points_against"),
                   "sacks": avg("sacks"), "def_int": avg("def_int"), "fumbles_rec": avg("fumbles_rec"),
-                  "def_tds": avg("def_tds"), "fg_att": avg("fg_att"), "fg_made": avg("fg_made"),
+                  "def_tds": avg("def_tds"), "int_thrown": avg("int_thrown"), "fum_lost": avg("fum_lost"), "fg_att": avg("fg_att"), "fg_made": avg("fg_made"),
                   "xp_att": avg("xp_att"), "xp_made": avg("xp_made"), "def_tackles": avg("def_tackles")}
     return out
 
