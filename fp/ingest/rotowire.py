@@ -25,7 +25,7 @@ PROPS_URL = BASE + "/betting/nfl/player-props.php"
 GAMES_URL = BASE + "/betting/nfl/tables/nfl-games-by-market.php"
 RAW = Path(__file__).resolve().parents[2] / "data" / "raw" / "rotowire"
 
-# RotoWire market suffix -> canonical market. Others (first/last TD, sacks, longrush...) ignored.
+# RotoWire market suffix -> canonical market. Others (first/last TD, longrush...) ignored.
 MARKET_MAP = {
     "anytd": "anytime_td", "comp": "pass_cmp", "passatt": "pass_att", "passyds": "pass_yds",
     "passtd": "pass_tds", "intsthrown": "pass_int", "recs": "rec", "recyds": "rec_yds",
@@ -33,9 +33,11 @@ MARKET_MAP = {
     # kickers / IDP (O/U style). RotoWire keys: fgm, xpm, kickpts, tackle (solo+assist), solo, assist.
     "fgm": "fg_made", "xpm": "xp_made", "kickpts": "kicking_pts",
     "tackle": "tackles", "solo": "tackles_solo", "assist": "tackle_assists",
+    # defender sacks (DST sacks, ADR 0022). FanDuel/DK also quote a yes-only "to record a sack" as line 0.25.
+    "sack": "def_sacks",
 }
 # Markets stored here but not (yet) in fp.markets.MARKETS (CEO-approved extras).
-EXTRA_MARKETS = ["tackles_solo", "tackle_assists"]
+EXTRA_MARKETS = ["tackles_solo", "tackle_assists", "def_sacks"]
 _KEY = re.compile(r"^([a-z0-9]+)_([a-z]+?)(Over|Under)?$")
 _DEC = json.JSONDecoder()
 
@@ -99,6 +101,8 @@ def parse_props(html: str, season: int, week: int, fetched_at: str) -> list[tupl
                     over, under = _price(r.get(f"{book}_{mk}Over")), _price(r.get(f"{book}_{mk}Under"))
                     if line is None or (over is None and under is None):
                         continue
+                    if market == "def_sacks" and line < 0.5:  # yes-only "records a sack": P(>= 1) = over 0.5
+                        line = 0.5
                 k = (r["name"], team, market, book, line)
                 if k in seen:
                     continue

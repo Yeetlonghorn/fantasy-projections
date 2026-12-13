@@ -10,7 +10,7 @@
 """
 from __future__ import annotations
 
-DEFAULT_HOLD = {"anytime_td": 0.07}
+DEFAULT_HOLD = {"anytime_td": 0.07, "def_sacks": 0.07}  # yes-only sack bets: assumed like anytime TD
 DEFAULT_HOLD_OTHER = 0.045
 
 
