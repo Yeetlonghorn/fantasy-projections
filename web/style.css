@@ -59,6 +59,8 @@ td input.ex{width:54px;padding:1px 4px}
 .card table td{padding:2px 4px;border:0}
 /* the name column takes the leftover width and truncates, so salary and Proj are never pushed out of the card */
 .card table td.l{width:100%;max-width:0;overflow:hidden;text-overflow:ellipsis}
+/* only the name truncates; the status chips and the low-market ! after it always show */
+.card .nm{display:flex;align-items:baseline;min-width:0}.card .nm .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.card .nm>:not(.n){flex:none}.card .nm .lowmkt{margin-left:4px}
 .err{color:var(--bad);margin:8px 0}
 .refresh{display:inline-flex;gap:8px;align-items:center;margin-right:12px;font-size:12px}
 .refresh button{padding:4px 10px}
