@@ -96,12 +96,15 @@ def main():
         try:
             for m in snapshot.download(server):
                 print("  " + m)
+            print("Showing the PC's numbers; auto-refresh is off here "
+                  "(the page's Refresh button would refresh this copy).")
         except Exception as e:  # noqa: BLE001
-            print(f"Could not load them ({e}). Is the site running on the PC? Using this computer's copy.")
+            print(f"\nCould NOT load them: {e}\n"
+                  "Check that the site is running on the PC and that its address opens in this browser.\n"
+                  "Showing THIS computer's own databases (not refreshed), which may differ from the PC's.")
         if a.from_pc:
             snapshot.SERVER_FILE.write_text(a.from_pc.strip() + "\n", encoding="utf-8")
         a.refresh_minutes = 0  # the PC refreshes; refreshing here would make the numbers differ
-        print("Showing the PC's numbers; auto-refresh is off here (the page's Refresh button would refresh this copy).")
     elif a.sport == "nba":
         pipeline.run(sport="nba", game_day=a.game_day)
     else:
