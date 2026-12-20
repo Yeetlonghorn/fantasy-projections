@@ -25,7 +25,8 @@ The most accurate projections we can make, from betting markets and sound statis
 - UI changes: screenshot the page with Playwright before reporting.
 
 ## Always-true rules
-- `main` is what the Owner's launchers (`start.command`, `start.bat`) pull on every start: push only tested code there. Unreviewed work goes to the `wip` branch.
+- `main` is what the Owner's launchers (`start.command`, `start.bat`) pull on every start. Never push to it: every change is its own branch and pull request into `main`, with tests (3.9 too) and screenshots for UI; the Owner merging it is the approval (ADR 0027).
+- Work in your own git worktree, never in the shared project folder: other sessions may be editing it.
 - Python 3.9+: `from __future__ import annotations` in every module, `Optional[...]`/`List[...]` in pydantic models, no backslashes inside f-string braces.
 - SQL INSERTs name their columns; new columns go in `fp/db.py` `_ADDED_COLUMNS` so old databases migrate.
 - Shared contracts (`fp/db.py`, `fp/nba_db.py`, `fp/markets.py`, `fp/teams.py`, `fp/names.py`) are used everywhere: change them deliberately, keep old databases migrating, and run the full test suite.
