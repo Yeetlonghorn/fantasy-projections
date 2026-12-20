@@ -992,6 +992,91 @@ def _schedule_tick(sport: str) -> bool:
     return True
 
 
+# --------------------------------------------------------------------------- DK contest history (ADR 0026)
+class ContestSettings(BaseModel):
+    username: str = Field("", max_length=100)
+
+
+async def _csv_body(request: Request) -> str:
+    raw = await request.body()
+    if not raw.strip():
+        raise HTTPException(400, "empty CSV")
+    return raw.decode("utf-8-sig", errors="replace")
+
+
+@app.get("/api/contests/settings")
+def contest_settings():
+    from fp import contests
+    con = _con()
+    try:
+        return {"username": contests.get_username(con)}
+    finally:
+        con.close()
+
+
+@app.put("/api/contests/settings")
+def contest_save_settings(body: ContestSettings):
+    from fp import contests
+    con = _con()
+    try:
+        return {"username": contests.set_username(con, body.username)}
+    finally:
+        con.close()
+
+
+@app.post("/api/contests/history")
+async def contest_import_history(request: Request):
+    """Body = DK's entry history CSV (My Contests > History > Download Entry History), Content-Type text/csv."""
+    from fp import contests
+    text = await _csv_body(request)
+    con = _con()
+    try:
+        return contests.import_history(con, text)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        con.close()
+
+
+@app.post("/api/contests/results")
+async def contest_import_results(request: Request, file_name: Optional[str] = None,
+                                 contest_key: Optional[str] = None, sport: Optional[str] = None):
+    """Body = DK's full results CSV of one finished contest (contest-standings-<id>.csv)."""
+    from fp import contests
+    text = await _csv_body(request)
+    con = _con()
+    try:
+        return contests.import_results(con, text, file_name=file_name, contest_key=contest_key, sport_hint=sport)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        con.close()
+
+
+@app.get("/api/contests")
+def contest_summary(sport: str = "nfl"):
+    """Profit/loss of one sport from the entry history; shape: fp.contests.summary."""
+    from fp import contests
+    con = _con()
+    try:
+        return contests.summary(con, sport.lower())
+    finally:
+        con.close()
+
+
+@app.get("/api/contests/{contest_key}")
+def contest_detail(contest_key: str):
+    """One contest: P/L, field, winning and min-cash scores, the Owner's lineups with ownership; fp.contests.contest."""
+    from fp import contests
+    con = _con()
+    try:
+        return contests.contest(con, contest_key)
+    except KeyError:
+        raise HTTPException(404, "no such contest")
+    finally:
+        con.close()
+
+
 @app.get("/api/snapshot")
 def snapshot(request: Request, sport: str = "nfl"):
     """A consistent copy of this server's database, for the Owner's other computer (ADR 0024).
