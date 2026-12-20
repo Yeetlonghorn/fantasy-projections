@@ -2,12 +2,14 @@
 (function(){
 if(window.fpSport!=="nba")return;
 const POS=["ALL","PG","SG","SF","PF","C"];
-const S={tips:[],pool:[],left:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},swap:null,run:null,gd:null,dg:null,slate:null,sort:"proj",dir:-1,lus:[],es:null};
+const NSLOTS=["PG","SG","SF","PF","C","G","F","UTIL"];
+const S={tips:[],pool:[],left:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},slot:{},swap:null,run:null,gd:null,dg:null,slate:null,sort:"proj",dir:-1,lus:[],es:null};
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}return null};
 const SLK=d=>"fp.nbaSlate."+d,OPK=g=>"fp.nbaOpt."+g,SETK="fp.nbaOptSettings";
 const SET=["nn","nmin_unique","nrandomness","nmin_salary","nmax_exposure","nno_low_mkt"];
 const val=p=>p.salary?p.proj/(p.salary/1000):0;
 const rp=p=>Array.isArray(p.roster_positions)?p.roster_positions:String(p.roster_positions||p.position||"").split(/[\/,]/).map(x=>x.trim());
+const nbaSlots=p=>NSLOTS.filter(s=>rp(p).includes(s));
 const p1=p=>String(p.position||"").split("/")[0];
 const f1=v=>v==null?"–":Number(v).toFixed(1);
 const col={name:p=>p.name,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val,p90:p=>p.p90==null?-1:p.p90};
@@ -19,14 +21,15 @@ const errText=async r=>{try{const j=await r.json(),d=j.detail;
 
 // ---- saved work
 function saveOpt(){if(!S.dg)return;
-  LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp,swap:S.swapSet?S.swap:null}))}
-function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};S.swapSet=false;
+  LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp,slot:S.slot,swap:S.swapSet?S.swap:null}))}
+function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};S.slot={};S.swapSet=false;
   let o=null;try{o=JSON.parse(LS(OPK(S.dg))||"null")}catch(e){}
   if(!o)return;
   const ids=new Set(S.pool.map(p=>p.dk_player_id));
   (o.lock||[]).forEach(i=>{if(ids.has(i))S.lock.add(i)});
   (o.excl||[]).forEach(i=>{if(ids.has(i)&&!S.lock.has(i))S.excl.add(i)});
   Object.entries(o.exp||{}).forEach(([k,v])=>{if(ids.has(+k))S.exp[k]=v});
+  Object.entries(o.slot||{}).forEach(([k,v])=>{if(S.lock.has(+k))S.slot[k]=v});
   if(o.swap&&(S.tips||[]).some(t=>t.tip_utc===o.swap)){S.swap=o.swap;S.swapSet=true}
 }
 function saveSettings(){const o={};SET.forEach(k=>{const e=$(k);o[k]=e.type==="checkbox"?e.checked:e.value});LS(SETK,JSON.stringify(o))}
@@ -81,10 +84,12 @@ function render(){
     return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game tips before the swap time: left out unless locked"':M?' title="Low market share: left out by the setting unless locked"':""}><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}${sc}${lowMkt(p)}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${f1(p.p90)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
-    <td><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button></td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
+    <td class="nw"><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button>${L?slotSel(id,nbaSlots(p),S.slot[id]):""}</td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
   $("npinfo").textContent=`(${rows.length}/${S.pool.length})`;
-  document.querySelectorAll("#ntbody [data-l]").forEach(b=>b.onclick=()=>{const id=+b.dataset.l;S.lock.has(id)?S.lock.delete(id):(S.lock.add(id),S.excl.delete(id));saveOpt();render()});
-  document.querySelectorAll("#ntbody [data-x]").forEach(b=>b.onclick=()=>{const id=+b.dataset.x;S.excl.has(id)?S.excl.delete(id):(S.excl.add(id),S.lock.delete(id));saveOpt();render()});
+  document.querySelectorAll("#ntbody [data-l]").forEach(b=>b.onclick=()=>{const id=+b.dataset.l;S.lock.has(id)?(S.lock.delete(id),delete S.slot[id]):(S.lock.add(id),S.excl.delete(id));saveOpt();render()});
+  document.querySelectorAll("#ntbody [data-x]").forEach(b=>b.onclick=()=>{const id=+b.dataset.x;S.excl.has(id)?S.excl.delete(id):(S.excl.add(id),S.lock.delete(id),delete S.slot[id]);saveOpt();render()});
+  document.querySelectorAll("#ntbody select.slot").forEach(e=>e.onchange=()=>{const id=e.dataset.s;if(e.value)S.slot[id]=e.value;else delete S.slot[id];saveOpt();render()});
+  lockBoard($("nlockboard"),NSLOTS,S,nbaSlots,p=>posBadge(p.position),()=>{saveOpt();render()});
   document.querySelectorAll("#ntbody input.ex").forEach(i=>i.onchange=()=>{const v=i.value===""?null:Math.max(0,Math.min(100,+i.value));
     if(v==null)delete S.exp[i.dataset.id];else S.exp[i.dataset.id]=v;saveOpt()});
 }
@@ -94,7 +99,8 @@ function body(){
   const g=id=>+$(id).value,ex={};
   for(const [k,v] of Object.entries(S.exp))ex[k]=v/100;
   return {game_day:S.gd,draft_group_id:S.dg,run_id:S.run,n:g("nn"),locks:[...S.lock],excludes:[...new Set([...S.excl,...S.pool.filter(p=>lowOut(p,S.lock,"nno_low_mkt")).map(p=>p.dk_player_id)])],swap_utc:S.swap,
-    exposures:ex,max_exposure:g("nmax_exposure")/100,min_unique:g("nmin_unique"),randomness:g("nrandomness"),min_salary:g("nmin_salary")};
+    exposures:ex,max_exposure:g("nmax_exposure")/100,min_unique:g("nmin_unique"),randomness:g("nrandomness"),min_salary:g("nmin_salary"),
+    slot_locks:Object.fromEntries(Object.entries(S.slot).filter(([k])=>S.lock.has(+k)))};
 }
 const post=url=>fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body())});
 const TIP="Sum of each player's exposure % across all generated lineups. Higher = this lineup shares more players with the rest of the set.";
@@ -171,7 +177,7 @@ async function loadSlates(){
 $("nslate").onchange=()=>{S.dg=+$("nslate").value;S.slate=SLATES.find(s=>s.draft_group_id===S.dg);LS(SLK(S.gd),String(S.dg));loadPool().catch(()=>{$("nerr").textContent="Could not reach the server."})};
 $("ngameday").onchange=()=>{S.gd=$("ngameday").value;loadSlates().catch(()=>{$("nerr").textContent="Could not reach the server."})};
 $("nq").oninput=e=>{S.q=e.target.value;render()};
-$("nclear").onclick=()=>{S.lock.clear();S.excl.clear();S.exp={};saveOpt();render()};
+$("nclear").onclick=()=>{S.lock.clear();S.excl.clear();S.exp={};S.slot={};saveOpt();render()};
 $("nimp").onclick=()=>$("nimpfile").click();
 $("nimpfile").onchange=async()=>{
   const f=$("nimpfile").files[0];if(!f)return;

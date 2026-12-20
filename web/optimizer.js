@@ -1,7 +1,8 @@
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const POS=["ALL","QB","RB","WR","TE","DST"];
-const S={pool:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},run:null,dg:null,sort:"proj",dir:-1,lus:[],lusDg:null,kicks:[],swap:null};
+const SLOTS_NFL=["QB","RB","RB","WR","WR","WR","TE","FLEX","DST"];
+const S={pool:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},slot:{},run:null,dg:null,sort:"proj",dir:-1,lus:[],lusDg:null,kicks:[],swap:null};
 const val=p=>p.salary?p.proj/(p.salary/1000):0;
 // red ! = little of the projection came from market data (DST market share is only its INT points, so flag only 0)
 const isLowMkt=p=>{const m=p.market_share;return m!=null&&m<(p.position==="DST"?1e-9:0.5)};
@@ -9,20 +10,51 @@ const isLowMkt=p=>{const m=p.market_share;return m!=null&&m<(p.position==="DST"?
 const lowOut=(p,lock,box)=>{const b=$(box);return !!(b&&b.checked)&&isLowMkt(p)&&!lock.has(p.dk_player_id)};
 const lowMkt=p=>{if(!isLowMkt(p))return "";const m=p.market_share;
   return ` <span class="lowmkt" title="Low market share: ${Math.round(m*100)}% of the projection from betting markets">!</span>`};
+// ---- slot locks + locked-lineup board (also used by nba_optimizer.js)
+// Fit the locked players into the lineup's slots: slot-locked ones in their slot, the rest wherever they fit
+// (own position before FLEX/UTIL). Returns one player (or null) per slot, or null when they fit no lineup.
+function fitLocks(slots,players,elig,fixed){
+  const out=slots.map(()=>null),free=[];
+  for(const p of players){const s=fixed[p.dk_player_id];
+    if(!s){free.push(p);continue}
+    const k=slots.findIndex((x,i)=>x===s&&!out[i]);if(k<0)return null;out[k]=p}
+  const walk=j=>{if(j===free.length)return true;const e=elig(free[j]);
+    for(let i=0;i<slots.length;i++)if(!out[i]&&e.includes(slots[i])){out[i]=free[j];if(walk(j+1))return true;out[i]=null}
+    return false};
+  return walk(0)?out:null;
+}
+const slotSel=(id,opts,cur)=>opts.length>1?` <select class="slot" data-s="${id}" title="Lock him in this slot (Any = wherever he fits best)"><option value="">Any</option>${opts.map(o=>`<option${o===cur?" selected":""}>${o}</option>`).join("")}</select>`:"";
+// el: board element; St: page state (pool, lock, slot); elig(p) -> slots he can play; badge(p) -> position chip html
+function lockBoard(el,slots,St,elig,badge,onChange){
+  const ps=St.pool.filter(p=>St.lock.has(p.dk_player_id));
+  if(!ps.length){el.innerHTML='<div class="mut">No locked players yet. Press Lock in the pool; the box next to it pins him in one slot.</div>';return}
+  const fit=fitLocks(slots,ps,elig,St.slot);
+  const sal=ps.reduce((a,p)=>a+p.salary,0),pts=ps.reduce((a,p)=>a+p.proj,0),open=slots.length-ps.length,left=50000-sal;
+  const row=(s,p)=>p?`<tr><td class="mut">${s}</td><td class="l">${badge(p)} ${esc(p.name)}${St.slot[p.dk_player_id]?"":' <span class="mut" title="Locked in any slot: shown where he fits">(any)</span>'}</td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td><td><button class="tg" data-u="${p.dk_player_id}" title="Unlock">✕</button></td></tr>`
+    :`<tr><td class="mut">${s}</td><td class="l mut">—</td><td></td><td></td><td></td><td></td></tr>`;
+  const warn=!fit?`<div class="err">These locks do not fit one lineup (too many for the slots). Unlock someone or change a slot.</div>`
+    :left<0?`<div class="err">Locked players are over the $50,000 cap.</div>`:"";
+  el.innerHTML=warn+`<table>${fit?slots.map((s,i)=>row(s,fit[i])).join(""):ps.map(p=>row(St.slot[p.dk_player_id]||"?",p)).join("")}</table>`+
+    `<div class="mut" style="margin-top:4px">${ps.length}/${slots.length} locked · $${sal.toLocaleString()} used · $${left.toLocaleString()} left`+
+    `${open>0?` · $${Math.floor(left/open).toLocaleString()} per open spot`:""} · ${pts.toFixed(1)} pts</div>`;
+  el.querySelectorAll("[data-u]").forEach(b=>b.onclick=()=>{const id=+b.dataset.u;St.lock.delete(id);delete St.slot[id];onChange()});
+}
+const nflSlots=p=>["RB","WR","TE"].includes(p.position)?[p.position,"FLEX"]:[p.position];
 const col={name:p=>p.name,position:p=>p.position,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val};
 // ---- saved work (localStorage): settings for all slates; locks, excludes, max % and swap time per slate
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}return null};
 const OPK=dg=>"fp.nflOpt."+dg,SETK="fp.nflOptSettings";
 const SET=["n","min_unique","qb_stack","bring_back","randomness","min_salary","max_exposure","no_opp_dst","no_low_mkt"];
 function saveOpt(){if(!S.dg)return;
-  LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp,swap:S.swapSet?S.swap:null}))}
-function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};S.swapSet=false;
+  LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp,slot:S.slot,swap:S.swapSet?S.swap:null}))}
+function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};S.slot={};S.swapSet=false;
   let o=null;try{o=JSON.parse(LS(OPK(S.dg))||"null")}catch(e){}
   if(!o)return;
   const ids=new Set(S.pool.map(p=>p.dk_player_id));
   (o.lock||[]).forEach(i=>{if(ids.has(i))S.lock.add(i)});
   (o.excl||[]).forEach(i=>{if(ids.has(i)&&!S.lock.has(i))S.excl.add(i)});
   Object.entries(o.exp||{}).forEach(([k,v])=>{if(ids.has(+k))S.exp[k]=v});
+  Object.entries(o.slot||{}).forEach(([k,v])=>{if(S.lock.has(+k))S.slot[k]=v});
   if(o.swap&&S.kicks.some(k=>k.kickoff_utc===o.swap)){S.swap=o.swap;S.swapSet=true}
 }
 function saveSettings(){const o={};SET.forEach(k=>{const e=$(k);o[k]=e.type==="checkbox"?e.checked:e.value});LS(SETK,JSON.stringify(o))}
@@ -63,10 +95,12 @@ function render(){
     return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game kicks off before the swap time: left out unless locked"':M?' title="Low market share: left out by the setting unless locked"':""}><td class="l"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}${lowMkt(p)}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
-    <td><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button></td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
+    <td class="nw"><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button>${L?slotSel(id,nflSlots(p),S.slot[id]):""}</td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
   $("pinfo").textContent=`(${rows.length}/${S.pool.length})`;
-  document.querySelectorAll("[data-l]").forEach(b=>b.onclick=()=>{const id=+b.dataset.l;S.lock.has(id)?S.lock.delete(id):(S.lock.add(id),S.excl.delete(id));saveOpt();render()});
-  document.querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>{const id=+b.dataset.x;S.excl.has(id)?S.excl.delete(id):(S.excl.add(id),S.lock.delete(id));saveOpt();render()});
+  document.querySelectorAll("#tbody [data-l]").forEach(b=>b.onclick=()=>{const id=+b.dataset.l;S.lock.has(id)?(S.lock.delete(id),delete S.slot[id]):(S.lock.add(id),S.excl.delete(id));saveOpt();render()});
+  document.querySelectorAll("#tbody [data-x]").forEach(b=>b.onclick=()=>{const id=+b.dataset.x;S.excl.has(id)?S.excl.delete(id):(S.excl.add(id),S.lock.delete(id),delete S.slot[id]);saveOpt();render()});
+  document.querySelectorAll("#tbody select.slot").forEach(e=>e.onchange=()=>{const id=e.dataset.s;if(e.value)S.slot[id]=e.value;else delete S.slot[id];saveOpt();render()});
+  lockBoard($("lockboard"),SLOTS_NFL,S,nflSlots,p=>`<span class="pos ${p.position}">${p.position}</span>`,()=>{saveOpt();render()});
   document.querySelectorAll("input.ex").forEach(i=>i.onchange=()=>{const v=i.value===""?null:Math.max(0,Math.min(100,+i.value));
     if(v==null)delete S.exp[i.dataset.id];else S.exp[i.dataset.id]=v;saveOpt()});
 }
@@ -75,7 +109,8 @@ function body(){
   for(const [k,v] of Object.entries(S.exp))ex[k]=v/100;
   return {run_id:S.run,draft_group_id:S.dg,n:g("n"),locks:[...S.lock],excludes:[...new Set([...S.excl,...S.pool.filter(p=>lowOut(p,S.lock,"no_low_mkt")).map(p=>p.dk_player_id)])],exposures:ex,
     max_exposure:g("max_exposure")/100,min_unique:g("min_unique"),qb_stack:g("qb_stack"),min_salary:g("min_salary"),bring_back:g("bring_back"),
-    randomness:g("randomness"),no_opp_dst:$("no_opp_dst").checked,swap_utc:S.swap};
+    randomness:g("randomness"),no_opp_dst:$("no_opp_dst").checked,swap_utc:S.swap,
+    slot_locks:Object.fromEntries(Object.entries(S.slot).filter(([k])=>S.lock.has(+k)))};
 }
 async function post(url){return fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body())})}
 async function errText(r){try{const j=await r.json();return j.detail||r.status}catch{return r.status}}
@@ -112,7 +147,7 @@ function cards(){
     lu.players.map(p=>`<tr><td class="mut">${p.slot}</td><td class="l" title="${esc(p.name)}"><div class="nm"><span class="n">${esc(p.name)}</span>${lowMkt(p)}</div></td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>"}).join("");
 }
 async function loadPool(){
-  S.lock.clear();S.excl.clear();S.exp={};$("cards").innerHTML="";$("esum").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;S.lus=[];
+  S.lock.clear();S.excl.clear();S.exp={};S.slot={};$("cards").innerHTML="";$("esum").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;S.lus=[];
   if(!S.run||!S.dg){S.pool=[];S.kicks=[];S.swap=null;render();$("err").textContent=S.dg?"No run for this week.":"";return}
   $("err").textContent="";
   const dg=S.dg,run=S.run;
@@ -160,6 +195,6 @@ $("impfile").onchange=async()=>{
   $("week").onchange=loadWeek;$("slate").onchange=()=>{S.dg=+$("slate").value;
     try{localStorage.setItem("slate-"+$("week").value,S.dg)}catch(e){}loadPool()};
   $("q").oninput=e=>{S.q=e.target.value;render()};
-  $("clear").onclick=()=>{S.lock.clear();S.excl.clear();S.exp={};saveOpt();render()};
+  $("clear").onclick=()=>{S.lock.clear();S.excl.clear();S.exp={};S.slot={};saveOpt();render()};
   restoreSettings();$("no_low_mkt").addEventListener("change",render);pillUi();if(WEEKS.length)loadWeek();else $("err").textContent="No projection runs yet.";
 })();

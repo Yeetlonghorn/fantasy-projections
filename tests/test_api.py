@@ -95,6 +95,18 @@ def test_optimize_and_locks(client):
     assert j["exposure"][0]["pct"] <= 100
 
 
+def test_optimize_slot_lock(client):
+    base = _req(client)
+    pool = client.get("/api/pool", params=base).json()
+    rb = next(p for p in pool if p["position"] == "RB")
+    r = client.post("/api/optimize", json={**base, "n": 2, "qb_stack": 0, "slot_locks": {str(rb["dk_player_id"]): "FLEX"}})
+    assert r.status_code == 200, r.text
+    for lu in r.json()["lineups"]:
+        assert [p["dk_player_id"] for p in lu["players"] if p["slot"] == "FLEX"] == [rb["dk_player_id"]]
+    bad = client.post("/api/optimize", json={**base, "slot_locks": {str(rb["dk_player_id"]): "QB"}})
+    assert bad.status_code == 422 and "cannot play QB" in bad.json()["detail"]
+
+
 def test_optimize_exposure(client):
     base = _req(client)
     r = client.post("/api/optimize", json={**base, "n": 4, "max_exposure": 0.5, "qb_stack": 0}).json()

@@ -102,3 +102,61 @@ def test_csv():
     lines = to_dk_csv(lus).strip().split("\n")
     assert lines[0] == "QB,RB,RB,WR,WR,WR,TE,FLEX,DST"
     assert len(lines) == 3 and all(len(l.split(",")) == 9 for l in lines)
+
+
+def test_slot_lock_puts_a_receiver_in_flex_and_keeps_his_position_slots_full():
+    wr = max((p for p in POOL if p["position"] == "WR"), key=lambda p: p["proj"])
+    for lu in optimize(POOL, 3, slot_locks={wr["dk_player_id"]: "FLEX"}, seed=2, randomness=0.2):
+        check_valid(lu)
+        flex = [p for p in lu["players"] if p["slot"] == "FLEX"][0]
+        assert flex["dk_player_id"] == wr["dk_player_id"]
+        assert sum(1 for p in lu["players"] if p["slot"] == "WR") == 3
+
+
+def test_slot_lock_in_own_position_keeps_him_out_of_flex():
+    # the latest-kickoff RB would normally go to FLEX; locked at RB he must stay in an RB slot
+    rbs = sorted((p for p in POOL if p["position"] == "RB"), key=lambda p: p["kickoff_utc"])
+    late = rbs[-1]
+    for lu in optimize(POOL, 3, slot_locks={late["dk_player_id"]: "RB"}, seed=4, randomness=0.3):
+        check_valid(lu)
+        slot = [p["slot"] for p in lu["players"] if p["dk_player_id"] == late["dk_player_id"]]
+        assert slot == ["RB"]
+
+
+def test_bad_slot_locks_are_refused():
+    import pytest
+    qb = next(p for p in POOL if p["position"] == "QB")
+    wrs = [p for p in POOL if p["position"] == "WR"][:4]
+    with pytest.raises(ValueError, match="cannot play FLEX"):
+        optimize(POOL, 1, slot_locks={qb["dk_player_id"]: "FLEX"})
+    with pytest.raises(ValueError, match="Too many players locked in WR"):
+        optimize(POOL, 1, slot_locks={p["dk_player_id"]: "WR" for p in wrs})
+
+
+def _nba_pool():
+    rnd, pool, pid = random.Random(3), [], 1
+    teams = ["AAA", "BBB", "CCC", "DDD"]
+    for ti, t in enumerate(teams):
+        for rp in ["PG/G/UTIL", "SG/G/UTIL", "SF/F/UTIL", "PF/F/UTIL", "C/UTIL", "PG/SG/G/UTIL", "SF/PF/F/UTIL"]:
+            sal = rnd.randrange(3500, 10000, 100)
+            pool.append({"dk_player_id": pid, "player_id": str(pid), "name": f"N{pid}", "position": rp.split("/")[0],
+                         "roster_positions": rp, "salary": sal, "team": t, "opp": teams[ti ^ 1],
+                         "game_id": f"g{ti // 2}", "tip_utc": f"2026-12-10T{19 + ti // 2}:00:00Z",
+                         "proj": sal / 250 + rnd.random() * 5, "sd": 8.0})
+            pid += 1
+    return pool
+
+
+def test_nba_slot_lock():
+    import pytest
+    from fp.optimizer.nba import optimize as nba_optimize
+    pool = _nba_pool()
+    combo = next(p for p in pool if p["roster_positions"] == "PG/SG/G/UTIL")
+    for lu in nba_optimize(pool, 3, slot_locks={combo["dk_player_id"]: "UTIL"}, randomness=0.2, seed=1):
+        got = {p["slot"]: p["dk_player_id"] for p in lu["players"]}
+        assert got["UTIL"] == combo["dk_player_id"]
+    with pytest.raises(ValueError, match="cannot play C"):
+        nba_optimize(pool, 1, slot_locks={combo["dk_player_id"]: "C"})
+    pgs = [p for p in pool if p["roster_positions"] == "PG/G/UTIL"][:2]
+    with pytest.raises(ValueError, match="both locked in PG"):
+        nba_optimize(pool, 1, slot_locks={p["dk_player_id"]: "PG" for p in pgs})

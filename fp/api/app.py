@@ -684,6 +684,7 @@ class OptimizeRequest(BaseModel):
     max_per_team: int = Field(4, ge=1, le=8)
     min_salary: int = Field(0, ge=0)
     swap_utc: Optional[str] = None     # late swap: players kicking off before it are left out unless locked
+    slot_locks: Dict[str, str] = {}    # dk_player_id -> slot (own position or FLEX); also locks the player
     seed: Optional[int] = None
 
 
@@ -729,7 +730,8 @@ def _run_optimize(req: OptimizeRequest):
     conv = lambda xs: tuple(lookup[str(x)] for x in xs if str(x) in lookup)
     exposures = {lookup[str(k)]: (0.0, max(0.0, min(1.0, float(v))))
                  for k, v in req.exposures.items() if str(k) in lookup}
-    locks = conv(req.locks)
+    slot_locks = {lookup[str(k)]: v for k, v in req.slot_locks.items() if str(k) in lookup}
+    locks = tuple(set(conv(req.locks)) | set(slot_locks))
     excludes = tuple(set(conv(req.excludes)) | _swap_excludes(pool, req.swap_utc, locks, "kickoff_utc"))
     try:
         lineups = dk.optimize(
@@ -737,7 +739,7 @@ def _run_optimize(req: OptimizeRequest):
             max_exposure=req.max_exposure, min_unique=req.min_unique, qb_stack=req.qb_stack,
             bring_back=req.bring_back, no_opp_dst=req.no_opp_dst, max_per_team=req.max_per_team,
             min_salary=req.min_salary, randomness=req.randomness, seed=req.seed,
-            exposures=exposures or None,
+            exposures=exposures or None, slot_locks=slot_locks or None,
         )
     except (ValueError, RuntimeError) as e:
         raise HTTPException(422, f"optimizer failed: {e}")
@@ -781,6 +783,7 @@ class NbaOptimizeRequest(BaseModel):
     min_unique: int = Field(1, ge=1, le=8)
     randomness: float = Field(0.0, ge=0, le=1)
     min_salary: int = Field(0, ge=0, le=50000)
+    slot_locks: Dict[str, str] = {}    # dk_player_id -> slot (PG..UTIL, one he is eligible for); also locks him
     seed: Optional[int] = None
 
 
@@ -842,7 +845,7 @@ def _nba_run_optimize(req: NbaOptimizeRequest):
         gone[str(x["dk_player_id"])] = x
         if x.get("player_id"):
             gone.setdefault(str(x["player_id"]), x)
-    for x in req.locks:
+    for x in list(req.locks) + list(req.slot_locks):
         if str(x) in lookup:
             continue
         if str(x) in gone:
@@ -854,13 +857,14 @@ def _nba_run_optimize(req: NbaOptimizeRequest):
     exposures = {lookup[str(k)]: (0.0, max(0.0, min(1.0, float(v))))
                  for k, v in req.exposures.items() if str(k) in lookup}
     teams = tuple(t for t in (nba_teams.norm_team(x) for x in req.exclude_teams) if t)
-    locks = conv(req.locks)
+    slot_locks = {lookup[str(k)]: v for k, v in req.slot_locks.items() if str(k) in lookup}
+    locks = tuple(set(conv(req.locks)) | set(slot_locks))
     excludes = set(conv(req.excludes)) | _swap_excludes(pool, req.swap_utc, locks, "tip_utc")
     try:
         lineups = nbaopt.optimize(
             pool, n=req.n, locks=locks, excludes=tuple(excludes), exclude_teams=teams,
             max_exposure=req.max_exposure, min_unique=req.min_unique, min_salary=req.min_salary,
-            randomness=req.randomness, seed=req.seed, exposures=exposures or None)
+            randomness=req.randomness, seed=req.seed, exposures=exposures or None, slot_locks=slot_locks or None)
     except (ValueError, RuntimeError) as e:
         raise HTTPException(422, f"optimizer failed: {e}")
     if not lineups:
