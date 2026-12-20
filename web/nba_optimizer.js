@@ -19,19 +19,20 @@ const errText=async r=>{try{const j=await r.json(),d=j.detail;
 
 // ---- saved work
 function saveOpt(){if(!S.dg)return;
-  LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp}))}
-function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};
+  LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp,swap:S.swapSet?S.swap:null}))}
+function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};S.swapSet=false;
   let o=null;try{o=JSON.parse(LS(OPK(S.dg))||"null")}catch(e){}
   if(!o)return;
   const ids=new Set(S.pool.map(p=>p.dk_player_id));
   (o.lock||[]).forEach(i=>{if(ids.has(i))S.lock.add(i)});
   (o.excl||[]).forEach(i=>{if(ids.has(i)&&!S.lock.has(i))S.excl.add(i)});
   Object.entries(o.exp||{}).forEach(([k,v])=>{if(ids.has(+k))S.exp[k]=v});
+  if(o.swap&&(S.tips||[]).some(t=>t.tip_utc===o.swap)){S.swap=o.swap;S.swapSet=true}
 }
 function saveSettings(){const o={};SET.forEach(k=>o[k]=$(k).value);LS(SETK,JSON.stringify(o))}
 function restoreSettings(){let o=null;try{o=JSON.parse(LS(SETK)||"null")}catch(e){}
   if(o)SET.forEach(k=>{if(o[k]!=null&&o[k]!=="")$(k).value=o[k]});
-  SET.forEach(k=>$(k).onchange=saveSettings)}
+  SET.forEach(k=>{$(k).onchange=saveSettings;$(k).oninput=saveSettings})}
 
 // ---- pool table
 function pillUi(){$("npills").innerHTML=POS.map(p=>`<button data-k="${p}" class="${p===S.pos?"on":""}">${p}</button>`).join("");
@@ -50,7 +51,7 @@ function swapUi(){const t=S.tips||[],sel=$("nswaptime");
   const n=S.pool.filter(early).length,lk=S.pool.filter(p=>early(p)&&S.lock.has(p.dk_player_id)).length;
   $("nswapinfo").hidden=!n;
   $("nswapinfo").textContent=n?`Late swap: ${n} players in games before ${tipFmt(S.swap)} are left out unless locked (${lk} locked). Lock the ones already in your lineup.`:""}
-$("nswaptime").onchange=e=>{S.swap=e.target.value;swapUi();render()};
+$("nswaptime").onchange=e=>{S.swap=e.target.value;S.swapSet=true;saveOpt();swapUi();render()};
 function leftUi(){const L=S.left||[];$("nleft").hidden=!L.length;if(!L.length)return;
   const out=L.filter(x=>/out/i.test(x.reason||"")).length,rest=L.length-out;
   $("nleft").textContent=`${L.length} left out: ${out} OUT, ${rest} without a projection`;

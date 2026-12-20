@@ -16,6 +16,7 @@
 - Table alignment (every page, `web/align.js`): a column whose widest value fits under its header is centered; a column with a value wider than its header is left-aligned (header too). Re-applies on redraw, sport switch, show/hide and resize.
 - NFL swap time (2026-12-13, same as NBA): "Swap time" menu under the NFL Optimizer position pills (the pool's kickoff times with day, first = whole slate, default = next kickoff to come); players in earlier games are dimmed and left out unless locked; a line counts them and how many are locked; sent as `swap_utc` on `/api/optimize`. API v25. Screenshot `docs/screenshots/nfl_swap_time.png`.
 - NFL Rankings Proj column: the frozen-at-kickoff lock sits in reserved space at the cell edge, so projections line up whether or not a row has a lock.
+- Optimizer saved settings (2026-12-20): NFL Optimizer now keeps its Settings panel in localStorage `fp.nflOptSettings` and locks/excludes/max %/chosen swap time per slate in `fp.nflOpt.<slate>`, like NBA; NBA also keeps the chosen swap time per slate. Saved on every keystroke, kept across tabs and reloads. Front end only, no API change. Checked with Playwright on both sports (change, go to Rankings, come back: all kept).
 - Next: NBA table, NBA optimizer, late-swap builder per `docs/nba-plan.md`.
 - Next (approved): save all settings in browser local storage + "Reset to original" button.
 - NBA game days (#3): game-day picker with game counts + games table with tip times and status.
