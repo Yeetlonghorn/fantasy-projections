@@ -29,7 +29,7 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 - DL IDP projections (tackle props exist).
 - DK Showdown slates.
 - Correlation between teammates/opponents in simulations.
-- Company status page on the site.
+- Project status page on the site.
 - NBA: import DK entries CSV so late swap exports an upload file and handles many entries.
 - NBA: a Showdown CSV imported by hand gives only "no feasible lineups"; give a clear message.
 - NBA: 'dk' aliases for Alex Sarr / Elijah Harkless.

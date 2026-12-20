@@ -1,6 +1,5 @@
-# DFS team — Director Laplace (Ran by me)
-**Mission:** find proven statistical edges in DraftKings DFS: ownership projections, field simulations, expected win rate and EV of lineups for cash and GPP.
-**Workers:** Rook (optimizer), Monte (simulation/ownership), Fisher (backtests) — subagents, Sonnet.
+# DFS
+**Goal:** find proven statistical edges in DraftKings DFS: ownership projections, field simulations, expected win rate and EV of lineups for cash and GPP.
 **Owns:** `fp/optimizer/*`, future `fp/dfs/*`.
 
 ## Evidence rules

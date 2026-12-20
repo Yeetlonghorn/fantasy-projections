@@ -1,6 +1,5 @@
-# Product team — Director Juno (Ran by me)
-**Mission:** everything the Owner sees and clicks. If it takes more than 5 seconds to figure out, it's wrong.
-**Workers:** Pixel (pages/UI), Quill (help text, notices, company status page) — subagents, Sonnet.
+# Product (pages and API)
+**Goal:** everything the Owner sees and clicks. If it takes more than 5 seconds to figure out, it's wrong.
 **Owns:** `web/*`, `fp/api/*`.
 **Rules:** plain HTML/JS, no frameworks; bump `pipeline.VERSION` when the API changes; test on a hard refresh.
 
