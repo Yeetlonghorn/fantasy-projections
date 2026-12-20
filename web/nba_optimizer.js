@@ -5,7 +5,7 @@ const POS=["ALL","PG","SG","SF","PF","C"];
 const S={tips:[],pool:[],left:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},swap:null,run:null,gd:null,dg:null,slate:null,sort:"proj",dir:-1,lus:[],es:null};
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}return null};
 const SLK=d=>"fp.nbaSlate."+d,OPK=g=>"fp.nbaOpt."+g,SETK="fp.nbaOptSettings";
-const SET=["nn","nmin_unique","nrandomness","nmin_salary","nmax_exposure"];
+const SET=["nn","nmin_unique","nrandomness","nmin_salary","nmax_exposure","nno_low_mkt"];
 const val=p=>p.salary?p.proj/(p.salary/1000):0;
 const rp=p=>Array.isArray(p.roster_positions)?p.roster_positions:String(p.roster_positions||p.position||"").split(/[\/,]/).map(x=>x.trim());
 const p1=p=>String(p.position||"").split("/")[0];
@@ -19,19 +19,20 @@ const errText=async r=>{try{const j=await r.json(),d=j.detail;
 
 // ---- saved work
 function saveOpt(){if(!S.dg)return;
-  LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp}))}
-function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};
+  LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp,swap:S.swapSet?S.swap:null}))}
+function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};S.swapSet=false;
   let o=null;try{o=JSON.parse(LS(OPK(S.dg))||"null")}catch(e){}
   if(!o)return;
   const ids=new Set(S.pool.map(p=>p.dk_player_id));
   (o.lock||[]).forEach(i=>{if(ids.has(i))S.lock.add(i)});
   (o.excl||[]).forEach(i=>{if(ids.has(i)&&!S.lock.has(i))S.excl.add(i)});
   Object.entries(o.exp||{}).forEach(([k,v])=>{if(ids.has(+k))S.exp[k]=v});
+  if(o.swap&&(S.tips||[]).some(t=>t.tip_utc===o.swap)){S.swap=o.swap;S.swapSet=true}
 }
-function saveSettings(){const o={};SET.forEach(k=>o[k]=$(k).value);LS(SETK,JSON.stringify(o))}
+function saveSettings(){const o={};SET.forEach(k=>{const e=$(k);o[k]=e.type==="checkbox"?e.checked:e.value});LS(SETK,JSON.stringify(o))}
 function restoreSettings(){let o=null;try{o=JSON.parse(LS(SETK)||"null")}catch(e){}
-  if(o)SET.forEach(k=>{if(o[k]!=null&&o[k]!=="")$(k).value=o[k]});
-  SET.forEach(k=>$(k).onchange=saveSettings)}
+  if(o)SET.forEach(k=>{const e=$(k),v=o[k];if(v==null||v==="")return;if(e.type==="checkbox")e.checked=!!v;else e.value=v});
+  SET.forEach(k=>{$(k).onchange=saveSettings;$(k).oninput=saveSettings})}
 
 // ---- pool table
 function pillUi(){$("npills").innerHTML=POS.map(p=>`<button data-k="${p}" class="${p===S.pos?"on":""}">${p}</button>`).join("");
@@ -50,7 +51,7 @@ function swapUi(){const t=S.tips||[],sel=$("nswaptime");
   const n=S.pool.filter(early).length,lk=S.pool.filter(p=>early(p)&&S.lock.has(p.dk_player_id)).length;
   $("nswapinfo").hidden=!n;
   $("nswapinfo").textContent=n?`Late swap: ${n} players in games before ${tipFmt(S.swap)} are left out unless locked (${lk} locked). Lock the ones already in your lineup.`:""}
-$("nswaptime").onchange=e=>{S.swap=e.target.value;swapUi();render()};
+$("nswaptime").onchange=e=>{S.swap=e.target.value;S.swapSet=true;saveOpt();swapUi();render()};
 function leftUi(){const L=S.left||[];$("nleft").hidden=!L.length;if(!L.length)return;
   const out=L.filter(x=>/out/i.test(x.reason||"")).length,rest=L.length-out;
   $("nleft").textContent=`${L.length} left out: ${out} OUT, ${rest} without a projection`;
@@ -74,10 +75,10 @@ function render(){
   const rows=S.pool.filter(p=>(S.pos==="ALL"||rp(p).includes(S.pos))&&(!q||(p.name+" "+p.team).toLowerCase().includes(q)));
   const f=col[S.sort];
   rows.sort((a,b)=>{const x=f(a),y=f(b);return (typeof x==="string"?x.localeCompare(y):x-y)*S.dir});
-  $("ntbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),E=early(p)&&!L,X=S.excl.has(id)||E;
+  $("ntbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),E=early(p)&&!L,M=lowOut(p,S.lock,"nno_low_mkt"),X=S.excl.has(id)||E||M;
     const st=injChip(p),sc=startChip(p);
     const fz=p.frozen?`<span class="tipd" title="Tipped off: projection frozen, numbers will not change">🔒</span>`:"";
-    return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game tips before the swap time: left out unless locked"':""}><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}${sc}${lowMkt(p)}</td>
+    return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game tips before the swap time: left out unless locked"':M?' title="Low market share: left out by the setting unless locked"':""}><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}${sc}${lowMkt(p)}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${f1(p.p90)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
     <td><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button></td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
@@ -92,7 +93,7 @@ function render(){
 function body(){
   const g=id=>+$(id).value,ex={};
   for(const [k,v] of Object.entries(S.exp))ex[k]=v/100;
-  return {game_day:S.gd,draft_group_id:S.dg,run_id:S.run,n:g("nn"),locks:[...S.lock],excludes:[...S.excl],swap_utc:S.swap,
+  return {game_day:S.gd,draft_group_id:S.dg,run_id:S.run,n:g("nn"),locks:[...S.lock],excludes:[...new Set([...S.excl,...S.pool.filter(p=>lowOut(p,S.lock,"nno_low_mkt")).map(p=>p.dk_player_id)])],swap_utc:S.swap,
     exposures:ex,max_exposure:g("nmax_exposure")/100,min_unique:g("nmin_unique"),randomness:g("nrandomness"),min_salary:g("nmin_salary")};
 }
 const post=url=>fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body())});
@@ -187,7 +188,7 @@ $("nimpfile").onchange=async()=>{
   finally{b.disabled=false;b.textContent="Import DK salaries (CSV)";$("nimpfile").value=""}
 };
 (async()=>{
-  restoreSettings();pillUi();
+  restoreSettings();$("nno_low_mkt").addEventListener("change",render);pillUi();
   try{
     const days=await (await fetch("/api/nba/game_days")).json();
     if(!days.length){$("ngameday").innerHTML="<option>None yet</option>";$("ngameday").disabled=true;

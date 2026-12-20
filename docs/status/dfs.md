@@ -15,6 +15,8 @@ Biases to guard against: recency, narratives, contrarian-for-its-own-sake, survi
 Field sim: ~1,000 lineups, each redrawing player projections from their distribution. Calibrate 3–4 broad settings (noise, value tilt, name tilt, QB-stack rate) on pooled large-field main-slate GPPs, shrunk toward defaults. Benchmark weekly vs Fantasy Team Advice. Separate settings for small slates/Showdown.
 
 ## Status
+- "Leave out low-market players" checkbox, NFL and NBA optimizers (2026-12-20, Owner request): off by default; when ticked, every red-! player (under 50% of the projection from markets; NFL DST only at 0%) is sent as an exclude unless locked, and their pool rows grey out. Page-only (no API change); remembered with the other settings. Checked on live data: NFL 510 of 837 pool players flagged, 10 lineups built with none of them; NBA 10 lineups built. Not a strategy claim: no backtest of whether it helps.
+- Optimizer pages remember your work in the browser: settings for all slates; locks, excludes, max % and swap time per slate.
 - NFL late swap (2026-12-13, Owner request): `swap_utc` on `/api/optimize` (and /csv) leaves out players whose game kicks off before it unless locked, same rule as NBA (shared `_swap_excludes` in `fp/api/app.py`). API v25.
 - Optimizer: SciPy milp, locks/excludes, exposures, optional stacking, min salary, randomness, CSV export; per-lineup "exposure sum" vs set average.
 - NFL Download CSV is built in the page from the lineups on screen (2026-12-11, Owner answer), like NBA: no second optimizer run, so randomness can no longer make the file differ from the cards. `/api/optimize/csv` stays for scripts.
