@@ -58,6 +58,41 @@ def _eligible(p: dict) -> List[str]:
     return [s for s in SLOTS if s in have]
 
 
+def assign_slots(players: List[dict]) -> Dict[str, int]:
+    """Late-swap slot order for 8 chosen players: {slot: index into players}. Later tip-offs go to the flexible
+    slots (UTIL first, then G/F), earlier ones to PG SG SF PF C, so a late player can still be swapped out
+    after the early games lock. Same tip-off: the higher projection takes the position slot (PG over G).
+    Picks, over every legal assignment, the one with the latest player in UTIL, then the latest pair in G/F."""
+    order = sorted(range(len(players)), key=lambda i: (players[i].get("tip_utc") or "", -players[i]["proj"],
+                                                      players[i]["name"]))
+    rank = {i: r for r, i in enumerate(order)}  # 0 = earliest (ties: higher projection first)
+    elig = [_eligible(p) for p in players]
+    best, best_key = None, None
+    cur: Dict[str, int] = {}
+
+    def walk(k: int, used: set):
+        nonlocal best, best_key
+        if k == len(SLOTS):
+            key = (rank[cur["UTIL"]], sorted((rank[cur["G"]], rank[cur["F"]]), reverse=True),
+                   [-rank[cur[s]] for s in SLOTS[:5]])
+            if best_key is None or key > best_key:
+                best, best_key = dict(cur), key
+            return
+        s = SLOTS[k]
+        for i in range(len(players)):
+            if i not in used and s in elig[i]:
+                cur[s] = i
+                used.add(i)
+                walk(k + 1, used)
+                used.discard(i)
+        cur.pop(s, None)
+
+    walk(0, set())
+    if best is None:
+        raise ValueError("These players fit no legal DraftKings lineup.")
+    return best
+
+
 def optimize(pool, n=1, *, locks=(), excludes=(), exclude_teams=(), max_exposure=1.0, min_unique=1,
              min_salary=0, randomness=0.0, seed=None, exposures: Optional[Dict] = None):
     N = len(pool)
@@ -101,11 +136,8 @@ def optimize(pool, n=1, *, locks=(), excludes=(), exclude_teams=(), max_exposure
         return rows, lo, hi, nv
 
     def assemble(x, chosen):
-        slot_of = {}
-        for (i, s), c in zcol.items():
-            if x[c] > 0.5:
-                slot_of[s] = i
-        return {"players": [{"slot": s, **pool[slot_of[s]]} for s in SLOTS],
+        slot_of = assign_slots([pool[i] for i in chosen])
+        return {"players": [{"slot": s, **pool[chosen[slot_of[s]]]} for s in SLOTS],
                 "salary": int(sum(pool[i]["salary"] for i in chosen)),
                 "proj": float(sum(pool[i]["proj"] for i in chosen))}
 
