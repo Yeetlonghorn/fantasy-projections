@@ -7,7 +7,7 @@ The Owner suspects a flaw in how expected minutes are projected. They want to un
 - Compute a prop player's projected minutes by hand from his prop lines, rates and recent minutes
 - Explain how fill players (no props) get their minutes and how OUT minutes move
 - Name the step behind a bad minutes number on a real player
-- Write a clear brief for the fix (for Dime / the CEO)
+- Write a clear brief for the fix (for the fix)
 
 ## Constraints
 - Keep it simple: plain words, real players from tonight's data, short lessons

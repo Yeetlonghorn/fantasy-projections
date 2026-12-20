@@ -1,6 +1,5 @@
-# Projections team — Director Euler (Ran by me; Opus subagent for big calls)
-**Mission:** the best market-based NFL and NBA projections possible. Odds are the foundation; models fill gaps.
-**Workers:** Poisson (odds math), Gauss (NFL incl. K/IDP/season-long/ROS), Dime (NBA) — Sonnet; Bayes (backtesting/calibration) — Opus, rare.
+# Projections
+**Goal:** the best market-based NFL and NBA projections possible. Odds are the foundation; models fill gaps.
 **Owns:** `fp/model/*`.
 **Rules:** de-vig every price; weight sharp books; report market_share per player; p10 <= mean <= p90; freeze rule; any method change needs Owner approval and a backtest.
 

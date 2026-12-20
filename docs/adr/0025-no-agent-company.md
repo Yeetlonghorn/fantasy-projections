@@ -1,0 +1,3 @@
+# No agent company: one agent, subagents when they help
+
+Supersedes ADR 0012. The Owner dropped the agent company (2026-12-20): no CEO, directors, named workers, personas or token log. The CEO/director/worker layers and persona agent files added process without making projections more accurate. What stays is the project's goal and standards, now in `CLAUDE.md`: market-first projections, evidence and backtests over opinion, no bias, honest reports, and the Owner's approval for new features, data sources and method changes. Subagents are still used when they help (parallel work, broad searches, independent reviews), from a brief, with their reports checked. The team files moved to `docs/status/<area>.md` and keep each area's rules and Status.
