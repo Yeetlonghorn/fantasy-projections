@@ -59,7 +59,9 @@ def _eligible(p: dict) -> List[str]:
 
 
 def optimize(pool, n=1, *, locks=(), excludes=(), exclude_teams=(), max_exposure=1.0, min_unique=1,
-             min_salary=0, randomness=0.0, seed=None, exposures: Optional[Dict] = None):
+             min_salary=0, randomness=0.0, seed=None, exposures: Optional[Dict] = None,
+             slot_locks: Optional[Dict] = None):
+    """slot_locks {dk_player_id: slot}: lock a player in one slot he is eligible for (he is also locked)."""
     N = len(pool)
     teams = {t.upper() for t in exclude_teams}
     excludes = set(excludes)
@@ -69,8 +71,20 @@ def optimize(pool, n=1, *, locks=(), excludes=(), exclude_teams=(), max_exposure
             excludes.add(p["dk_player_id"])
         if not elig[i]:
             excludes.add(p["dk_player_id"])
+    slot_locks = {k: str(v).upper() for k, v in (slot_locks or {}).items()}
+    pidx = {p["dk_player_id"]: i for i, p in enumerate(pool)}
+    slot_locks = {k: v for k, v in slot_locks.items() if k in pidx}
+    taken: Dict[str, str] = {}
+    for pid, s in slot_locks.items():
+        p = pool[pidx[pid]]
+        if s not in elig[pidx[pid]]:
+            raise ValueError(f"{p['name']} cannot play {s} (DraftKings lists him at {p.get('roster_positions')}).")
+        if s in taken:
+            raise ValueError(f"{taken[s]} and {p['name']} are both locked in {s}.")
+        taken[s] = p["name"]
+    locks = set(locks) | set(slot_locks)
     for p in pool:
-        if p["dk_player_id"] in set(locks):
+        if p["dk_player_id"] in locks:
             if p["team"] in teams:
                 raise ValueError(f"{p['name']} is locked but his team ({p['team']}) is excluded.")
             if p["dk_player_id"] in excludes:
@@ -97,6 +111,8 @@ def optimize(pool, n=1, *, locks=(), excludes=(), exclude_teams=(), max_exposure
             c[i] = -1.0
             add(c, 0, 0)
         add({i: float(p["salary"]) for i, p in enumerate(pool)}, min_salary, CAP)
+        for pid, s in slot_locks.items():
+            add({zcol[(pidx[pid], s)]: 1.0}, 1, 1)
         nv = add_game_rows(pool, nz, add)
         return rows, lo, hi, nv
 
