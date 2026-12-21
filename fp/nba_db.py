@@ -20,6 +20,8 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from fp.db import OWNERSHIP_SCHEMA
+
 DB_PATH = Path(os.environ.get("FP_NBA_DB", Path(__file__).resolve().parent.parent / "data" / "nba.db"))
 
 SCHEMA = """
@@ -347,7 +349,7 @@ def connect(path: Optional[Path] = None) -> sqlite3.Connection:
                 con = sqlite3.connect(p, timeout=30)
                 try:
                     con.execute("PRAGMA journal_mode=WAL")
-                    con.executescript(SCHEMA)
+                    con.executescript(SCHEMA + OWNERSHIP_SCHEMA)
                     _migrate(con)
                 finally:
                     con.close()

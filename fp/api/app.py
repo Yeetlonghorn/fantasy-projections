@@ -933,8 +933,10 @@ def optimize_csv(req: OptimizeRequest):
 def _refresh(odds_only: bool = True, sport: str = "nfl"):
     import os
     from fp import pipeline
+    from fp.dfs import ownership_job
     if sport == "nba":
-        pipeline.run(sport="nba")
+        if pipeline.run(sport="nba"):
+            ownership_job.start("nba")
         return
     season = int(os.environ["FP_SEASON"]) if os.environ.get("FP_SEASON") else None
     week = int(os.environ["FP_WEEK"]) if os.environ.get("FP_WEEK") else None
@@ -944,7 +946,8 @@ def _refresh(odds_only: bool = True, sport: str = "nfl"):
             odds_only = pipeline.has_history(con)
         finally:
             con.close()
-    pipeline.run(season, week, odds_only=odds_only)
+    if pipeline.run(season, week, odds_only=odds_only):
+        ownership_job.start("nfl")
 
 
 def _sport(sport: str) -> str:
@@ -1107,10 +1110,12 @@ def _auto_refresh():
     import threading
     import time
     from fp import pipeline
+    from fp.dfs import ownership_job
     if pipeline.normal_refresh_minutes() <= 0:
         return
 
     def loop(sport):
+        ownership_job.start(sport)  # run_week.py refreshed just before serving
         while True:
             time.sleep(30)
             try:

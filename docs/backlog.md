@@ -24,7 +24,6 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 - Rest-of-season (ROS) projections.
 
 ## Proposed, awaiting Owner approval
-- Ownership-results CSV import and weekly ownership accuracy tracking (needed to calibrate ADR 0011).
 - Backtest projections against actual results.
 - DL IDP projections (tackle props exist).
 - DK Showdown slates.

@@ -13,3 +13,9 @@ After the slate locks, ownership keeps updating but never starts over: each simu
 - "Small" is 5 games or fewer. With few slates per group, each group's settings start near its sport's shared settings and move away as its own slates add up.
 - How much of the field late swaps can't be read from the results files: lineups holding a ruled-out player always swap, plus a tuned share of the rest, which stays a rough estimate for now.
 - "Not proven yet" is judged per group (sport and size) on the *final* number, each player's last one saved before his own game starts (Owner's choice over the number at lock, which is shown beside it). It comes off after 10 slates saved that way, in contests of at least 50 entries, with a smaller average miss than the baseline on most of them. The baseline gets the same late news. Contests from before this was built are for tuning only and don't count.
+
+## Definitions fixed when it was built (2026-12-21)
+- *Baseline*: a player's projection minus what that slate's players at his salary usually project for (a straight line), turned into ownership with one fitted steepness per sport, adding up to full lineups. Its form was fixed before any result was seen.
+- *Average miss*: the mean gap between projected and actual ownership over everyone who had a projection at lock or was drafted. The set does not depend on the settings.
+- Three settings per group: each entrant's own noise, how much of a projection with no market behind it the field believes (`fill_trust`), and the late-swap share. `fill_trust` was added after the first results showed the field ignoring cheap NBA players whose minutes come only from our fill, so the evidence for it from those slates is weaker than the held-out scores suggest; slates saved from now on are the real test.
+- A group's settings start from its sport's, which count as five slates of the group's own.

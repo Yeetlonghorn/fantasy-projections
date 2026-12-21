@@ -246,6 +246,30 @@ CREATE TABLE IF NOT EXISTS dk_contest_players (
 );
 """
 
+# Projected double-up ownership (ADR 0028), the same two tables in both databases; written by fp.dfs.ownership.
+# ownership_runs: every update of a slate, kept, so the numbers at lock and before each player's own game can be
+# scored. created_at = when its projections were read. own / base = JSON {dk_player_id: percent}: the simulation and
+# the simple baseline. ownership_lineups: the newest simulated lineups per slate, which late swap continues from.
+OWNERSHIP_SCHEMA = """
+CREATE TABLE IF NOT EXISTS ownership_runs (
+    own_id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_group_id   INTEGER NOT NULL,
+    run_id           INTEGER NOT NULL,      -- projection run it was built from
+    created_at       TEXT NOT NULL,
+    lock_utc         TEXT NOT NULL,         -- the slate's first game
+    n_lineups        INTEGER NOT NULL,
+    settings         TEXT NOT NULL,         -- JSON: field settings and baseline steepness used
+    own              TEXT NOT NULL,
+    base             TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_ownership_runs ON ownership_runs(draft_group_id, own_id);
+CREATE TABLE IF NOT EXISTS ownership_lineups (
+    draft_group_id   INTEGER PRIMARY KEY,
+    own_id           INTEGER NOT NULL,
+    lineups          TEXT NOT NULL          -- JSON: lists of dk_player_id in lineup-slot order
+);
+"""
+
 
 def connect(path: Path | str | None = None) -> sqlite3.Connection:
     p = Path(path or DB_PATH)
@@ -253,7 +277,7 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
     con = sqlite3.connect(p)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
-    con.executescript(SCHEMA)
+    con.executescript(SCHEMA + OWNERSHIP_SCHEMA)
     _migrate(con)
     return con
 

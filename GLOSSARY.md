@@ -117,6 +117,13 @@ DraftKings' main NBA lineup format: 8 slots PG, SG, SF, PF, C, G (PG/SG), F (SF/
 The share of one contest's whole field that drafts a player. It depends on the contest type: a double-up field crowds onto the same players more than a GPP field. *Projected* comes from the field simulation and means double-up ownership unless labeled otherwise; *actual* is DraftKings' "% Drafted" after lock. A player's projected ownership stops changing when his game starts; players still to play keep updating with late news.
 _Avoid_: exposure (that's our own lineups)
 
+**Average miss**:
+How far projected ownership is from actual, in percentage points: the mean gap over everyone who had a projection at lock or was drafted. Most of those players are near 0% on both sides, so it looks small; read it against the baseline's on the same slate.
+
+**Baseline** (ownership):
+The simple ownership guess the field simulation must beat: projected points above the usual for a player's salary, turned into percentages.
+_Avoid_: fill baseline (NBA minutes, see Team fill)
+
 **Cumulative ownership**:
 The sum of a lineup's players' ownership; measures how chalky the lineup is.
 
