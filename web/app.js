@@ -119,15 +119,15 @@ async function initNba(){
       if(nul(x)||nul(y)){if(nul(x)&&nul(y)){if(k==="mean"){const mx=a[0].minutes,my=b[0].minutes;if(!nul(mx)&&!nul(my)&&mx!==my)return my-mx;if(nul(mx)!==nul(my))return nul(mx)?1:-1}return a[1]-b[1]}return nul(x)?1:-1}
       return (typeof x==="number"?x-y:String(x).localeCompare(String(y)))*pdir||a[1]-b[1]}).map(a=>a[0]);
     if(!pl.length){$("nbaptable").innerHTML="";return}
-    const tipMin="Projected minutes. Players with props: the minutes their props imply. Others: the minutes the prop players leave of 240 (plus expected overtime), split by position (G, F, C) and recent minutes. Hover a cell for details. OUT players get 0; teammates without props at their position take their minutes.";
+    const tipMin="Projected minutes. Players with props: the minutes their props imply. Others: the minutes the prop players leave of 240 (plus expected overtime), split by what each usually plays with the same teammates available: recent games and games with the same players out count most, position a little. Hover a cell for details. OUT players get 0.";
     const minTip=r=>{const s=r.minutes_source;
-      if(isOut(r))return "OUT: 0 minutes; teammates without props at his position take his minutes";
+      if(isOut(r))return "OUT: 0 minutes; his teammates without props share them";
       if(!s)return r.minutes==null?"No games played yet":"Average of the last "+r.minutes_games+" games played";
       const X=f1(r.minutes),R=f1(r.recent_minutes);
       if(s==="props"||s==="props-position"||s==="props-thin")return `Projected ${X} min: implied by props ${f1(r.implied_minutes)} min`+(r.combo_minutes==null?"":` (combos: ${f1(r.combo_minutes)} min)`)+(r.recent_minutes==null?"":` · recent minutes ${R} (not blended in)`)+(s==="props-position"?" · implied from position-average rates (no box-score history): rough":"")+(s==="props-thin"?" · few box-score minutes behind the rates, so they lean on the position average: rough":"");
       if(s==="recent")return `Projected ${X} min: recent minutes (props did not imply minutes)`;
       const t=tm[r.team]||{};
-      return `No props: recent minutes ${R} (games he played of the team's last 10, divided by at least 5). Gets a share of the ${f1(t.target_minutes!=null&&t.market_minutes!=null?Math.max(0,t.target_minutes-t.market_minutes):null)} minutes the prop players leave, by position and recent minutes`+(t.out_minutes>0?` (the team has ${f1(t.out_minutes)} OUT minutes)`:"")};
+      return `No props: recent minutes ${R} (games he played of the team's last 10, divided by at least 5). Gets a share of the ${f1(t.target_minutes!=null&&t.market_minutes!=null?Math.max(0,t.target_minutes-t.market_minutes):null)} minutes the prop players leave, by what he usually plays with today's players available`+(t.out_minutes>0?` (the team has ${f1(t.out_minutes)} OUT minutes)`:"")};
     // One yellow "!" after the team: the team's flags (on every row of the team), except a "<name> fitted to N min
     // (warning above W)" part, which shows on that player's row only; plus this player's own minutes flags.
     const FIT=/^(.*) fitted to [\d.]+ min \(warning above /;

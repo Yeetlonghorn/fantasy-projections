@@ -479,6 +479,12 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     # his team. A run's settings without these keys keep the old cap and no starter floor.
     "starter_minutes": 27.0,
     "fill_flag_factor": 1.5,
+    # Fitted fill (ADR 0031, Owner decision 2026-12-21): the baseline minutes of players without props and how the
+    # fill is split, all fitted on 2023-24 to 2026-27 box scores by fp.model.nba_fill_fit (meaning of each number:
+    # fp.model.nba_fill). None, or a run's settings without this key: the rules above (starter_minutes, strict groups).
+    "fill_fit": {"memory_games": 2.11, "memory_decay": 1.85, "sim_all": 0.907, "sim_same": 0.442,
+                 "prior_games": 0.24, "prior_starter": 18.1, "prior_bench": 5.23, "traded_share": 0.239,
+                 "power": 0.804, "group_weight": 0.194, "injured": [-4.08, 0.245]},
 }
 
 

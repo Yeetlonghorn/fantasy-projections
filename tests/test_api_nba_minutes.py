@@ -121,9 +121,12 @@ def _old_fill(monkeypatch):
     from fp import nba_db
     monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "starter_minutes")
     monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "fill_flag_factor")
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "fill_fit", None)   # the fill before ADR 0031
 
 
-def test_bos_without_the_cap_goes_to_48_and_flags_players_past_1_5x(client, nba):
+def test_bos_without_the_cap_goes_to_48_and_flags_players_past_1_5x(client, nba, monkeypatch):
+    from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "fill_fit", None)   # the fill before ADR 0031
     # ADR 0023: no 1.5x cap; the three BOS fill players go to the 48-minute limit (144 of 241.5, still flagged
     # short) and each is named in the flag.
     _seed(nba)
@@ -181,7 +184,9 @@ def test_rookie_with_prop_gets_position_rates(client, nba):
     assert r1["sources"]["pts"] == "market" and r1["sources"]["reb"] == "fill"
 
 
-def test_player_without_minutes_in_team_last_ten_games_is_not_projected(client, nba):
+def test_player_without_minutes_in_team_last_ten_games_is_not_projected(client, nba, monkeypatch):
+    from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "fill_fit", None)   # the fill before ADR 0031
     # O1 played for NYK only on Oct 30, before NYK's last 10 final games (Nov 20-24, Dec 1-5): no fill.
     def setup(con):
         con.executemany("INSERT INTO games (game_id, game_day, away_team, home_team, season, season_type, status) "

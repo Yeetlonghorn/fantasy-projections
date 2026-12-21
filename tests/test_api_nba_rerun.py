@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -282,7 +283,8 @@ def test_different_settings_change_the_numbers_and_compare_pairs_only_shared_pla
     mae_flat = sum(abs(flat[p]["proj_dk"] - act[p]) for p in shared) / 16
     c = _compare(client)
     v = {x["variant"]: x for x in c["variants"]}["rates_before"]
-    assert [x["variant"] for x in c["variants"]] == ["points_only", "rates_before", "points_fit"]
+    assert [x["variant"] for x in c["variants"]] == ["points_only", "rates_before", "points_fit",
+                                                              "fill_fit", "fill_old"]
     assert v["label"].startswith("Rates as before Dec 11, 2026")
     assert v["settings_override"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]} and v["options"] == {}
     p = v["paired"]
@@ -312,7 +314,8 @@ def test_compare_is_unproven_with_one_day_and_has_no_band(client, nba):
 
 def test_variants_include_the_rates_before_adr_0016():
     from fp.model import nba_backtest
-    assert list(nba_backtest.VARIANTS) == ["live", "rerun", "points_only", "rates_before", "points_fit"]
+    assert list(nba_backtest.VARIANTS) == ["live", "rerun", "points_only", "rates_before", "points_fit", "fill_fit",
+                                           "fill_old"]
     assert nba_backtest.VARIANTS["rates_before"]["settings"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]}
 
 
@@ -455,3 +458,31 @@ def test_a_run_before_the_points_fit_reruns_with_the_old_points_scaling():
     assert nba_backtest._effective_settings(None, old, nba_backtest.VARIANTS["points_fit"]["settings"])["points_fit"]
     new = json.dumps({"recent_games": 5, "points_fit": True})
     assert nba_backtest._effective_settings(None, new, {})["points_fit"] is True
+
+
+def test_a_run_before_adr_0028_reruns_with_the_fill_it_had():
+    from fp import nba_db
+    from fp.model import nba_backtest as B
+    old = json.dumps({"recent_games": 5, "points_fit": True, "starter_minutes": 27.0})
+    assert B._effective_settings(None, old, {})["fill_fit"] is None
+    assert B._effective_settings(None, old, B.VARIANTS["fill_fit"]["settings"])["fill_fit"] \
+        == nba_db.DEFAULT_SETTINGS["fill_fit"]
+    new = json.dumps({"points_fit": True, "fill_fit": {"power": 1.0}})
+    assert B._effective_settings(None, new, {})["fill_fit"] == {"power": 1.0}
+    assert B._effective_settings(None, new, B.VARIANTS["fill_old"]["settings"])["fill_fit"] is None
+
+
+def test_rerun_ignores_a_player_who_joined_a_playing_team_after_the_source_run(client, nba):
+    # A player traded since the source run showed up on both his teams and broke the scoring.
+    from fp.model import nba_project
+    _setup_before(nba)
+    con = sqlite3.connect(nba)
+    con.row_factory = sqlite3.Row
+    rid = con.execute("SELECT MAX(run_id) FROM projection_runs WHERE game_day=?", (DAY,)).fetchone()[0]
+    from fp.model.nba_backtest import _snapshot
+    snap = _snapshot(con, rid)
+    gone = "N1"
+    del snap[gone]   # the source run did not project him; the players table has him on NYK today
+    res = nba_project.compute_run(con, DAY, snapshot=snap, freeze=False)
+    con.close()
+    assert gone not in {r[0] for r in res["fp_rows"]} and res["fp_rows"]

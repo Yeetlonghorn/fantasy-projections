@@ -23,6 +23,7 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 - Rest-of-season (ROS) projections.
 
 ## Proposed, awaiting Owner approval
+- NBA on/off court minutes in the fill (ADR 0031): stints from ESPN play-by-play; small proven gain (-0.04 min MAE), needs a new table and backfill.
 - Backtest projections against actual results.
 - DL IDP projections (tackle props exist).
 - DK Showdown slates.

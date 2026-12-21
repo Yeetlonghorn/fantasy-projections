@@ -45,14 +45,18 @@ _Avoid_: injury status (that's Sleeper's own field, one of the two sources)
 An Out from last week's game with no news since the new week started. Shown as Questionable and projected as if he plays (ADR 0028).
 
 **Team fill** (NBA):
-The minutes a team's prop players leave of 240 + expected overtime (241.5), given to its players without props: split by position group (G, F, C) in the team's recent mix of minutes, then by each player's baseline: his team-recent minutes (his minutes in the team's last 10 games / the games he played, at least 5), at least 27 for a RotoWire starter. No cap but 48; a fill player past 1.5x his baseline flags the team (ADR 0023; older runs: capped at 1.5x or 40). A team goes over 241.5 only when its prop players' minutes do, and is flagged.
+The minutes a team's prop players leave of 240 + expected overtime (241.5), given to its players without props in proportion to their fill baseline, a small fitted share of it by position group (G, F, C) (ADR 0031). No cap but 48; a fill player past 1.5x his baseline is flagged. A team goes over 241.5 only when its prop players' minutes do, and is flagged.
+
+**Fill baseline** (NBA):
+The minutes a player without props is expected to play with today's teammates available: his minutes in the team's earlier games this season, recent games and games with the same players out counting most, only in today's role (starter or bench), benched games as 0. Every number in it is fitted on box scores.
+_Avoid_: team-recent minutes (the plain last-10-games average, still shown, and the baseline of runs before 2026-12-21)
 
 **Points fit** (NBA):
 Fill players' minutes moved up or down so the team's projected points equal its implied points (ADR 0019): the minutes a position group's fill players lose go to that group's prop players and the other way round, never past 48; prop players' market stats stay. A player fitted over the minutes warning (setting, default 40) is flagged by name; a team the limits stop short is flagged with the gap in points.
 _Avoid_: points scale (the older half-way scaling of fill points, runs before 2026-12-12)
 
 **OUT minutes**:
-An OUT player's recent minutes with his team. They are not handed out directly: his position group's share of the team fill grows by them, so his teammates without props at his position take them.
+An OUT player's recent minutes with his team. They are not handed out directly: his teammates' fill baselines lean on the games he missed, so whoever played more then gets more.
 
 **Pulled props**:
 A player's props that disappeared from the books before tip-off; his last props are kept, so the projection does not change, and the page warns.
