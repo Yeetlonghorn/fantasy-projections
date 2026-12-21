@@ -12,6 +12,30 @@ CAP = 50000
 SLOTS = ["QB", "RB", "RB", "WR", "WR", "WR", "TE", "FLEX", "DST"]
 OFF = ("QB", "RB", "WR", "TE")
 SKILL = ("RB", "WR", "TE")
+SLOT_CAP = {"QB": 1, "RB": 2, "WR": 3, "TE": 1, "FLEX": 1, "DST": 1}
+BASE_MIN = {"RB": 2, "WR": 3, "TE": 1}
+
+
+def check_slot_locks(pool, slot_locks) -> dict:
+    """slot_locks {dk_player_id: slot} -> the same dict, slots upper-cased. A player can be locked in his own
+    position's slot or (RB/WR/TE) in FLEX. ValueError when a slot is not his or a slot gets too many players."""
+    by = {p["dk_player_id"]: p for p in pool}
+    out, used = {}, defaultdict(list)
+    for pid, slot in (slot_locks or {}).items():
+        p = by.get(pid)
+        if p is None:
+            continue
+        s = str(slot).upper()
+        ok = s == p["position"] or (s == "FLEX" and p["position"] in SKILL)
+        if not ok or s not in SLOT_CAP:
+            raise ValueError(f"{p['name']} ({p['position']}) cannot play {s}.")
+        out[pid] = s
+        used[s].append(p["name"])
+    for s, names in used.items():
+        if len(names) > SLOT_CAP[s]:
+            raise ValueError(f"Too many players locked in {s} ({', '.join(names)}): it has {SLOT_CAP[s]} spot"
+                             f"{'' if SLOT_CAP[s] == 1 else 's'}.")
+    return out
 
 
 def load_pool(con, run_id: int, draft_group_id: int) -> list[dict]:
@@ -129,7 +153,7 @@ def build_lineups(pool, n, roster, model, assemble, *, locks=(), excludes=(), ma
     return results
 
 
-def _solve(pool, *, qb_stack, bring_back, no_opp_dst, max_per_team, min_salary):
+def _solve(pool, *, qb_stack, bring_back, no_opp_dst, max_per_team, min_salary, slot_locks=None):
     n = len(pool)
     rows, lo, hi = [], [], []  # each row: (dict col->coef)
 
@@ -150,6 +174,10 @@ def _solve(pool, *, qb_stack, bring_back, no_opp_dst, max_per_team, min_salary):
     add(one(idx["TE"]), 1, 2)
     add(one(idx["RB"] + idx["WR"] + idx["TE"]), 7, 7)
     add({i: float(p["salary"]) for i, p in enumerate(pool)}, min_salary, CAP)
+    # a player locked in FLEX needs his position's own slots filled by others: RB in FLEX -> 3 RBs
+    flex_pos = [p["position"] for p in pool if (slot_locks or {}).get(p["dk_player_id"]) == "FLEX"]
+    for pos in flex_pos:
+        add(one(idx[pos]), BASE_MIN[pos] + 1, np.inf)
 
     by_team = defaultdict(list)       # offensive players (incl QB) by team
     for i, p in enumerate(pool):
@@ -194,25 +222,34 @@ def _solve(pool, *, qb_stack, bring_back, no_opp_dst, max_per_team, min_salary):
 
 def optimize(pool, n=1, *, locks=(), excludes=(), max_exposure=1.0, min_unique=1, qb_stack=1,
              bring_back=0, no_opp_dst=True, max_per_team=4, min_salary=0, randomness=0.0,
-             seed=None, exposures=None):
+             seed=None, exposures=None, slot_locks=None):
+    """slot_locks {dk_player_id: slot}: lock a player in one slot (his position's, or FLEX for RB/WR/TE);
+    he is also locked into every lineup."""
+    slot_locks = check_slot_locks(pool, slot_locks)
+    locks = set(locks) | set(slot_locks)
+
     def model(lb, ub):
         return _solve(pool, qb_stack=qb_stack, bring_back=bring_back, no_opp_dst=no_opp_dst,
-                      max_per_team=max_per_team, min_salary=min_salary)
+                      max_per_team=max_per_team, min_salary=min_salary, slot_locks=slot_locks)
 
-    return build_lineups(pool, n, 9, model, lambda x, chosen: _build(pool, chosen), locks=locks,
+    return build_lineups(pool, n, 9, model, lambda x, chosen: _build(pool, chosen, slot_locks), locks=locks,
                          excludes=excludes, max_exposure=max_exposure, min_unique=min_unique,
                          randomness=randomness, seed=seed, exposures=exposures)
 
 
-def _build(pool, chosen):
+def _build(pool, chosen, slot_locks=None):
+    slot_locks = slot_locks or {}
     by = defaultdict(list)
     for i in chosen:
         by[pool[i]["position"]].append(i)
     nrb, nwr, nte = len(by["RB"]), len(by["WR"]), len(by["TE"])
     extra = "RB" if nrb == 3 else "WR" if nwr == 4 else "TE"
     # flex: latest kickoff among players of the extra position (ISO strings sort correctly)
-    cand = sorted(by[extra], key=lambda i: (pool[i].get("kickoff_utc") or "", -pool[i]["proj"]))
-    flex = cand[-1]
+    # a player locked in FLEX takes it; one locked in his position slot never does
+    pinned = [i for i in chosen if slot_locks.get(pool[i]["dk_player_id"]) == "FLEX"]
+    cand = [i for i in by[extra] if slot_locks.get(pool[i]["dk_player_id"]) != extra] or by[extra]
+    cand = sorted(cand, key=lambda i: (pool[i].get("kickoff_utc") or "", -pool[i]["proj"]))
+    flex = pinned[0] if pinned else cand[-1]
     ordered = []
     for pos, slot in (("QB", "QB"), ("RB", "RB"), ("WR", "WR"), ("TE", "TE")):
         ids = [i for i in by[pos] if i != flex]

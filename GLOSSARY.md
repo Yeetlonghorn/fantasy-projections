@@ -125,6 +125,9 @@ Chalk: heavily owned players. Leverage: being underweight chalk or overweight lo
 **Stack / Bring-back**:
 Stack: a QB with his own receivers. Bring-back: a player from the opposing team in the same lineup. Both are optional settings.
 
+**Slot lock / Locked lineup**:
+A *lock* puts a player in every lineup the Optimizer builds; a *slot lock* also pins him to one roster slot he can play (NFL: his position or FLEX; NBA: any DraftKings slot he is listed for, e.g. UTIL). The *Locked lineup* board on the Optimizer shows the slots with the locked players in them (unpinned ones shown where they fit, marked "any"), plus salary used and left.
+
 **Late swap**:
 Building lineups from the *swap time* on: in the Optimizer (NFL and NBA), players from games that start before it are left out unless the Owner locks them (lock the ones already in the lineup); the rest is optimized as usual. Planning tool: the Owner makes the swap on DraftKings by hand.
 
