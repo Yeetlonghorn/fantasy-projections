@@ -9,7 +9,6 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 - Refresh button with last-updated time and % complete; auto-refresh every 30 min.
 - DK optimizer: locks/excludes, per-player and global exposure, min unique, optional stacks/bring-back/salary floor, randomness, many lineups, CSV export.
 - Slate selector incl. Primetime (SNF–MNF); Import DK salaries (CSV) when DraftKings blocks downloads.
-- Lineup exposure sum vs set average, with sort.
 - Runs on the Owner's PC/Mac, reachable via Tailscale.
 
 ## Thursday build (approved 2026-12-08)

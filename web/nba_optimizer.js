@@ -103,7 +103,6 @@ function body(){
     slot_locks:Object.fromEntries(Object.entries(S.slot).filter(([k])=>S.lock.has(+k)))};
 }
 const post=url=>fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body())});
-const TIP="Sum of each player's exposure % across all generated lineups. Higher = this lineup shares more players with the rest of the set.";
 $("ngo").onclick=async()=>{
   if(!S.dg)return;
   $("nerr").textContent="";$("nstatus").textContent="Optimizing…";$("ngo").disabled=true;
@@ -121,24 +120,14 @@ $("ncsv").onclick=()=>{ // built from the lineups on screen, so the file always 
 };
 function show(j){
   $("nexpo").innerHTML=j.exposure.map(e=>`<tr><td class="l">${posBadge(e.position)} ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
-  S.lus=j.lineups;S.es=j.exposure_sum;
-  const s=S.es;
-  $("nesum").innerHTML=s?`<span title="${esc(TIP)}">Exposure sum — avg ${Math.round(s.avg)}% · min ${Math.round(s.min)}% · max ${Math.round(s.max)}%</span> <label style="margin-left:1em">Sort lineups by <select id="nlsort"><option value="proj">Projection</option><option value="exp_hi">Exposure sum high→low</option><option value="exp_lo">Exposure sum low→high</option></select></label>`:"";
-  if($("nlsort"))$("nlsort").onchange=cards;
+  S.lus=j.lineups;
   cards();
 }
 function cards(){
-  const avg=S.es?S.es.avg:0,m=$("nlsort")?$("nlsort").value:"proj";
-  const o=S.lus.map((lu,i)=>({lu,i}));
-  if(m==="exp_hi")o.sort((a,b)=>b.lu.exposure_sum-a.lu.exposure_sum||a.i-b.i);
-  else if(m==="exp_lo")o.sort((a,b)=>a.lu.exposure_sum-b.lu.exposure_sum||a.i-b.i);
-  $("ncards").innerHTML=o.map(({lu,i})=>{
-    const d=Math.round(lu.exposure_sum-avg),c=d>0?"#b45309":d<0?"#2563eb":"inherit";
-    const dt=d===0?"±0":(d>0?"+":"−")+Math.abs(d);
-    return `<div class="card"><div class="h"><span style="flex:none">#${i+1}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()} · <span title="${esc(TIP)}">Exp ${Math.round(lu.exposure_sum)}%</span> <span style="color:${c};opacity:.85;font-size:.9em" title="${esc(TIP)}">(${dt} vs avg)</span></span></div><table>`+
-    lu.players.map(p=>`<tr><td class="mut">${esc(p.slot)}</td><td class="l" title="${esc(p.name)}"><div class="nm"><span class="n">${esc(p.name)}</span>${injChip(p)}${startChip(p)}${lowMkt(p)}</div></td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>"}).join("");
+  $("ncards").innerHTML=S.lus.map((lu,i)=>`<div class="card"><div class="h"><span style="flex:none">#${i+1}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()}</span></div><table>`+
+    lu.players.map(p=>`<tr><td class="mut">${esc(p.slot)}</td><td class="l" title="${esc(p.name)}"><div class="nm"><span class="n">${esc(p.name)}</span>${injChip(p)}${startChip(p)}${lowMkt(p)}</div></td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>").join("");
 }
-function clearResults(){S.lus=[];S.es=null;$("ncards").innerHTML="";$("nesum").innerHTML="";$("nexpo").innerHTML="";$("ncsv").disabled=true;$("nstatus").textContent=""}
+function clearResults(){S.lus=[];$("ncards").innerHTML="";$("nexpo").innerHTML="";$("ncsv").disabled=true;$("nstatus").textContent=""}
 
 // ---- loading
 async function loadPool(){
