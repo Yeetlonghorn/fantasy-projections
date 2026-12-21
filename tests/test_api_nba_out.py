@@ -141,6 +141,7 @@ def test_out_starter_gets_zero_minutes_and_same_position_teammate_gains_more(cli
 
 def test_out_player_with_props_leaves_market_minutes_and_fill_players_absorb_them(client, nba, monkeypatch):
     from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "fill_fit", None)   # the fill before ADR 0031
     monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "points_fit", False)   # the fill before the points fit
     monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "starter_minutes")      # the capped fill before ADR 0023
     monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "fill_flag_factor")
@@ -165,6 +166,8 @@ def test_out_player_with_props_leaves_market_minutes_and_fill_players_absorb_the
 
 
 def test_sleeper_fallback_and_non_out_statuses_change_nothing(client, nba, monkeypatch):
+    from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "fill_fit", None)   # the fill before ADR 0031
     _, base, _ = _variant(client, nba, monkeypatch, "b.db", extra_roster=[X1])
     _, out, teams = _variant(client, nba, monkeypatch, "s.db", extra_roster=[X1], sleeper={"X1": "Out"})
     assert out["X1"]["minutes"] == 0 and out["X1"]["status"] == "OUT" and out["X1"]["status_source"] == "sleeper"
@@ -229,6 +232,7 @@ def test_doubtful_takes_minutes_away_like_out_and_old_settings_keep_his_minutes(
 
 def test_questionable_sit_chance_lowers_floor_but_not_dk_points_or_minutes(client, nba, monkeypatch):
     from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "fill_fit", None)   # the fill before ADR 0031
     _, base, _ = _variant(client, nba, monkeypatch, "b.db", extra_roster=[X1])
     _, ques, _ = _variant(client, nba, monkeypatch, "q.db", extra_roster=[X1], lineups=[("X1", "NYK", 1, "Ques")])
     b, q = base["X1"], ques["X1"]
@@ -282,6 +286,8 @@ N9 = ("N9", "Nyk Deep Two", "SF", "NYK", [(10, 3)] * 5)
 
 
 def test_a_rotowire_starter_without_props_fills_from_a_27_minute_baseline(client, nba, monkeypatch):
+    from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "fill_fit", None)   # the fill before ADR 0031
     # ADR 0023: spot starters average ~27 minutes whatever their recent minutes; a fill starter's baseline is at
     # least starter_minutes. N6 and N9 are the same player but for N6 starting.
     from fp import nba_db
@@ -298,6 +304,8 @@ def test_a_rotowire_starter_without_props_fills_from_a_27_minute_baseline(client
 
 
 def test_a_starter_with_no_minutes_at_all_joins_the_fill_at_the_baseline(client, nba, monkeypatch):
+    from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "fill_fit", None)   # the fill before ADR 0031
     # B9 has no history and no props: no projection unless he starts; starting, he joins the BOS fill.
     _seed(nba, lineups=[("B9", "BOS", 1, None)])
     _, rows, _ = _get(client)
@@ -308,6 +316,7 @@ def test_a_starter_with_no_minutes_at_all_joins_the_fill_at_the_baseline(client,
 
 def test_old_runs_have_no_starter_floor(client, nba, monkeypatch):
     from fp import nba_db
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "fill_fit", None)   # the fill before ADR 0031
     monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "points_fit", False)
     monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "starter_minutes")
     monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "fill_flag_factor")
