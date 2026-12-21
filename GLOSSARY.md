@@ -84,6 +84,10 @@ Once a game starts (NFL kickoff, NBA tip-off), its players' projections stop cha
 The 10th, 50th and 90th percentile of a player's simulated DK points: a bad night, a typical night, a great night. NBA: from the minutes-first simulation.
 _Avoid_: p10/p50/p90 on the page
 
+**Player range**:
+How far one player's minutes or stat usually lands from what is expected of him: his own past misses blended with his position's and everyone's, in proportions fitted on past seasons (ADR 0029). The price solver and the simulation use the same one, so at his market mean half of the simulated games land over a line priced 50/50 (NFL passing and receiving move a little afterwards, when a team's numbers are made to add up). Floor and Ceiling come out of it.
+_Avoid_: volatility, consistency rating
+
 **Minutes-first simulation** (NBA):
 Many simulated games per player: minutes are drawn first, then each stat given those minutes (so a short night lowers every stat together), with DK double-double/triple-double bonuses scored on each draw. Gives DK points (mean incl. expected bonus) and Floor/Median/Ceiling.
 
@@ -106,6 +110,13 @@ _Avoid_: 50/50 (its near twin: half the field wins a bit less than twice the fee
 
 **Rake**:
 DraftKings' fee taken from every contest; an edge must beat it to be +EV.
+
+**Cash %**:
+A lineup's simulated chance of finishing in a contest's paid places. For double-ups and 50/50s only.
+_Avoid_: win percentage, win rate (could mean finishing 1st)
+
+**Break-even**:
+The Cash % at which a contest's prizes exactly cover its entry fee: 50% for a double-up paying 2x, about 56% for a 50/50 paying 1.8x.
 
 **Exposure**:
 The share of the Owner's generated lineups that contain a player.

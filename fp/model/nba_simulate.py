@@ -12,7 +12,11 @@ r_cond > 1000. DK points per draw = linear scoring + double-double (+1.5, two of
 triple-double (+3 more, three of them) bonuses. Reported mean = exact linear mean + simulated mean bonus; p10 =
 Floor, p50 = Median, p90 = Ceiling. Limitation: when the minutes variance alone is already as large as the market
 spread (cv2 >= 1/r, roughly players under 27-30 minutes with MINUTES_SD 6) or for Poisson stats, the total spread
-is WIDER than the prop distribution (minutes variance sits on top of it). Seeded per player and game day, so reruns give identical numbers.
+is WIDER than the prop distribution (minutes variance sits on top of it).
+
+Player ranges (ADR 0029, setting `ranges`): simulate_player(ranges=...) replaces the minutes sd and, for the stats
+listed there, draws the stat given minutes with its own fitted variance (fp.model.ranges), the same one the price
+solver used. Stats not listed, and runs without the setting, work as above. Seeded per player and game day, so reruns give identical numbers.
 """
 from __future__ import annotations
 
@@ -23,6 +27,7 @@ import numpy as np
 
 from fp import nba_markets
 from fp.model import nba_props
+from fp.model import ranges as range_math
 from fp.model.simulate import summarize
 
 N_SIMS = 5000
@@ -67,18 +72,32 @@ def _draw(rng: np.random.Generator, stat: str, mean: float, scale: np.ndarray) -
     return out
 
 
+def _draw_range(rng: np.random.Generator, mean: float, scale: np.ndarray, factor: float, phi: float,
+                tau: float) -> np.ndarray:
+    if mean <= 0:
+        return np.zeros(len(scale))
+    mu = np.maximum(mean * scale, 1e-9)
+    r = range_math.nb_size(mu, factor, phi, tau)
+    return rng.negative_binomial(r, r / (r + mu)).astype(float)
+
+
 def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int, n: int = N_SIMS,
-                    play_chance: float = 1.0) -> dict:
+                    play_chance: float = 1.0, ranges: Optional[dict] = None) -> dict:
     """-> {mean, sd, p10, p50, p90, bonus, stat_sd {stat: sd}} for one player's stat means and projected minutes.
     play_chance < 1: that share of draws (after the playing draws, so they are unchanged) score 0; sd, p10, p50
-    and p90 come from the mix, while mean, bonus and stat_sd stay as if he plays."""
+    and p90 come from the mix, while mean, bonus and stat_sd stay as if he plays.
+    ranges: {"minutes_sd": x, "stats": {stat: (factor, phi, tau)}} (nba_ranges.PlayerRanges.for_player); None = the
+    old ranges."""
     rng = np.random.default_rng(seed)
     if minutes is None or minutes <= 0:
         scale = np.ones(n)
     else:
-        m = np.clip(rng.normal(minutes, MINUTES_SD, n), 0.0, MAX_MINUTES)
+        sd = MINUTES_SD if ranges is None else ranges["minutes_sd"]
+        m = np.clip(rng.normal(minutes, sd, n), 0.0, MAX_MINUTES)
         scale = m / m.mean()
-    draws = {s: _draw(rng, s, float(v), scale) for s, v in means.items() if s in nba_markets.DK_SCORING}
+    fitted = {} if ranges is None else ranges["stats"]
+    draws = {s: _draw_range(rng, float(v), scale, *fitted[s]) if s in fitted else _draw(rng, s, float(v), scale)
+             for s, v in means.items() if s in nba_markets.DK_SCORING}
     pts = np.zeros(n)
     for s, d in draws.items():
         pts += nba_markets.DK_SCORING[s] * d

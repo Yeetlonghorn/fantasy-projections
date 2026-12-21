@@ -450,6 +450,22 @@ DEFAULT_RATE_PARAMS: Dict[str, Dict[str, Any]] = {
     "blk": {"half_life": 46.0, "season_decay": 0.8, "shrinkage": 150.0},
     "tov": {"half_life": 34.0, "season_decay": 0.5, "shrinkage": 100.0},
 }
+# Player ranges (ADR 0029): how far minutes and stats spread, per player (fp.model.nba_ranges). Fitted on 2024-25 to
+#   2026-27 box scores by fp.model.nba_ranges_fit; a stat missing here (tov) did not beat its old range on the seasons
+#   left out and keeps it. k = how many games everyone's range counts against the player's own past (None = his own past
+#   adds nothing); season_decay = what each older season of it counts.
+DEFAULT_RANGES: Dict[str, Any] = {
+    "minutes": {"k": 20.0, "season_decay": 0.5, "miss_mean": 0.9151, "position": {"C": 0.916, "PF": 0.993, "PG": 0.96,
+        "SF": 1.052, "SG": 1.062}, "fill": [58.0429, -0.49576, -0.01128], "props": [49.57797, -0.25551, -0.01354]},
+    "stats": {
+        "pts": {"k": 80.0, "season_decay": 1.0, "miss_mean": 0.8758, "position": {}, "phi": 2.5421, "tau": 0.0},
+        "reb": {"k": 640.0, "season_decay": 0.5, "miss_mean": 0.9383, "position": {}, "phi": 1.0653, "tau": 0.00497},
+        "ast": {"k": 320.0, "season_decay": 0.5, "miss_mean": 0.9065, "position": {}, "phi": 1.0866, "tau": 0.00868},
+        "fg3m": {"k": None, "season_decay": 1.0, "miss_mean": 0.8397, "position": {}, "phi": 1.077, "tau": 0.0},
+        "stl": {"k": None, "season_decay": 1.0, "miss_mean": 0.9169, "position": {}, "phi": 1.0436, "tau": 0.0},
+        "blk": {"k": None, "season_decay": 1.0, "miss_mean": 0.8008, "position": {}, "phi": 1.0191, "tau": 0.07423},
+    },
+}
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "rate_params": DEFAULT_RATE_PARAMS,
     "recent_games": 5,
@@ -485,6 +501,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "fill_fit": {"memory_games": 2.11, "memory_decay": 1.85, "sim_all": 0.907, "sim_same": 0.442,
                  "prior_games": 0.24, "prior_starter": 18.1, "prior_bench": 5.23, "traded_share": 0.239,
                  "power": 0.804, "group_weight": 0.194, "injured": [-4.08, 0.245]},
+    # Player ranges (ADR 0029). A run's settings without this key (runs before 2026-12-21) keep the old fixed ranges.
+    "ranges": DEFAULT_RANGES,
 }
 
 

@@ -4,6 +4,9 @@ For each (player, market, book) we take the latest snapshot, de-vig it, and solv
 assumed distribution such that P(X > line) equals the fair over probability (pushes excluded on
 integer lines: we match P(X>line) / (P(X>line) + P(X<line))).
 
+NFL volume and yards means are then solved again from the same quotes under each player's fitted range
+(fp.model.nfl_ranges.resolve_market, ADR 0029); the choices below are the first solve, and stay for everything else.
+
 Distribution choices (documented assumptions):
   * TDs / INTs:            Poisson. anytime_td: lambda = -ln(1 - p).
   * defender sacks:        Poisson (def_sacks, an extra market used by fp.model.dst_sacks).
@@ -123,10 +126,24 @@ def book_weight(book: str) -> float:
     return BOOK_WEIGHTS.get((book or "").lower().replace(" ", "").replace("_", ""), 1.0)
 
 
+def combine_books(books: dict) -> dict:
+    """{book: mean} -> {"mean", "n_books", "books"}: outliers dropped, sharp books weighted."""
+    items = list(books.items())
+    if len(items) >= 3:
+        vals = sorted(m for _, m in items)
+        med = vals[len(vals) // 2]
+        kept = [(b, m) for b, m in items if med <= 0 or abs(m - med) / med <= 0.35]
+        items = kept or items
+    w = sum(book_weight(b) for b, _ in items)
+    mean = sum(book_weight(b) * m for b, m in items) / w
+    return {"mean": mean, "n_books": len(items), "books": dict(items)}
+
+
 def consensus_from_rows(rows, extra_markets=(), markets=None, solve=None) -> dict:
     """rows: iterables of dicts with player_id, market, book, fetched_at, line, over_price, under_price.
     markets / solve replace MARKETS / solve_mean (the NBA module passes its own).
-    Returns {(player_id, market): {'mean', 'n_books', 'books': {book: mean}}}."""
+    Returns {(player_id, market): {'mean', 'n_books', 'books': {book: mean},
+    'quotes': {book: (line, fair P(over))}}}; quotes let a stat's mean be solved again under another range."""
     allowed = MARKETS if markets is None else markets
     solve = solve or solve_mean
     latest: dict = {}
@@ -139,6 +156,7 @@ def consensus_from_rows(rows, extra_markets=(), markets=None, solve=None) -> dic
         elif r["fetched_at"] == latest[k][0]:
             latest[k][1].append(r)
     per_pm = defaultdict(dict)
+    quotes = defaultdict(dict)
     for (pid, market, book), (_, rs) in latest.items():
         best = None
         for r in rs:  # alt lines in the same snapshot: use the one priced closest to even
@@ -153,18 +171,8 @@ def consensus_from_rows(rows, extra_markets=(), markets=None, solve=None) -> dic
         m = solve(market, best[0], best[1])
         if m is not None and math.isfinite(m):
             per_pm[(pid, market)][book] = m
-    out = {}
-    for key, books in per_pm.items():
-        items = list(books.items())
-        if len(items) >= 3:
-            vals = sorted(m for _, m in items)
-            med = vals[len(vals) // 2]
-            kept = [(b, m) for b, m in items if med <= 0 or abs(m - med) / med <= 0.35]
-            items = kept or items
-        w = sum(book_weight(b) for b, _ in items)
-        mean = sum(book_weight(b) * m for b, m in items) / w
-        out[key] = {"mean": mean, "n_books": len(items), "books": dict(items)}
-    return out
+            quotes[(pid, market)][book] = best
+    return {key: dict(combine_books(books), quotes=quotes[key]) for key, books in per_pm.items()}
 
 
 def market_consensus(con: sqlite3.Connection, season: int, week: int) -> dict:
