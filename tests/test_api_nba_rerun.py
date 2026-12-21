@@ -460,7 +460,7 @@ def test_a_run_before_the_points_fit_reruns_with_the_old_points_scaling():
     assert nba_backtest._effective_settings(None, new, {})["points_fit"] is True
 
 
-def test_a_run_before_adr_0028_reruns_with_the_fill_it_had():
+def test_a_run_before_adr_0031_reruns_with_the_fill_it_had():
     from fp import nba_db
     from fp.model import nba_backtest as B
     old = json.dumps({"recent_games": 5, "points_fit": True, "starter_minutes": 27.0})
