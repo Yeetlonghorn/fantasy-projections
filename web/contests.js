@@ -1,12 +1,14 @@
-// Contests page: upload DK entry history + full contest results; profit/loss per sport (ADR 0026).
+// Contests page: upload DK entry history + full contest results; profit/loss for NFL and NBA together,
+// with filters and delete/restore (ADR 0026).
 (function () {
-  const SPORT = window.fpSport || "nfl";
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
   const money = v => v == null ? "" : (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const pl = v => v == null ? "" : `<span class="${v > 0 ? "pos-v" : v < 0 ? "neg-v" : ""}">${v > 0 ? "+" : ""}${money(v)}</span>`;
   const pct = v => v == null ? "" : (v * 100).toFixed(1) + "%";
   const say = (t, err) => { $("msg").textContent = t; $("msg").className = err ? "err" : "mut"; };
+  const plural = n => `${n} contest${n === 1 ? "" : "s"}`;
+  const post = (url, ids) => api(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ids})});
 
   async function api(url, opt) {
     const r = await fetch(url, opt);
@@ -43,11 +45,12 @@
     const done = [];
     for (const f of files) {
       say(`Uploading ${f.name}...`);
-      const q = new URLSearchParams({file_name: f.name, sport: SPORT});
+      const q = new URLSearchParams({file_name: f.name});
+      if (["nfl", "nba"].includes($("fsport").value)) q.set("sport", $("fsport").value);  // only used when the file doesn't show its sport
       if ($("ckey").value.trim() && files.length === 1) q.set("contest_key", $("ckey").value.trim());
       try {
         const j = await api("/api/contests/results?" + q, {method: "POST", headers: {"Content-Type": "text/csv"}, body: await f.text()});
-        done.push(`${j.sport.toUpperCase()} contest ${j.contest_key}: ${j.entries.toLocaleString()} entries, ${j.mine} yours${j.replaced ? " (replaced earlier upload)" : ""}`);
+        done.push(`${j.sport.toUpperCase()} contest ${j.contest_key}: ${j.entries.toLocaleString()} entries, ${j.mine} yours${j.replaced ? " (replaced earlier upload)" : ""}${j.deleted ? " (you deleted this contest; restore it below to see it)" : ""}`);
       } catch (e) { done.push(`${f.name}: ${e.message}`); say(done.join(" · "), true); $("resfile").value = ""; load(); return; }
     }
     say("Saved. " + done.join(" · "));
@@ -58,7 +61,7 @@
   // ---------------------------------------------------------------- chart: cumulative profit
   function chart(series) {
     if (series.length < 2) return "";
-    return `<div class="panel" id="chart"><h2>Profit over time (${SPORT.toUpperCase()}, running total by contest)</h2><svg id="cs"></svg><div id="tip" hidden></div></div>`;
+    return `<div class="panel" id="chart"><h2>Profit over time (running total by contest)</h2><svg id="cs"></svg><div id="tip" hidden></div></div>`;
   }
   function drawChart(series) {
     const svg = $("cs");
@@ -104,38 +107,119 @@
       "</tbody></table>";
   }
 
+  // ---------------------------------------------------------------- filters
+  const FILTERS = {fsport: "sport", ftype: "game_type", ffrom: "date_from", fto: "date_to", fres: "has_results", fq: "search"};
+  const filtered = () => Object.keys(FILTERS).some(id => id !== "fsport" && $(id).value.trim());
+  let typing;
+  Object.keys(FILTERS).forEach(id => {
+    if (id === "fq") $(id).oninput = () => { clearTimeout(typing); typing = setTimeout(load, 250); };
+    else $(id).onchange = () => load();
+  });
+  $("fclear").onclick = () => { Object.keys(FILTERS).forEach(id => { $(id).value = id === "fsport" ? "nfl,nba" : ""; }); load(); };
+  function fillOptions(s) {
+    const set = (id, opts) => {
+      const cur = $(id).value;
+      if (cur && !opts.some(o => o[0] === cur)) opts.push([cur, cur]);  // keep the chosen filter even when nothing is left in it
+      $(id).innerHTML = opts.map(o => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join("");
+      $(id).value = cur;
+    };
+    const more = Object.keys(s.all_sports).filter(k => k !== "nfl" && k !== "nba");
+    set("fsport", [["nfl,nba", "NFL + NBA"], ["nfl", "NFL"], ["nba", "NBA"], ...more.map(k => [k, k.toUpperCase()]),
+      ...(more.length ? [["all", "All sports"]] : [])]);
+    set("ftype", [["", "All types"], ...s.game_types.map(t => [t, t])]);
+  }
+
+  // ---------------------------------------------------------------- delete / restore
+  async function remove(ids) {
+    try {
+      const j = await post("/api/contests/delete", ids);
+      await load();
+      say(`Deleted ${plural(j.deleted)}. `);
+      const b = document.createElement("button");
+      b.id = "undo"; b.textContent = "Undo";
+      b.onclick = () => bring(ids);
+      $("msg").append(b);
+    } catch (e) { say(e.message, true); }
+  }
+  async function bring(ids) {
+    try {
+      const j = await post("/api/contests/restore", ids);
+      await load();
+      say(`Restored ${plural(j.restored)}.`);
+    } catch (e) { say(e.message, true); }
+  }
+  const box = c => `<td><input type="checkbox" class="pick" value="${esc(c.id)}" aria-label="Select contest"></td>`;
+  const boxHead = `<th><input type="checkbox" class="pickall" aria-label="Select all contests in this list"></th>`;
+  function wirePicks() {
+    const picks = [...document.querySelectorAll(".pick")], btn = $("delsel");
+    if (!btn) return;
+    const upd = () => {
+      const n = picks.filter(p => p.checked).length;
+      btn.disabled = !n;
+      btn.textContent = n ? `Delete ${plural(n)}` : "Delete selected";
+      document.querySelectorAll(".pickall").forEach(a => {
+        const mine = [...a.closest("table").querySelectorAll(".pick")], k = mine.filter(p => p.checked).length;
+        a.checked = k === mine.length; a.indeterminate = k > 0 && k < mine.length;
+      });
+    };
+    picks.forEach(p => p.onchange = upd);
+    document.querySelectorAll(".pick").forEach(p => p.closest("td").onclick = ev => ev.stopPropagation());  // ticking a row must not open it
+    document.querySelectorAll(".pickall").forEach(a => a.onchange = () => {
+      a.closest("table").querySelectorAll(".pick").forEach(p => { p.checked = a.checked; }); upd();
+    });
+    btn.onclick = () => { btn.disabled = true; remove(picks.filter(p => p.checked).map(p => p.value)); };
+  }
+
+  let loads = 0, showDeleted = false;
   async function load() {
+    const q = new URLSearchParams(), me = ++loads;
+    Object.entries(FILTERS).forEach(([id, k]) => { const v = $(id).value.trim(); if (v) q.set(k, v); });
     let s;
-    try { s = await api(`/api/contests?sport=${SPORT}`); } catch (e) { say(e.message, true); return; }
+    try { s = await api("/api/contests?" + q); } catch (e) { say(e.message, true); return; }
+    if (me !== loads) return;  // a newer filter choice is already on its way
     if (document.activeElement !== $("user")) $("user").value = s.username || "";
-    const t = s.totals, SP = SPORT.toUpperCase();
+    fillOptions(s);
+    const t = s.totals, sport = $("fsport").value;
     let h = "";
     if (!t.entries && !s.results_only.length) {
-      h = `<p class="msg">No ${SP} contests saved yet. Upload your entry history to see profit/loss.</p>`;
+      h = Object.keys(s.all_sports).length || filtered() ? `<p class="msg">No contests match these filters.</p>`
+        : `<p class="msg">No contests ${s.deleted.length ? "left" : "saved yet"}. Upload your entry history to see profit/loss.</p>`;
     } else {
-      const others = Object.entries(s.all_sports).filter(([k]) => k !== SPORT)
-        .map(([k, v]) => `${k.toUpperCase()} ${pl(v.profit)} on ${v.entries} entries`).join(" · ");
-      h += `<div class="tiles">${tile(`${SP} profit`, pl(t.profit))}${tile("ROI", pct(t.roi))}${tile("Entry fees", money(t.fees))}` +
+      const shown = sport === "all" ? null : sport.split(",");
+      const others = shown && !filtered() ? Object.entries(s.all_sports).filter(([k]) => !shown.includes(k))
+        .map(([k, v]) => `${esc(k.toUpperCase())} ${pl(v.profit)} on ${v.entries} entries`).join(" · ") : "";
+      h += `<div class="tiles">${tile(filtered() ? "Profit (filtered)" : "Profit", pl(t.profit))}${tile("ROI", pct(t.roi))}${tile("Entry fees", money(t.fees))}` +
         `${tile("Won (incl. tickets)", money(t.winnings))}${tile("Contests / entries", `${t.contests} / ${t.entries}`)}${tile("Entries that cashed", pct(t.cash_rate))}</div>`;
       if (t.tickets) h += `<p class="mut small">Won includes ${money(t.tickets)} in tickets.</p>`;
-      if (others) h += `<p class="mut">Other sports: ${others}</p>`;
+      if (others) h += `<p class="mut">Not shown: ${others}</p>`;
       h += chart(s.series);
-      h += `<div class="grid2">${group("By contest type", s.by_game_type)}${group("By month", s.by_month)}</div>`;
+      h += `<div class="grid2">${group("By sport", s.by_sport.map(r => ({...r, key: r.key.toUpperCase()})))}${group("By contest type", s.by_game_type)}${group("By month", s.by_month)}</div>`;
+      h += `<div class="acts"><h3>Contests (click one with results for your lineups and the field)</h3><button id="delsel" disabled>Delete selected</button></div>`;
       if (t.entries) {
-        h += `<h3>Contests (click one with results for your lineups and the field)</h3><table id="list"><thead><tr><th class="l">Date</th><th class="l">Contest</th><th class="l">Type</th><th>Field</th><th>Your entries</th><th>Best place</th><th>Fees</th><th>Won</th><th>Profit</th><th class="l">Full results</th></tr></thead><tbody>` +
-          s.contests.map(c => `<tr class="${c.has_results ? "clk" : ""}" data-k="${esc(c.contest_key || "")}"><td class="l">${esc((c.date || "").slice(0, 16))}</td><td class="l">${esc(c.name)}</td><td class="l">${esc(c.game_type)}</td><td>${c.field ? c.field.toLocaleString() : ""}</td><td>${c.entries}</td><td>${c.best_place || ""}</td><td>${money(c.fees)}</td><td>${money(c.winnings)}</td><td>${pl(c.profit)}</td><td class="l">${c.has_results ? '<span class="ok">saved</span>' : '<span class="mut">not uploaded</span>'}</td></tr>`).join("") +
+        h += `<table id="list"><thead><tr>${boxHead}<th class="l">Date</th><th class="l">Sport</th><th class="l">Contest</th><th class="l">Type</th><th>Field</th><th>Your entries</th><th>Best place</th><th>Fees</th><th>Won</th><th>Profit</th><th class="l">Full results</th></tr></thead><tbody>` +
+          s.contests.map(c => `<tr class="${c.has_results ? "clk" : ""}" data-k="${esc(c.contest_key || "")}">${box(c)}<td class="l">${esc((c.date || "").slice(0, 16))}</td><td class="l">${esc(c.sport.toUpperCase())}</td><td class="l">${esc(c.name)}</td><td class="l">${esc(c.game_type)}</td><td>${c.field ? c.field.toLocaleString() : ""}</td><td>${c.entries}</td><td>${c.best_place || ""}</td><td>${money(c.fees)}</td><td>${money(c.winnings)}</td><td>${pl(c.profit)}</td><td class="l">${c.has_results ? '<span class="ok">saved</span>' : '<span class="mut">not uploaded</span>'}</td></tr>`).join("") +
           "</tbody></table>";
       }
       if (s.results_only.length) {
-        h += `<h3>Full results saved, but not in your entry history yet (no profit/loss until you upload the history)</h3><table id="list2"><thead><tr><th class="l">Contest ID</th><th class="l">File</th><th>Field</th><th>Your entries</th><th>Best place</th></tr></thead><tbody>` +
-          s.results_only.map(c => `<tr class="clk" data-k="${esc(c.contest_key)}"><td class="l">${esc(c.contest_key)}</td><td class="l">${esc(c.file_name)}</td><td>${(c.field || 0).toLocaleString()}</td><td>${c.mine}</td><td>${c.best_place || ""}</td></tr>`).join("") +
+        h += `<h3>Full results saved, but not in your entry history yet (no profit/loss until you upload the history)</h3><table id="list2"><thead><tr>${boxHead}<th class="l">Contest ID</th><th class="l">Sport</th><th class="l">File</th><th>Field</th><th>Your entries</th><th>Best place</th></tr></thead><tbody>` +
+          s.results_only.map(c => `<tr class="clk" data-k="${esc(c.contest_key)}">${box(c)}<td class="l">${esc(c.contest_key)}</td><td class="l">${esc(c.sport.toUpperCase())}</td><td class="l">${esc(c.file_name)}</td><td>${(c.field || 0).toLocaleString()}</td><td>${c.mine}</td><td>${c.best_place || ""}</td></tr>`).join("") +
           "</tbody></table>";
       }
+    }
+    if (s.deleted.length) {
+      const sum = s.deleted.reduce((a, d) => a + (d.profit || 0), 0);
+      h += `<details id="gone" ${showDeleted ? "open" : ""}><summary class="mut">${plural(s.deleted.length)} deleted, not counted above (${pl(sum)})</summary>` +
+        `<table><thead><tr><th class="l">Date</th><th class="l">Sport</th><th class="l">Contest</th><th>Your entries</th><th>Profit</th><th></th></tr></thead><tbody>` +
+        s.deleted.map(d => `<tr><td class="l">${esc((d.date || "").slice(0, 16))}</td><td class="l">${esc((d.sport || "").toUpperCase())}</td><td class="l">${esc(d.name || d.id)}</td><td>${d.entries}</td><td>${pl(d.profit)}</td><td><button class="back" data-id="${esc(d.id)}">Restore</button></td></tr>`).join("") +
+        "</tbody></table></details>";
     }
     $("body").innerHTML = h;
     lastSeries = s.series;
     drawChart(s.series);
     document.querySelectorAll("#list tr.clk, #list2 tr.clk").forEach(tr => tr.onclick = () => toggle(tr));
+    wirePicks();
+    if ($("gone")) $("gone").ontoggle = () => { showDeleted = $("gone").open; };
+    document.querySelectorAll(".back").forEach(b => b.onclick = () => bring([b.dataset.id]));
   }
 
   async function toggle(tr) {

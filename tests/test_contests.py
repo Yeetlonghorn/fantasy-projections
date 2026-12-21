@@ -75,7 +75,7 @@ def test_history_wrong_file(con):
 
 def test_summary_pl(con, tmp_path):
     contests.import_history(con, HISTORY, raw_dir=tmp_path)
-    s = contests.summary(con, "nba")
+    s = contests.summary(con, ["nba"])
     t = s["totals"]
     assert (t["entries"], t["contests"], t["fees"], t["winnings"], t["profit"]) == (3, 2, 11.0, 15.0, 4.0)
     assert t["roi"] == round(4 / 11, 4) and t["cashed"] == 2
@@ -84,7 +84,7 @@ def test_summary_pl(con, tmp_path):
     assert (c2["entries"], c2["fees"], c2["winnings"], c2["profit"], c2["best_place"]) == (2, 6.0, 5.0, -1.0, 1500)
     assert [p["profit"] for p in s["series"]] == [5.0, 4.0]
     assert [m["key"] for m in s["by_month"]] == ["2026-12"]
-    nfl = contests.summary(con, "nfl")["totals"]
+    nfl = contests.summary(con, ["nfl"])["totals"]
     assert (nfl["fees"], nfl["winnings"], nfl["tickets"], nfl["profit"]) == (21.0, 2.0, 2.0, -19.0)
     assert set(s["all_sports"]) == {"nba", "nfl"}
 
@@ -93,11 +93,12 @@ def test_import_results_and_detail(con, tmp_path):
     contests.import_history(con, HISTORY, raw_dir=tmp_path)
     contests.set_username(con, "owner guy")
     r = contests.import_results(con, NBA_RESULTS, file_name="contest-standings-222222.csv", raw_dir=tmp_path)
-    assert r == {"contest_key": "222222", "sport": "nba", "entries": 4, "players": 3, "mine": 2, "replaced": False}
+    assert r == {"contest_key": "222222", "sport": "nba", "entries": 4, "players": 3, "mine": 2, "replaced": False,
+                 "deleted": False}
     assert (tmp_path / "contest-standings-222222.csv").exists()
     r = contests.import_results(con, NBA_RESULTS, file_name="contest-standings-222222.csv", raw_dir=tmp_path)
     assert r["replaced"] and con.execute("SELECT COUNT(*) FROM dk_contest_standings").fetchone()[0] == 4
-    assert contests.summary(con, "nba")["contests"][0]["has_results"] is True
+    assert contests.summary(con, ["nba"])["contests"][0]["has_results"] is True
     d = contests.contest(con, "222222")
     assert d["winning_score"] == 330.5 and d["field"] == 4 and d["min_cash_score"] is None   # 2300 places paid > 4 entries in the file
     assert [m["entry_key"] for m in d["mine"]] == ["9003", "9002"]
@@ -119,7 +120,7 @@ def test_results_without_key_or_history(con, tmp_path):
         contests.import_results(con, NFL_RESULTS, file_name="x.csv", raw_dir=tmp_path)
     r = contests.import_results(con, NFL_RESULTS, file_name="x.csv", contest_key="555555", raw_dir=tmp_path)
     assert r["sport"] == "nfl" and r["mine"] == 0
-    s = contests.summary(con, "nfl")
+    s = contests.summary(con, ["nfl"])
     assert s["totals"]["entries"] == 0 and s["results_only"][0]["contest_key"] == "555555"
     assert contests.contest(con, "555555")["mine"] == []
 
@@ -128,6 +129,53 @@ def test_min_cash_score(con, tmp_path):
     contests.import_history(con, HISTORY.replace(",2300\n", ",2\n"), raw_dir=tmp_path)
     contests.import_results(con, NBA_RESULTS, file_name="contest-standings-222222.csv", raw_dir=tmp_path)
     assert contests.contest(con, "222222")["min_cash_score"] == 280
+
+
+def test_summary_combined_and_filters(con, tmp_path):
+    contests.import_history(con, HISTORY + "GOLF,Classic,9006,PGA $1,666666,2026-12-09 07:00:00,5,1,$0.00,$0.00,9,"
+                            "$1.00,$9.00,2\n", raw_dir=tmp_path)
+    contests.import_results(con, NBA_RESULTS, file_name="contest-standings-222222.csv", raw_dir=tmp_path)
+    contests.import_results(con, NFL_RESULTS, file_name="contest-standings-555555.csv", raw_dir=tmp_path)
+
+    def ids(**kw):
+        return [c["id"] for c in contests.summary(con, kw.pop("sports", ["nfl", "nba"]), **kw)["contests"]]
+
+    s = contests.summary(con, ["nfl", "nba"])
+    assert (s["totals"]["entries"], s["totals"]["profit"]) == (5, -15.0)     # NBA +4, NFL -19
+    assert [(g["key"], g["profit"]) for g in s["by_sport"]] == [("nba", 4.0), ("nfl", -19.0)]
+    assert s["series"][-1]["profit"] == -15.0
+    assert s["game_types"] == ["Classic", "Showdown Captain Mode"] and set(s["all_sports"]) == {"golf", "nba", "nfl"}
+    assert ids(sports=None)[0] == "666666"
+    assert ids(game_type="Showdown Captain Mode") == ["444444"]
+    assert ids(date_from="2026-12-02", date_to="2026-12-07") == ["333333", "222222"]   # both days included
+    assert ids(search="MILLY") == ["333333"] and ids(search="1111") == ["111111"]
+    assert ids(has_results=True) == ["222222"] and "222222" not in ids(has_results=False)
+    f = contests.summary(con, ["nfl", "nba"], search="shootaround")
+    assert f["totals"]["profit"] == -1.0 and f["series"] == [{"date": "2026-12-02", "profit": -1.0}]
+
+    def orphans(**kw):
+        return [c["id"] for c in contests.summary(con, ["nfl", "nba"], **kw)["results_only"]]
+    assert orphans() == orphans(search="5555") == orphans(has_results=True) == ["555555"]
+    assert orphans(game_type="Classic") == orphans(date_from="2026-01-01") == orphans(has_results=False) == []
+
+
+def test_delete_and_restore(con, tmp_path):
+    no_key = "NFL,Classic,9007,NFL no key,,2026-12-07 13:00:00,1,1,$0.00,$0.00,9,$7.00,$9.00,2\n"
+    contests.import_history(con, HISTORY + no_key, raw_dir=tmp_path)
+    contests.import_results(con, NFL_RESULTS, file_name="contest-standings-555555.csv", raw_dir=tmp_path)
+    assert contests.delete(con, ["333333", "9007", "555555", "nope"]) == 3
+    assert contests.delete(con, ["333333"]) == 0
+    contests.import_history(con, HISTORY + no_key, raw_dir=tmp_path)          # uploading again doesn't bring it back
+    assert contests.import_results(con, NFL_RESULTS, file_name="contest-standings-555555.csv",
+                                   raw_dir=tmp_path)["deleted"] is True
+    s = contests.summary(con, ["nfl"])
+    assert [c["id"] for c in s["contests"]] == ["444444"] and s["results_only"] == []
+    assert s["totals"]["profit"] == 1.0 and s["all_sports"]["nfl"]["profit"] == 1.0
+    gone = {d["id"]: (d["sport"], d["entries"], d["profit"]) for d in contests.summary(con, ["nba"])["deleted"]}
+    assert gone == {"333333": ("nfl", 1, -20.0), "9007": ("nfl", 1, -7.0), "555555": ("nfl", 0, None)}
+    assert contests.restore(con, ["333333", "9007", "555555", "111111"]) == 3
+    s = contests.summary(con, ["nfl"])
+    assert s["totals"]["profit"] == -26.0 and s["deleted"] == [] and len(s["results_only"]) == 1
 
 
 def test_detect_sport():
@@ -153,6 +201,12 @@ def test_api_flow(client):
     assert r.status_code == 200 and r.json()["mine"] == 2
     s = client.get("/api/contests", params={"sport": "nba"}).json()
     assert s["totals"]["profit"] == 4.0 and s["username"] == "Owner Guy"
+    s = client.get("/api/contests").json()                                    # NFL and NBA together
+    assert s["totals"]["profit"] == -15.0
+    assert client.get("/api/contests", params={"sport": "all", "has_results": "true"}).json()["totals"]["entries"] == 2
+    assert client.post("/api/contests/delete", json={"ids": ["333333"]}).json() == {"deleted": 1}
+    assert client.get("/api/contests").json()["totals"]["profit"] == 5.0
+    assert client.post("/api/contests/restore", json={"ids": ["333333"]}).json() == {"restored": 1}
     assert client.get("/api/contests/222222").json()["mine"][0]["rank"] == 2
     assert client.get("/api/contests/999").status_code == 404
     bad = client.post("/api/contests/history", content="a,b\n1,2\n", headers=h)
