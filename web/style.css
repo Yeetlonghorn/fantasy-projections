@@ -92,3 +92,45 @@ header #nbaslate{max-width:250px}header #nbaimp{white-space:nowrap;padding:4px 8
 .pos.PG{background:#e5647a}.pos.SG{background:#e8a24a}.pos.SF{background:#3fbf8f}.pos.PF{background:#4ea1ff}.pos.C{background:#9a8ae0}
 .tipd{font-size:11px;margin-left:6px;cursor:help}
 /* NBA late swap */
+
+/* Phones and narrow windows: html.mobile is set by web/mobile.js */
+.taptip{position:fixed;z-index:50;max-width:min(320px,calc(100vw - 16px));background:var(--panel2);color:var(--fg);border:1px solid var(--acc);border-radius:6px;padding:6px 9px;font-size:13px;line-height:1.35;white-space:pre-line;box-shadow:0 4px 14px rgba(0,0,0,.5)}
+html.mobile body{font-size:14px;-webkit-text-size-adjust:100%}
+html.mobile header{position:static;padding:8px 10px;gap:8px 10px}
+html.mobile header h1{font-size:14px}
+html.mobile header .sp{display:none}
+html.mobile header .refresh{flex-wrap:wrap;margin-right:0}
+html.mobile header label{display:flex;align-items:center;gap:6px}
+html.mobile header select{max-width:calc(100vw - 90px)}
+html.mobile main{padding:10px}
+html.mobile .notice{margin:10px}
+/* 16px stops iPhone zooming in when a box is tapped; bigger tap targets */
+html.mobile select,html.mobile input{font-size:16px}
+html.mobile button{padding:7px 10px}
+html.mobile .tabs button,html.mobile .pills button{padding:6px 12px}
+html.mobile .tg{padding:4px 9px;font-size:12px}
+html.mobile #q,html.mobile #nq,html.mobile #nbaq{flex:1 1 140px;min-width:0;width:auto}
+/* the header no longer sticks, so table headers stick to the top of their own scroll box */
+html.mobile th{top:0}
+html.mobile .tw{overflow:auto;max-height:85vh;border:1px solid var(--line);border-radius:6px}
+html.mobile .nbaplayers{margin:8px 0;overflow:auto;max-height:85vh}
+html.mobile .nbaplayers th{position:sticky;top:0;z-index:2;background:var(--panel)}
+/* player name stays in view while the stats scroll sideways */
+html.mobile .tw td:nth-child(2),html.mobile .tw th:nth-child(2),
+html.mobile #nbaptable td:first-child,html.mobile #nbaptable th:first-child,
+html.mobile .scroll #tbody td:first-child,html.mobile .scroll #thead th:first-child,
+html.mobile .scroll #ntbody td:first-child,html.mobile .scroll #nthead th:first-child{position:sticky;left:0;z-index:1;background:var(--bg);box-shadow:1px 0 0 var(--line)}
+html.mobile .tw th:nth-child(2),html.mobile #nbaptable th:first-child,html.mobile .scroll #thead th:first-child,html.mobile .scroll #nthead th:first-child{z-index:3;background:var(--panel)}
+html.mobile .panel .scroll #tbody td:first-child,html.mobile .panel .scroll #ntbody td:first-child{background:var(--panel)}
+html.mobile tbody tr:hover{background:none}
+/* optimizer: one column, pool first, then settings, exposure, lineups */
+html.mobile .grid{grid-template-columns:minmax(0,1fr);gap:10px}
+html.mobile .scroll{max-height:65vh}
+html.mobile .settings{grid-template-columns:1fr 1fr}
+html.mobile .cards{grid-template-columns:minmax(0,1fr)}
+/* backtest and contests tables scroll sideways inside the page */
+html.mobile #root table,html.mobile #body table{display:block;overflow-x:auto}
+html.mobile .bcards{grid-template-columns:minmax(0,1fr)}
+html.mobile .explain{max-width:none}
+html.mobile .bar label{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%}
+html.mobile .bar label select{min-width:0;flex:1;max-width:100%}
