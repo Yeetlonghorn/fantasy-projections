@@ -23,8 +23,8 @@ from scipy import special
 
 from fp import nba_db
 from fp.model import nba_rates, props, ranges
+from fp.model.nba_simulate import MAX_MINUTES
 
-MAX_MINUTES = 48.0
 MIN_SD = 2.0
 RECENT_HALF_LIFE = 3.0      # games; the recent-minutes average the minutes misses are measured against
 RECENT_SEASON_DECAY = 0.3
@@ -113,18 +113,6 @@ class History:
         return np.where(ok, z, 0.0), ok
 
 
-def _part_factors(hist: History, z, ok, part: Dict[str, Any], season: int):
-    """Factor per player of the history from one part's settings (k, season_decay, miss_mean, position)."""
-    pos = part.get("position") or {}
-    ref = np.array([float(pos.get(p, 1.0)) for p in hist.position])
-    if part.get("k") is None:
-        return ref
-    v = np.stack([np.minimum(z, ranges.MISS_CAP) / part["miss_mean"] * ok, ok.astype(float)], axis=1)
-    _, sums, last = ranges.past_sums(hist.player, hist.season, v, part["season_decay"])
-    sums = sums * (float(part["season_decay"]) ** np.maximum(season - last, 0))[:, None]
-    return ranges.blend_factor(sums[:, 0], sums[:, 1], part["k"], ref)
-
-
 class PlayerRanges:
     """The ranges of one game day: factors per player, draws' ingredients and the price solver."""
 
@@ -143,7 +131,7 @@ class PlayerRanges:
                 z, ok = hist.minutes_misses(part["fill"])
             else:
                 z, ok = hist.stat_misses(nba_db.STATS.index(name), part["phi"], part["tau"])
-            self._factors[name] = _part_factors(hist, z, ok, part, season) if len(hist.player) else np.zeros(0)
+            self._factors[name] = ranges.player_factors(hist.player, hist.season, z, ok, part, hist.position, season)
 
     def factor(self, player_id: str, part: str) -> float:
         i = self._ix.get(player_id)

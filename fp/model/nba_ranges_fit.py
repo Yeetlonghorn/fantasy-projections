@@ -21,45 +21,25 @@ import argparse
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 import numpy as np
-from scipy import optimize, special
+from scipy import special
 
 from fp import nba_db
-from fp.model import nba_props, nba_ranges, nba_rates, ranges
+from fp.model import nba_props, nba_ranges, ranges
+from fp.model.nba_simulate import MINUTES_SD as OLD_MINUTES_SD
+from fp.model.ranges_fit import clustered_se, fit_blend, fit_count_shape, surrounding_average
 
 EVAL_SEASONS = (2025, 2026, 2027)
-KS = (5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 320.0, 640.0, None)
-DECAYS = (1.0, 0.5)
 MIN_PROJECTED = 10.0       # judged on players expected to play at least this much
 CENTRED = 5
-OLD_MINUTES_SD = 6.0
 STATS = list(nba_db.STATS)
 
 
-def clustered_se(diff, player) -> float:
-    n = len(diff)
-    s = np.bincount(player, diff)
-    k = np.bincount(player, minlength=len(s))
-    return float(np.sqrt(((s - diff.mean() * k) ** 2).sum()) / n)
-
-
-def centred_minutes(hist, h: int = CENTRED):
-    """Mean minutes of the player's h games either side this season (NaN with fewer than 2h - 3 of them)."""
-    so = np.argsort(hist.player, kind="stable")
-    p, s, x = hist.player[so], hist.season[so], hist.minutes[so]
-    n = len(p)
-    num, den = np.zeros(n), np.zeros(n)
-    for k in [d for d in range(-h, h + 1) if d]:
-        j = np.arange(n) + k
-        jj = np.clip(j, 0, n - 1)
-        ok = (j >= 0) & (j < n) & (p[jj] == p) & (s[jj] == s)
-        num += np.where(ok, x[jj], 0.0)
-        den += ok
-    out = np.full(n, np.nan)
-    out[so] = np.where(den >= 2 * h - 3, num / np.maximum(den, 1), np.nan)
-    return out
+def around(hist):
+    """Average minutes of the player's surrounding games: the stand-in for a role the books know."""
+    return surrounding_average(hist.player, hist.season, hist.minutes, CENTRED, 2 * CENTRED - 3)
 
 
 def minutes_loglik(actual, expected, sd):
@@ -74,45 +54,24 @@ def _curve(expected, sq):
     return [float(v) for v in np.linalg.lstsq(x, sq, rcond=None)[0]]
 
 
-def _choose(hist, z, ok, train, loglik) -> Dict[str, Any]:
-    """The k / season_decay / position factors with the best log likelihood on the training rows."""
-    cap = np.minimum(z, ranges.MISS_CAP)
-    mean = float(cap[train].mean())
-    v = np.stack([cap / mean * ok, ok.astype(float)], axis=1)
-    where = np.array([p or "" for p in hist.position])[hist.player]
-    position = {}
-    for q in sorted(set(where) - {""}):
-        m = train & (where == q)
-        if m.sum() >= 300:
-            position[q] = round(float(z[m].mean()), 3)
-    pos_ref = np.array([position.get(q, 1.0) for q in where])
-    best = None
-    for dec in DECAYS:
-        before, _, _ = ranges.past_sums(hist.player, hist.season, v, dec)
-        for use_pos in (False, True):
-            for k in KS:
-                if k is None and dec != DECAYS[0]:
-                    continue
-                f = ranges.blend_factor(before[:, 0], before[:, 1], k, pos_ref if use_pos else np.ones(len(z)))
-                ll = float(loglik(f, train).mean())
-                if best is None or ll > best[0] + 1e-9:
-                    best = (ll, {"k": k, "season_decay": dec, "miss_mean": round(mean, 4),
-                                 "position": position if use_pos else {}}, f)
-    return best[1], best[2]
+def _blend(hist, miss, counts, train, loglik):
+    where = np.array([p or "" for p in hist.position], dtype=object)[hist.player]
+    return fit_blend(hist.player, hist.season, where, miss, counts, train, loglik,
+                     sorted(set(where) - {""}), relative=False)
 
 
 def fit_minutes(hist, train_season):
     ok = (hist.recent_w > nba_ranges.MIN_RECENT_GAMES) & (hist.behind >= nba_ranges.MIN_HISTORY)
     tr = ok & train_season
     fill = _curve(hist.recent[tr], (hist.minutes[tr] - hist.recent[tr]) ** 2)
-    c = centred_minutes(hist)
+    c = around(hist)
     trc = tr & np.isfinite(c)
     centred = _curve(c[trc], (hist.minutes[trc] - c[trc]) ** 2)
     z, ok = hist.minutes_misses(fill)
 
     def ll(f, m):
         return minutes_loglik(hist.minutes[m], hist.recent[m], nba_ranges.minutes_sd(fill, hist.recent[m], f[m]))
-    part, factor = _choose(hist, z, ok, tr, ll)
+    part, factor = _blend(hist, z, ok, tr, ll)
     return dict(part, fill=[round(x, 5) for x in fill], props=[round(x, 5) for x in centred]), factor
 
 
@@ -121,17 +80,12 @@ def fit_stat(hist, j, train_season):
     y = hist.stats[:, j]
     _z, ok = hist.stat_misses(j, 1.0, 0.0)
     tr = ok & train_season
-
-    def neg(t):
-        r = ranges.nb_size(mu[tr], 1.0, 1.0 + np.exp(t[0]), np.exp(t[1]))
-        return -float(ranges.nb_logpmf(y[tr], mu[tr], r).mean())
-    o = optimize.minimize(neg, [-1.0, -4.0], method="Nelder-Mead", options={"xatol": 0.02, "fatol": 1e-6})
-    phi, tau = round(float(1.0 + np.exp(o.x[0])), 4), round(float(np.exp(o.x[1])), 5)
+    phi, tau = fit_count_shape(y[tr], mu[tr])
     z, ok = hist.stat_misses(j, phi, tau)
 
     def ll(f, m):
         return ranges.nb_logpmf(y[m], mu[m], ranges.nb_size(mu[m], f[m], phi, tau))
-    part, factor = _choose(hist, z, ok, tr, ll)
+    part, factor = _blend(hist, z, ok, tr, ll)
     return dict(part, phi=phi, tau=tau), factor
 
 
@@ -162,14 +116,15 @@ def new_stat_loglik(y, mean, expected, sd, factor, phi, tau):
     return _mix(ranges.nb_logpmf(y[:, None], mu, ranges.nb_size(mu, factor[:, None], phi, tau)))
 
 
-def fit(con, settings: Optional[Dict[str, Any]] = None, before: Optional[str] = None) -> Dict[str, Any]:
+def fit(con) -> Dict[str, Any]:
     """-> {"ranges": the setting fitted on all seasons, "report": {part: held-out gain, se, n, ...}}."""
-    settings = settings or nba_db.DEFAULT_SETTINGS
-    hist = nba_ranges.History(con, before, settings, pool_season=EVAL_SEASONS[0] - 1)
+    hist = nba_ranges.History(con, None, nba_db.DEFAULT_SETTINGS, pool_season=EVAL_SEASONS[0] - 1)
     ev = np.isin(hist.season, EVAL_SEASONS)
     judged = ev & (hist.recent_w > nba_ranges.MIN_RECENT_GAMES) & (hist.behind >= 2 * nba_ranges.MIN_HISTORY) \
         & (hist.recent >= MIN_PROJECTED)
-    parts = ["minutes"] + STATS
+    centre = around(hist)
+    known = judged & np.isfinite(centre)      # the 'props' curve is judged around the surrounding games' average
+    parts = ["minutes", "minutes_props"] + STATS
     gain = {p: np.full(len(ev), np.nan) for p in parts}
     folds: Dict[str, Dict[int, dict]] = {p: {} for p in parts}
     for s in EVAL_SEASONS:
@@ -180,6 +135,11 @@ def fit(con, settings: Optional[Dict[str, Any]] = None, before: Optional[str] = 
         sd = nba_ranges.minutes_sd(part["fill"], hist.recent[te], mf[te])
         gain["minutes"][te] = (minutes_loglik(hist.minutes[te], hist.recent[te], sd)
                                - minutes_loglik(hist.minutes[te], hist.recent[te], OLD_MINUTES_SD))
+        tk = known & (hist.season == s)
+        folds["minutes_props"][s] = part
+        gain["minutes_props"][tk] = (
+            minutes_loglik(hist.minutes[tk], centre[tk], nba_ranges.minutes_sd(part["props"], centre[tk], mf[tk]))
+            - minutes_loglik(hist.minutes[tk], centre[tk], OLD_MINUTES_SD))
         for j, stat in enumerate(STATS):
             part, f = fit_stat(hist, j, train)
             folds[stat][s] = part
@@ -188,12 +148,15 @@ def fit(con, settings: Optional[Dict[str, Any]] = None, before: Optional[str] = 
                               - old_stat_loglik(stat, y, mean, hist.recent[te]))
     report = {}
     for p in parts:
-        g, who = gain[p][judged], hist.player[judged]
+        rows = np.isfinite(gain[p])
+        g, who = gain[p][rows], hist.player[rows]
         se = clustered_se(g, who)
-        report[p] = {"n": int(judged.sum()), "players": int(len(set(who))), "gain": round(float(g.mean()), 5),
+        report[p] = {"n": int(rows.sum()), "players": int(len(set(who))), "gain": round(float(g.mean()), 5),
                      "se": round(se, 5), "adopted": bool(g.mean() > 2 * se),
-                     "seasons": {str(s): round(float(gain[p][judged & (hist.season == s)].mean()), 5)
+                     "seasons": {str(s): round(float(gain[p][rows & (hist.season == s)].mean()), 5)
                                  for s in EVAL_SEASONS}, "folds": {str(s): f for s, f in folds[p].items()}}
+    if not (report["minutes"]["adopted"] and report["minutes_props"]["adopted"]):
+        raise RuntimeError("the minutes range did not beat the old one: nothing to adopt")     # stats build on it
     minutes, _ = fit_minutes(hist, ev)
     stats = {}
     for j, stat in enumerate(STATS):
@@ -209,9 +172,9 @@ def main() -> None:
     a = ap.parse_args()
     con = sqlite3.connect("file:%s?mode=ro" % Path(a.db or nba_db.DB_PATH).resolve().as_posix(), uri=True)
     res = fit(con)
-    print("%-8s %7s %10s %8s  %s" % ("part", "games", "gain", "se", "adopted / by season"))
+    print("%-13s %7s %10s %8s  %s" % ("part", "games", "gain", "se", "adopted / by season"))
     for p, r in res["report"].items():
-        print("%-8s %7d %+10.4f %8.4f  %s %s" % (p, r["n"], r["gain"], r["se"], r["adopted"], r["seasons"]))
+        print("%-13s %7d %+10.4f %8.4f  %s %s" % (p, r["n"], r["gain"], r["se"], r["adopted"], r["seasons"]))
     print(json.dumps(res["ranges"], indent=1))
     if a.json:
         Path(a.json).write_text(json.dumps(res, indent=1), encoding="utf-8")

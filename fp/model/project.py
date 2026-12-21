@@ -263,9 +263,13 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
     except Exception as e:  # noqa: BLE001
         market, _ = {}, notes.append(f"props consensus failed: {e}")
     gsis_map = {r["gsis_id"]: r["player_id"] for r in _q(con, "SELECT gsis_id, player_id FROM players WHERE gsis_id IS NOT NULL")}
-    player_ranges = NflRanges(con, season, week, gsis_map, ranges_cfg)
-    market = resolve_market(market, player_ranges, {r["player_id"]: r["position"] for r in _q(
-        con, "SELECT player_id, position FROM players")})
+    try:
+        player_ranges = NflRanges(con, season, week, gsis_map, ranges_cfg)
+        market = resolve_market(market, player_ranges, {r["player_id"]: r["position"] for r in _q(
+            con, "SELECT player_id, position FROM players")})
+    except Exception as e:  # noqa: BLE001 - the old fixed ranges for the whole run, never half of each
+        player_ranges = NflRanges(con, season, week, gsis_map, {})
+        notes.append(f"player ranges failed, old fixed ranges used: {e}")
     by_player: dict[str, dict] = {}
     for (pid, mkt), v in market.items():
         by_player.setdefault(pid, {})[mkt] = (v["mean"], v["n_books"])

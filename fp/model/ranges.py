@@ -12,7 +12,7 @@ k and the position factors are fitted (fp.model.nba_ranges_fit, fp.model.nfl_ran
 """
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Dict, Optional, Sequence
 
 import numpy as np
 from scipy import special
@@ -49,9 +49,9 @@ def blend_factor(miss_sum, games, k: Optional[float], position=1.0):
 
 
 def past_sums(player, season, values, season_decay: float):
-    """Rows sorted oldest first per player. -> (before, after): `before[i]` = the player's sums over his rows before
-    row i; `after` = [n players] sums over all his rows, decayed to his last season. values: [n, c]. Each season back
-    counts season_decay as much."""
+    """Rows sorted oldest first per player. -> (before, after, last): `before[i]` = the player's sums over his rows
+    before row i; `after` = [n players] sums over all his rows as of `last`, his last season. values: [n, c]. Each
+    season back counts season_decay as much."""
     player, season = np.asarray(player), np.asarray(season)
     values = np.asarray(values, dtype=float)
     n_p = int(player.max()) + 1 if len(player) else 0
@@ -66,6 +66,20 @@ def past_sums(player, season, values, season_decay: float):
         state[p] += values[g]
         last[p] = season[g]
     return before, state, last
+
+
+def player_factors(player, season, miss, counts, part: Dict[str, Any], positions: Sequence[Optional[str]],
+                   this_season: int):
+    """Every player's factor going into this_season's next game. part: the fitted {k, season_decay, miss_mean,
+    position}; miss / counts: per past game, the scaled squared miss and whether it counts; positions: per player."""
+    by_position = part.get("position") or {}
+    ref = np.array([float(by_position.get(p, 1.0)) for p in positions])
+    if part.get("k") is None or not len(player):
+        return ref
+    v = np.stack([np.minimum(miss, MISS_CAP) / part["miss_mean"] * counts, counts.astype(float)], axis=1)
+    _, sums, last = past_sums(player, season, v, part["season_decay"])
+    sums = sums * (float(part["season_decay"]) ** np.maximum(this_season - last, 0))[:, None]
+    return blend_factor(sums[:, 0], sums[:, 1], part["k"], ref)
 
 
 def by_game_number(player):
@@ -83,13 +97,13 @@ def by_game_number(player):
     return np.split(idx, np.flatnonzero(np.diff(number[idx])) + 1)
 
 
-def solve_means(prob_over_under, line, p_over, lo=1e-4, steps: int = 45):
+def solve_means(prob_over_under, line, p_over):
     """Vectorised: the means at which the push-excluded P(over) equals p_over (clipped to .02-.98), by bisection.
     prob_over_under(means) -> (P(X > line), P(X < line)) arrays, P(over) rising with the mean."""
     line = np.asarray(line, dtype=float)
     p = np.clip(np.asarray(p_over, dtype=float), 0.02, 0.98)
-    a, b = np.full(line.shape, float(lo)), np.maximum(10.0, line * 6 + 10)
-    for _ in range(steps):
+    a, b = np.full(line.shape, 1e-4), np.maximum(10.0, line * 6 + 10)
+    for _ in range(45):
         mid = (a + b) / 2.0
         over, under = prob_over_under(mid)
         tot = over + under

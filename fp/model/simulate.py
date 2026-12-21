@@ -26,6 +26,9 @@ from fp.model.ranges import nb_size
 from fp.model.scoring import points, points_draws
 
 N_SIMS = 5000
+# The fixed spreads per group (volume r, yards-per-touch gamma shape), used where a player range is missing.
+FIXED_SIZE = {"pass": 60.0, "rush": 15.0, "rec": 10.0}
+FIXED_SHAPE = {"pass": 1.2, "rush": 0.7, "rec": 1.2}
 
 
 def _seed(key: str) -> int:
@@ -49,8 +52,9 @@ def _poisson(rng, lam):
     return rng.poisson(np.maximum(lam, 0.0)).astype(float)
 
 
-def _spread(ranges, group: str, volume_mean: float, size: float, shape: float) -> tuple[float, float]:
-    """(negative binomial size, gamma shape per touch) of one group; size / shape = the fixed ones."""
+def _spread(ranges, group: str, volume_mean: float) -> tuple[float, float]:
+    """(negative binomial size, gamma shape per touch) of one group."""
+    size, shape = FIXED_SIZE[group], FIXED_SHAPE[group]
     r = (ranges or {}).get(group) or {}
     if r.get("volume") is not None:
         size = float(nb_size(volume_mean, *r["volume"]))
@@ -65,7 +69,7 @@ def simulate_stats(means: dict, n: int = N_SIMS, seed: int | str = 0, ranges: di
     ma, mc, my = g("pass_att"), g("pass_cmp"), g("pass_yds")
     if ma > 0.5 and my > 0:
         mc = mc if 0 < mc < ma else 0.65 * ma
-        size, shape = _spread(ranges, "pass", ma, 60, 1.2)
+        size, shape = _spread(ranges, "pass", ma)
         att = _nb(rng, ma, size, n)
         cmp_ = rng.binomial(att.astype(int), min(mc / ma, 0.95)).astype(float)
         yds = _gamma_sum(rng, cmp_, my / mc, shape)
@@ -78,7 +82,7 @@ def simulate_stats(means: dict, n: int = N_SIMS, seed: int | str = 0, ranges: di
     # rushing
     mra, mry = g("rush_att"), g("rush_yds")
     if mra > 0.05 and mry > 0:
-        size, shape = _spread(ranges, "rush", mra, 15, 0.7)
+        size, shape = _spread(ranges, "rush", mra)
         att = _nb(rng, mra, size, n)
         yds = _gamma_sum(rng, att, mry / mra, shape)
         d.update(rush_att=att, rush_yds=yds, rush_tds=_poisson(rng, g("rush_tds") * (0.3 + 0.7 * att / mra)))
@@ -89,7 +93,7 @@ def simulate_stats(means: dict, n: int = N_SIMS, seed: int | str = 0, ranges: di
     if mr > 0.05 and mry2 > 0:
         if mt < mr:
             mt = mr / 0.7
-        size, shape = _spread(ranges, "rec", mr, 10, 1.2)    # fitted on catches: a share of targets keeps their size
+        size, shape = _spread(ranges, "rec", mr)    # fitted on catches: a share of targets keeps their size
         tgt = _nb(rng, mt, size, n)
         rec = rng.binomial(tgt.astype(int), min(mr / mt, 0.98)).astype(float)
         yds = _gamma_sum(rng, rec, mry2 / mr, shape)

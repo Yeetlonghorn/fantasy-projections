@@ -14,7 +14,9 @@ count and yards built from it, the way fp.model.simulate draws them:
   factor:  the player's own past misses blended with his position and everyone (fp.model.ranges.blend_factor), from
            his games before the week only: this season and last.
 
-A part missing from the file did not beat its old range on the seasons left out; it keeps the old one everywhere.
+A part missing from the file did not beat its old range on the seasons left out; it keeps the old one. Yards per
+completion is such a part: passing yards still move a little, because they are built from completions, whose range
+did change (that mix ties the old simulation on seasons left out and beats the old price solver).
 The price solver (`resolve_market`) and the simulation use the same ranges. Touchdowns, interceptions, kickers,
 IDP and DST are unchanged.
 """
@@ -29,6 +31,7 @@ import numpy as np
 from scipy import special
 
 from fp.model import props, ranges
+from fp.model.simulate import FIXED_SHAPE as OLD_SHAPE, FIXED_SIZE as OLD_SIZE    # the ranges before ADR 0029
 
 PARAMS_PATH = Path(__file__).with_name("nfl_ranges.json")
 # group -> (count the simulation draws, thinned count or None, yards)
@@ -36,8 +39,6 @@ GROUPS = {"pass": ("pass_att", "pass_cmp", "pass_yds"), "rush": ("rush_att", Non
           "rec": ("targets", "rec", "rec_yds")}
 VOLUME_STAT = {"pass": "pass_att", "rush": "rush_att", "rec": "rec"}    # the count each group's volume is fitted on
 TOUCH_STAT = {"pass": "pass_cmp", "rush": "rush_att", "rec": "rec"}     # the count yards are built from
-OLD_SIZE = {"pass": 60.0, "rush": 15.0, "rec": 10.0}                     # fp.model.simulate before ADR 0029
-OLD_SHAPE = {"pass": 1.2, "rush": 0.7, "rec": 1.2}
 WALK_DECAY = 0.92           # per game: the running average a game's miss is measured against
 WALK_SEASON_DECAY = 0.6
 MIN_GAMES = 3.0             # weighted games behind that average
@@ -102,16 +103,6 @@ class Walk:
         return np.where(ok, z, 0.0), ok
 
 
-def _factors(walk: Walk, n_players: int, positions: List[Optional[str]], z, ok, part, season: int):
-    ref = np.array([float((part.get("position") or {}).get(p, 1.0)) for p in positions])
-    if part.get("k") is None or not len(walk.player):
-        return ref
-    v = np.stack([np.minimum(z, ranges.MISS_CAP) / part["miss_mean"] * ok, ok.astype(float)], axis=1)
-    _, sums, last = ranges.past_sums(walk.player, walk.season, v, part["season_decay"])
-    sums = sums * (float(part["season_decay"]) ** np.maximum(season - last, 0))[:, None]
-    return ranges.blend_factor(sums[:, 0], sums[:, 1], part["k"], ref)
-
-
 class NflRanges:
     """Factors and yards per touch of every player for one week, from player_week_stats before it."""
 
@@ -144,7 +135,7 @@ class NflRanges:
                     continue
                 z, ok = (walk.volume_misses(grp, part["phi"], part["tau"]) if kind == "volume"
                          else walk.yards_misses(grp, part["shape"]))
-                f = _factors(walk, len(ids), pos, z, ok, part, season)
+                f = ranges.player_factors(walk.player, walk.season, z, ok, part, pos, season)
                 self._f.setdefault(kind, {})[grp] = dict(zip(ids, (float(x) for x in f)))
         # yards per touch for the price solver: this season and last, pulled toward his position's
         sums: Dict[str, Dict[str, List[float]]] = {g: defaultdict(lambda: [0.0, 0.0]) for g in GROUPS}
@@ -167,7 +158,7 @@ class NflRanges:
         return float((self.cfg[kind][grp].get("position") or {}).get(position, 1.0)) if got is None else got
 
     def for_player(self, pid: str, position: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
-        """{group: {"size": f(mean) or None, "shape": x or None}}, what fp.model.simulate and the solver draw with."""
+        """{group: {"volume": (factor, phi, tau) or None, "shape": x or None}}, what fp.model.simulate and the solver draw with."""
         position = self._position.get(pid, position)
         out: Dict[str, Dict[str, Any]] = {}
         for grp in GROUPS if self.cfg else ():

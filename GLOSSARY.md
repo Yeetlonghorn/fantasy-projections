@@ -78,7 +78,7 @@ The 10th, 50th and 90th percentile of a player's simulated DK points: a bad nigh
 _Avoid_: p10/p50/p90 on the page
 
 **Player range**:
-How far one player's minutes or stat usually lands from what is expected of him: his own past misses blended with his position's and everyone's, in proportions fitted on past seasons (ADR 0029). The price solver and the simulation use the same one, so half of the simulated games land over a line priced 50/50. Floor and Ceiling come out of it.
+How far one player's minutes or stat usually lands from what is expected of him: his own past misses blended with his position's and everyone's, in proportions fitted on past seasons (ADR 0029). The price solver and the simulation use the same one, so at his market mean half of the simulated games land over a line priced 50/50 (NFL passing and receiving move a little afterwards, when a team's numbers are made to add up). Floor and Ceiling come out of it.
 _Avoid_: volatility, consistency rating
 
 **Minutes-first simulation** (NBA):

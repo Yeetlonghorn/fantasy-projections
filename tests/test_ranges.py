@@ -167,3 +167,18 @@ def test_consensus_keeps_each_books_quote():
     row = {"player_id": "P", "market": "rec", "book": "x", "fetched_at": "t", "line": 4.5, "over_price": -110, "under_price": -110}
     c = props.consensus_from_rows([row])[("P", "rec")]
     assert c["quotes"]["x"] == (4.5, pytest.approx(0.5)) and set(c["books"]) == {"x"}
+
+
+def test_nfl_run_falls_back_to_the_old_ranges_when_they_fail(tmp_path, monkeypatch):
+    from fp.model import project
+    from tests.fixtures_quant import make_fixture_db
+    con = make_fixture_db(tmp_path / "fp.db")
+    old = project.run_projections(con, 2026, 13, ranges_cfg={})
+
+    def broken(*_a):
+        raise ValueError("boom")
+    monkeypatch.setattr(project, "resolve_market", broken)
+    new = project.run_projections(con, 2026, 13)
+    q = "SELECT player_id, mean, p10, p90 FROM fp_projections WHERE run_id=? AND scoring='dk' ORDER BY player_id"
+    assert [tuple(r) for r in con.execute(q, (new,))] == [tuple(r) for r in con.execute(q, (old,))]
+    assert "old fixed ranges used: boom" in con.execute("SELECT notes FROM projection_runs WHERE run_id=?", (new,)).fetchone()[0]

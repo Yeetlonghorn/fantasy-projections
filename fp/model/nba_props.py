@@ -65,7 +65,7 @@ def consensus_from_rows(rows) -> dict:
 
 
 def consensus(con: sqlite3.Connection, game_day: str) -> dict:
-    """{(player_id, market): {"mean", "n_books", "books"}} from the game day's matched NBA props."""
+    """{(player_id, market): {"mean", "n_books", "books", "quotes"}} from the game day's matched NBA props."""
     rows = con.execute(
         """SELECT player_id, market, book, fetched_at, line, over_price, under_price FROM props
            WHERE game_day=? AND player_id IS NOT NULL""", (game_day,)).fetchall()

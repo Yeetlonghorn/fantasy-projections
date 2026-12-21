@@ -32,7 +32,7 @@ from scipy import optimize, special
 from fp.ingest.nflverse import BASE, RAW, SEASON_TYPES
 from fp.model import nfl_ranges as R
 from fp.model import props, ranges
-from fp.model.nba_ranges_fit import DECAYS, KS, clustered_se
+from fp.model.ranges_fit import clustered_se, fit_blend, fit_count_shape, surrounding_average
 
 FIT_SEASONS = list(range(2015, 2026))
 POSITIONS = {"pass": ("QB",), "rush": ("RB", "QB", "WR"), "rec": ("WR", "TE", "RB")}
@@ -66,54 +66,17 @@ def per_touch(df: pd.DataFrame) -> Dict[str, Dict[str, float]]:
     return out
 
 
-def centred(walk: R.Walk, stat: str, h: int = CENTRED):
-    """Average of the h games either side this season (NaN with fewer than 2h - 2). Rows are sorted by player."""
-    x, p, s = walk.stats[stat], walk.player, walk.season
-    n = len(x)
-    num, den = np.zeros(n), np.zeros(n)
-    for k in [d for d in range(-h, h + 1) if d]:
-        j = np.arange(n) + k
-        jj = np.clip(j, 0, n - 1)
-        ok = (j >= 0) & (j < n) & (p[jj] == p) & (s[jj] == s)
-        num += np.where(ok, x[jj], 0.0)
-        den += ok
-    return np.where(den >= 2 * h - 2, num / np.maximum(den, 1), np.nan)
-
-
-def _choose(walk, z, ok, train, positions, loglik):
-    cap = np.minimum(z, ranges.MISS_CAP)
-    usable = train & ok
-    mean = float(cap[usable].mean())
-    v = np.stack([cap / mean * ok, ok.astype(float)], axis=1)
-    position = {q: round(float(z[usable & (walk.position == q)].mean() / z[usable].mean()), 3) for q in positions
-                if (usable & (walk.position == q)).sum() >= 300}
-    ref = np.array([position.get(q, 1.0) for q in walk.position])
-    best = None
-    for dec in DECAYS:
-        before, _, _ = ranges.past_sums(walk.player, walk.season, v, dec)
-        for use_pos in ((False, True) if len(position) > 1 else (False,)):
-            for k in KS:
-                if k is None and dec != DECAYS[0]:
-                    continue
-                f = ranges.blend_factor(before[:, 0], before[:, 1], k, ref if use_pos else np.ones(len(z)))
-                ll = float(loglik(f, train).mean())
-                if best is None or ll > best[0] + 1e-9:
-                    best = (ll, {"k": k, "season_decay": dec, "miss_mean": round(mean, 4),
-                                 "position": position if use_pos else {}}, f)
-    return best[1], best[2]
+def around(walk: R.Walk, stat: str):
+    """Average of the player's surrounding games: the stand-in for a role the books know."""
+    return surrounding_average(walk.player, walk.season, walk.stats[stat], CENTRED, 2 * CENTRED - 2)
 
 
 def fit_volume(walk, grp, mu, rows):
     y = walk.stats[R.VOLUME_STAT[grp]]
-
-    def neg(t):
-        r = ranges.nb_size(mu[rows], 1.0, 1.0 + np.exp(t[0]), np.exp(t[1]))
-        return -float(ranges.nb_logpmf(y[rows], mu[rows], r).mean())
-    o = optimize.minimize(neg, [-0.5, -4.0], method="Nelder-Mead", options={"xatol": 0.02, "fatol": 1e-6})
-    phi, tau = round(float(1.0 + np.exp(o.x[0])), 4), round(float(np.exp(o.x[1])), 5)
+    phi, tau = fit_count_shape(y[rows], mu[rows])
     z, ok = walk.volume_misses(grp, phi, tau)
-    part, f = _choose(walk, z, ok, rows, POSITIONS[grp], lambda f, m: ranges.nb_logpmf(
-        y[m], mu[m], ranges.nb_size(mu[m], f[m], phi, tau)))
+    part, f = fit_blend(walk.player, walk.season, walk.position, z, ok, rows, lambda f, m: ranges.nb_logpmf(
+        y[m], mu[m], ranges.nb_size(mu[m], f[m], phi, tau)), POSITIONS[grp], relative=True)
     return dict(part, phi=phi, tau=tau), f
 
 
@@ -133,7 +96,8 @@ def fit_yards(walk, grp, rows):
     shape = round(float(optimize.minimize_scalar(lambda k: -ll(k, rows).mean(), bounds=(0.2, 4.0),
                                                  method="bounded").x), 3)
     z, ok = walk.yards_misses(grp, shape)
-    part, f = _choose(walk, z, ok, rows, POSITIONS[grp], lambda f, m: ll(shape / f[m], m))
+    part, f = fit_blend(walk.player, walk.season, walk.position, z, ok, rows, lambda f, m: ll(shape / f[m], m),
+                        POSITIONS[grp], relative=True)
     return dict(part, shape=shape), f
 
 
@@ -161,11 +125,12 @@ def fit(df: pd.DataFrame, seasons: List[int] = FIT_SEASONS) -> Dict[str, Any]:
         yards = R.GROUPS[grp][2]
         vol, touch = R.VOLUME_STAT[grp], R.TOUCH_STAT[grp]
         inside = np.isin(walk.position, POSITIONS[grp]) & np.isin(walk.season, judged_seasons) & (walk.weight > R.MIN_GAMES)
-        c = centred(walk, vol)
+        c = around(walk, vol)
         rows = inside & np.isfinite(c) & (np.nan_to_num(c) >= R.MIN_EXPECTED[grp])
         mu = np.where(np.isfinite(c), np.maximum(c, 1e-6), 1e-6)
         before = inside & (walk.expected[vol] >= R.MIN_EXPECTED[grp])
-        gains = {k: np.full(len(mu), np.nan) for k in ("volume", "volume_before", "yards", "yards_solver", "yards_before")}
+        gains = {k: np.full(len(mu), np.nan) for k in ("volume", "volume_before", "yards", "yards_solver", "yards_before",
+                                                       "yards_old_shape", "completions")}
         folds: Dict[str, dict] = {}
         for s in judged_seasons:
             v, vf = fit_volume(walk, grp, mu, rows & (walk.season != s))
@@ -183,11 +148,20 @@ def fit(df: pd.DataFrame, seasons: List[int] = FIT_SEASONS) -> Dict[str, Any]:
                 new = yards_ll(yy, t, size, per, yd["shape"] / yf[te])
                 gains["yards" + key][te] = new - yards_ll(yy, t, R.OLD_SIZE[grp], per, R.OLD_SHAPE[grp])
                 if not key:
+                    # new volume with the old yards-per-touch range: what ships when the yards part is not adopted
+                    gains["yards_old_shape"][te] = (yards_ll(yy, t, size, per, R.OLD_SHAPE[grp])
+                                                    - yards_ll(yy, t, R.OLD_SIZE[grp], per, R.OLD_SHAPE[grp]))
+                    if touch != vol:
+                        n_t = walk.stats[touch][te]
+                        gains["completions"][te] = (ranges.nb_logpmf(n_t, t, size)
+                                                    - ranges.nb_logpmf(n_t, t, R.OLD_SIZE[grp]))
                     cv = np.array([props.yards_cv(yards, x) for x in t * per])
                     gains["yards_solver"][te] = new - _gamma_ll(yy, 1 / cv ** 2, t * per * cv ** 2)
         report[grp] = {"folds": folds}
         for k, g in gains.items():
             m = np.isfinite(g)
+            if not m.any():
+                continue
             se = clustered_se(g[m], walk.player[m])
             report[grp][k] = {"n": int(m.sum()), "gain": round(float(g[m].mean()), 5), "se": round(se, 5),
                               "seasons_better": int(sum(g[m & (walk.season == s)].mean() > 0 for s in judged_seasons)),

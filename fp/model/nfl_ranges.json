@@ -40,14 +40,14 @@
   "rec": {
    "k": 80.0,
    "season_decay": 0.5,
-   "miss_mean": 0.9501,
+   "miss_mean": 0.9499,
    "position": {
     "WR": 0.98,
     "TE": 0.966,
     "RB": 1.08
    },
-   "phi": 1.2757,
-   "tau": 0.009
+   "phi": 1.2759,
+   "tau": 0.00901
   }
  },
  "yards": {

@@ -4,6 +4,9 @@ For each (player, market, book) we take the latest snapshot, de-vig it, and solv
 assumed distribution such that P(X > line) equals the fair over probability (pushes excluded on
 integer lines: we match P(X>line) / (P(X>line) + P(X<line))).
 
+NFL volume and yards means are then solved again from the same quotes under each player's fitted range
+(fp.model.nfl_ranges.resolve_market, ADR 0029); the choices below are the first solve, and stay for everything else.
+
 Distribution choices (documented assumptions):
   * TDs / INTs:            Poisson. anytime_td: lambda = -ln(1 - p).
   * defender sacks:        Poisson (def_sacks, an extra market used by fp.model.dst_sacks).
