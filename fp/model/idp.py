@@ -12,7 +12,7 @@ Model fallback:
   player share = his tackles / team tackles over his last <= 6 games (weights 0.85^i, current week
       excluded; team tackles = team_week_stats.def_tackles, else the sum of player tackles that week),
       shrunk toward a position share (LB 0.08, DB 0.055) with 1 pseudo-game.
-  Out / IR / Doubtful -> 0; Questionable -> x0.85 (same as offense, market means too). 70% of the
+  Out / IR / Doubtful -> 0 (Out left over from last week -> 1, fp.injuries); Questionable -> x0.85 (same as offense, market means too). 70% of the
       volume an injured player loses goes to his active same-position teammates without props, in
       proportion to their shares (the rest to DL / replacements).
   Cap: LB+DB together take at most a cap share of team tackles (history LB+DB share + 0.05, clipped

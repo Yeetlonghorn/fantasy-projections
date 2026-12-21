@@ -7,7 +7,8 @@ Per team:
      (weights 0.85^i, shrunk toward a position replacement share with 0.6 pseudo-games). Players with no
      history get the replacement share (cut 90% if DK has salaries for the team but not for him, 75% if
      the team has no DK salaries at all).
-     Out / IR / Doubtful / PUP / Suspended -> 0, Questionable -> x0.85; shares are re-normalized over the
+     Out / IR / Doubtful / PUP / Suspended -> 0, Questionable -> x0.85 (an Out left over from last week -> x1
+     until there is news, fp.injuries); shares are re-normalized over the
      active roster, which redistributes the missing volume. Backup QBs get nothing.
   3. Players with a volume market (rec / rec_yds -> targets, rush_att / rush_yds -> carries) claim
      volume = market / efficiency. Everyone else splits the residual (team volume - claimed) in

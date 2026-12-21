@@ -122,7 +122,8 @@ CREATE TABLE IF NOT EXISTS injuries (
     status       TEXT,                      -- Out / Doubtful / Questionable / IR ...
     detail       TEXT,
     source       TEXT NOT NULL,
-    updated_at   TEXT NOT NULL
+    updated_at   TEXT NOT NULL,
+    news_updated REAL                       -- Sleeper: time of his latest news, epoch ms (ADR 0028)
 );
 
 -- Weekly box-score + usage history from nflverse (regular + post season).
@@ -267,6 +268,7 @@ _ADDED_COLUMNS = {
     ],
     "team_week_stats": ["fg_att", "fg_made", "xp_att", "xp_made", "def_tackles"],
     "fp_projections": ["frozen_run_id"],
+    "injuries": ["news_updated"],
 }
 
 

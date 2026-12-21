@@ -145,7 +145,7 @@ def make_fixture_db(path) -> "db.sqlite3.Connection":
         con.executemany("INSERT INTO player_week_stats (season,week,gsis_id,player_id,name,position,team,opp,pass_att,pass_cmp,pass_yds,pass_tds,pass_int,rush_att,rush_yds,rush_tds,targets,rec,rec_yds,rec_tds,fumbles_lost,two_pt,target_share,air_yards_share,offense_snaps,offense_pct,dk_pts) VALUES (" + ",".join("?" * 27) + ")", hist)
         con.executemany("INSERT INTO team_week_stats (season,week,team,opp,points_for,points_against,pass_att,rush_att,plays,sacks,def_int,fumbles_rec,def_tds) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", team_hist)
         con.executemany("INSERT INTO props VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", props)
-        con.executemany("INSERT INTO injuries VALUES (?,?,?,?,?,?,?)", inj)
+        con.executemany("INSERT INTO injuries (player_id,raw_name,team,status,detail,source,updated_at) VALUES (?,?,?,?,?,?,?)", inj)
         con.executemany("INSERT INTO game_lines VALUES (?,?,?,?,?,?,?,?,?,?,?)", lines)
         con.executemany("INSERT INTO team_totals VALUES (?,?,?,?,?,?,?)", tt)
     _add_kickers_idp(con)
@@ -232,4 +232,4 @@ def _add_kickers_idp(con):
                        WHERE o.season=team_week_stats.season AND o.week=team_week_stats.week
                        AND o.team=team_week_stats.opp) + (week % 3) - 1)""")
         con.executemany("INSERT INTO props VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", props)
-        con.executemany("INSERT INTO injuries VALUES (?,?,?,?,?,?,?)", inj)
+        con.executemany("INSERT INTO injuries (player_id,raw_name,team,status,detail,source,updated_at) VALUES (?,?,?,?,?,?,?)", inj)

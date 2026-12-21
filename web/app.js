@@ -36,7 +36,7 @@ function render(){
     if(x==null)x=-1e9;if(y==null)y=-1e9;
     return (typeof x==="string"?x.localeCompare(y):x-y)*st.dir});
   $("tbody").innerHTML=rows.map(r=>{
-    const inj=r.injury?`<span class="inj ${esc(r.injury.status)}" title="${esc(r.injury.detail)}">${esc((r.injury.status||"").slice(0,4).toUpperCase())}</span>`:"";
+    const inj=r.injury?`<span class="inj ${esc(r.injury.status)}" title="${esc((r.injury.detail||"")+(r.injury.carried_out?" · Out last week, no news yet: projected as if he plays":""))}">${esc((r.injury.status||"").slice(0,4).toUpperCase())}</span>`:"";
     const stats=STATS[st.pos].map(s=>{const v=r.stats[s];if(v==null)return "<td></td>";
       const t=s.includes("yds")||s==="rush_att"?Math.round(v):f1(v);
       if((r.sources||{})[s]==="market"){const n=(r.n_books||{})[s];return `<td title="Prop consensus, ${n==null?"?":n} book${n===1?"":"s"}">${t}</td>`}

@@ -153,11 +153,11 @@ def main():
     skill = [p for p in players if p[2] != "DST" and p[4] == 0]
     for pid, name, pos, team, *_ in rng.sample(skill, 10):
         status = rng.choice(["Questionable", "Questionable", "Doubtful", "Out", "IR"])
-        con.execute("INSERT INTO injuries VALUES (?,?,?,?,?,?,?)",
+        con.execute("INSERT INTO injuries (player_id,raw_name,team,status,detail,source,updated_at) VALUES (?,?,?,?,?,?,?)",
                     (pid, name, team, status, rng.choice(["Hamstring", "Ankle", "Knee", "Illness"]), "rotowire", ts))
     # stale older row superseded by Active
     p0 = skill[0]
-    con.execute("INSERT INTO injuries VALUES (?,?,?,?,?,?,?)",
+    con.execute("INSERT INTO injuries (player_id,raw_name,team,status,detail,source,updated_at) VALUES (?,?,?,?,?,?,?)",
                 (p0[0], p0[1], p0[3], "Questionable", "Calf", "rotowire", (now - timedelta(days=3)).isoformat()))
 
     # DK salaries: Main slate (Sunday games), plus Primetime (SNF-MNF)

@@ -7,7 +7,7 @@ from collections import defaultdict
 import numpy as np
 import pytest
 
-from fp import db
+from fp import db, injuries
 from fp.markets import KICKER_STATS, PROJECTED_STATS
 from fp.model import devig, idp, kicker, props, scoring, team, usage
 from fp.model.project import run_projections
@@ -312,7 +312,7 @@ def test_team_volume_adds_up(fx):
     by_p = defaultdict(dict)
     for (pid, m), v in market.items():
         by_p[pid][m] = (v["mean"], v["n_books"])
-    rosters = build_rosters(fx, set(ctx), market, [])
+    rosters = build_rosters(fx, set(ctx), market, [], injuries.week_statuses(fx, 2026, 13))
     for t, roster in rosters.items():
         for p in roster:
             p["hist"] = hist.get(p["pid"])
