@@ -1,0 +1,189 @@
+"""Cash % (ADR 0029): each optimizer lineup's chance of cashing in a double-up or 50/50, by playing it against the
+simulated field (fp.dfs.field, ADR 0030) in the same simulated games.
+
+One simulated game = every player's DK points drawn from his own simulated numbers (the percentiles each projection
+run saves, fp.model.simulate.quantile_grid: "if he plays"), with players of one real game moving together
+(fp.model.together). In it, the contest's other entries - 1 entrants are drawn from the field's lineups, and the
+lineup cashes when fewer than `paid` of them beat it. A tie at the line counts as the share of the prize it pays: with
+g entrants ahead, e tied and k places paid, it gets (k - g) / (e + 1) of a prize, between 0 and 1.
+
+Cash % = the average of that over the simulated games. Expected profit = prize x Cash % - fee; break-even = fee /
+prize. Each lineup is judged on its own: your other lineups in the same contest are not among its opponents.
+Every player is assumed to play; one ruled OUT scores 0. Before lock only. It never changes which lineups are built.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Dict, List, Optional, Sequence
+
+import numpy as np
+
+from fp.dfs import field, ownership
+from fp.model import together
+from fp.model.simulate import QUANTILES, unpack_quantiles
+
+N_SIMS = 4000
+# Contest types, as DraftKings runs them: share of entries paid, and prize as a multiple of the fee.
+PRESETS = {"double_up": {"paid_share": 0.435, "prize_x": 2.0}, "fifty_fifty": {"paid_share": 0.5, "prize_x": 1.8}}
+NIGHTS = {"bad": 10, "typical": 50, "good": 90}     # percentiles of how many of your lineups cash
+NFL_OUT = {"Out", "IR", "PUP", "Sus", "NA", "COV"}
+NFL_TAGGED = {"Questionable", "Doubtful"}
+NBA_TAGGED = {"DOUBT", "QUES", "GTD", "DTD", "PROB"}
+
+
+# --------------------------------------------------------------------------- the simulation (pure)
+def player_draws(quantiles: np.ndarray, n: int, rng: np.random.Generator) -> np.ndarray:
+    """[players, QUANTILES] saved percentiles -> [players, n] draws, straight lines between the percentiles."""
+    q = np.asarray(quantiles, dtype=float)
+    x = np.clip(rng.random((q.shape[0], n)) * QUANTILES - 0.5, 0.0, QUANTILES - 1.0)
+    lo = np.floor(x).astype(int)
+    hi = np.minimum(lo + 1, QUANTILES - 1)
+    rows = np.arange(q.shape[0])[:, None]
+    return q[rows, lo] + (x - lo) * (q[rows, hi] - q[rows, lo])
+
+
+def lineup_scores(draws: np.ndarray, lineups: Sequence[Sequence[int]]) -> np.ndarray:
+    """[lineups, n]. Players are added in one fixed order, so two identical lineups score exactly the same."""
+    idx = np.sort(np.asarray(lineups, dtype=int), axis=1)
+    return draws[idx].sum(axis=1)
+
+
+def payouts(mine: np.ndarray, field_scores: np.ndarray, entries: int, paid: int,
+            rng: np.random.Generator) -> np.ndarray:
+    """[lineups, n]: share of a prize each lineup wins in each simulated game. The entries - 1 opponents are drawn
+    from the field's lineups (each equally likely, with repeats), the same opponents for all of your lineups."""
+    n_field, n = field_scores.shape
+    counts = rng.multinomial(entries - 1, np.full(n_field, 1.0 / n_field), size=n)       # [n, field]
+    out = np.empty(mine.shape)
+    for s in range(n):
+        order = np.argsort(field_scores[:, s], kind="stable")
+        score = field_scores[order, s]
+        ahead = np.concatenate([np.cumsum(counts[s, order][::-1])[::-1], [0]])   # opponents at or above each place
+        lo = np.searchsorted(score, mine[:, s], side="left")
+        hi = np.searchsorted(score, mine[:, s], side="right")
+        g, e = ahead[hi], ahead[lo] - ahead[hi]
+        out[:, s] = np.clip((paid - g) / (e + 1.0), 0.0, 1.0)
+    return out
+
+
+def summarize(won: np.ndarray, fee: float, prize: float) -> dict:
+    cash = won.mean(axis=1)
+    count = won.sum(axis=0)
+    return {
+        "lineups": [{"cash": float(c), "profit": float(prize * c - fee)} for c in cash],
+        "average": float(cash.mean()) if len(cash) else None,
+        "break_even": float(fee / prize),
+        "nights": {k: int(round(float(np.percentile(count, p)))) for k, p in NIGHTS.items()},
+    }
+
+
+def simulate(sport: str, players: List[dict], lineups: List[List[int]], field_lineups: List[List[int]],
+             contest: dict, seed: Sequence[int] = (0,), n: int = N_SIMS) -> dict:
+    """players: every projected player of the slate {dk_player_id, game_id, team, position, proj, q (QUANTILES
+    numbers) or None, out}. lineups / field_lineups: lists of dk_player_id. contest: {entries, paid, fee, prize}."""
+    rng = np.random.default_rng([abs(int(x)) for x in seed])     # imported slates have negative ids
+    at = {p["dk_player_id"]: i for i, p in enumerate(players)}
+    q = np.array([np.zeros(QUANTILES) if p.get("out") or p.get("q") is None else p["q"] for p in players])
+    draws = together.move_together(sport, players, player_draws(q, n, rng), seed=int(rng.integers(2 ** 31)))
+    draws = np.vstack([draws, np.zeros((1, n))])      # anyone not in the slate's projections scores 0
+    pick = lambda lus: [[at.get(d, len(players)) for d in lu] for lu in lus]  # noqa: E731
+    mine = lineup_scores(draws, pick(lineups))
+    won = payouts(mine, lineup_scores(draws, pick(field_lineups)), int(contest["entries"]), int(contest["paid"]), rng)
+    return summarize(won, float(contest["fee"]), float(contest["prize"]))
+
+
+def check_contest(contest: dict) -> dict:
+    """The contest as numbers; ValueError with a plain reason when it cannot be played."""
+    c = {"entries": int(contest["entries"]), "paid": int(contest["paid"]), "fee": float(contest["fee"]),
+         "prize": float(contest["prize"])}
+    if c["entries"] < 2:
+        raise ValueError("A contest needs at least 2 entries.")
+    if not 1 <= c["paid"] < c["entries"]:
+        raise ValueError("Places paid must be at least 1 and fewer than the entries.")
+    if c["fee"] <= 0 or c["prize"] <= c["fee"]:
+        raise ValueError("The prize must be bigger than the entry fee.")
+    return c
+
+
+# --------------------------------------------------------------------------- from the database
+def load_players(con, sport: str, gid: int, run_id: int) -> List[dict]:
+    """Every salary row of the slate with its projection and saved simulated numbers (q None = none saved)."""
+    status = ("p.status" if sport == "nba" else
+              "(SELECT i.status FROM injuries i WHERE i.player_id = s.player_id ORDER BY i.updated_at DESC LIMIT 1)")
+    out_col = "p.minutes_source" if sport == "nba" else "NULL"
+    rows = con.execute(
+        f"""SELECT s.dk_player_id, s.player_id, s.name, s.team, s.position, s.game_id, p.mean AS proj,
+                   {status} AS status, {out_col} AS minutes_source, q.q
+            FROM dk_salaries s
+            LEFT JOIN fp_projections p ON p.player_id = s.player_id AND p.run_id = ? AND p.scoring = 'dk'
+            LEFT JOIN dk_quantiles q ON q.player_id = s.player_id AND q.run_id = COALESCE(p.frozen_run_id, p.run_id)
+            WHERE s.draft_group_id = ? ORDER BY s.dk_player_id""", (run_id, gid)).fetchall()
+    out = []
+    for r in rows:
+        st = r["status"]
+        is_out = (st == "OUT" or r["minutes_source"] == "out") if sport == "nba" else st in NFL_OUT
+        out.append({"dk_player_id": r["dk_player_id"], "name": r["name"], "team": r["team"],
+                    "position": r["position"], "game_id": r["game_id"], "proj": r["proj"], "out": bool(is_out),
+                    "tagged": st in (NBA_TAGGED if sport == "nba" else NFL_TAGGED),
+                    "q": unpack_quantiles(r["q"]) if r["q"] is not None and r["proj"] is not None else None})
+    return out
+
+
+_FIELD_CACHE: Dict[tuple, List[List[int]]] = {}
+
+
+def field_for(con, sport: str, gid: int, run_id: int, sl: dict, out_ids=frozenset()) -> tuple:
+    """(field lineups, where they came from): the newest saved ownership update (fp.dfs.ownership, run in the
+    background after each refresh) when it was built from this run, or from an earlier one none of whose players is
+    now OUT (the field would have swapped him); otherwise the same field simulation run now and kept in memory. That
+    can take minutes on a small slate."""
+    r = con.execute("SELECT o.own_id, o.run_id, l.lineups FROM ownership_lineups l JOIN ownership_runs o"
+                    " ON o.own_id = l.own_id WHERE l.draft_group_id = ?", (gid,)).fetchone()
+    if r:
+        saved = json.loads(r["lineups"])
+        if r["run_id"] == run_id or not any(d in out_ids for lu in saved for d in lu):
+            return saved, {"source": "saved", "own_id": r["own_id"], "run_id": r["run_id"]}
+    key = (sport, gid, run_id)
+    if key not in _FIELD_CACHE:
+        players = ownership.load_players(con, sport, gid, run_id)
+        _FIELD_CACHE.clear()
+        _FIELD_CACHE[key] = field.simulate(sport, players, ownership.settings_for(sport, sl["games"]),
+                                           ownership.N_LINEUPS, seed=gid)
+    return _FIELD_CACHE[key], {"source": "simulated"}
+
+
+def cash_percent(con, sport: str, gid: int, run_id: int, lineups: List[List[int]], contest: dict,
+                 now: Optional[datetime] = None, save: bool = True) -> dict:
+    """Cash % of each lineup; ValueError with a plain reason when it cannot be worked out."""
+    now = now or datetime.now(timezone.utc)
+    contest = check_contest(contest)
+    sl = ownership.slate(con, sport, gid)
+    if sl is None:
+        raise ValueError("This slate has no start times.")
+    if now >= sl["lock"]:
+        raise ValueError("Cash % is for before lock only: this slate has started.")
+    players = load_players(con, sport, gid, run_id)
+    if not any(p["q"] is not None for p in players):
+        raise ValueError("This projection run has no simulated numbers saved (runs from before Cash % existed). "
+                         "Press Refresh for a new run.")
+    by_id = {p["dk_player_id"]: p for p in players}
+    missing = sorted({by_id[d]["name"] for lu in lineups for d in lu
+                      if d in by_id and by_id[d]["q"] is None and not by_id[d]["out"]})
+    field_lineups, source = field_for(con, sport, gid, run_id, sl, {p["dk_player_id"] for p in players if p["out"]})
+    if not field_lineups:
+        raise ValueError("The field simulation found no legal lineups for this slate.")
+    res = simulate(sport, players, lineups, field_lineups, contest, seed=(gid, run_id))
+    for lu, r in zip(lineups, res["lineups"]):
+        r["tagged"] = [by_id[d]["name"] for d in lu if d in by_id and by_id[d]["tagged"]]
+        r["out"] = [by_id[d]["name"] for d in lu if d in by_id and by_id[d]["out"]]
+    res.update(field=dict(source, lineups=len(field_lineups)), contest=contest, run_id=run_id,
+               missing=missing, proven=False)
+    if save:
+        with con:
+            con.execute("INSERT INTO cash_predictions (draft_group_id, run_id, created_at, lock_utc, contest, field,"
+                        " lineups, cash) VALUES (?,?,?,?,?,?,?,?)",
+                        (gid, run_id, ownership._iso(now), ownership._iso(sl["lock"]), json.dumps(contest),
+                         json.dumps(res["field"]), json.dumps(lineups),
+                         json.dumps([round(r["cash"], 4) for r in res["lineups"]])))
+    return res

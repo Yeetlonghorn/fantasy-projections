@@ -128,18 +128,19 @@ $("csv").onclick=()=>{ // built from the lineups on screen, so the file always m
   const txt="QB,RB,RB,WR,WR,WR,TE,FLEX,DST\n"+S.lus.map(lu=>lu.players.map(p=>p.dk_player_id).join(",")).join("\n")+"\n";
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv"}));a.download=`dk_lineups_${S.lusDg}.csv`;a.click();
 };
+const CASH=window.fpSport==="nba"?null:cashBox({el:$("cash"),sport:"nfl",state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),redraw:()=>cards()});
 function show(j){
   $("expo").innerHTML=j.exposure.map(e=>`<tr><td class="l"><span class="pos ${e.position}">${e.position}</span> ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
   S.lus=j.lineups;
-  cards();
+  cards();CASH.run();
 }
 function cards(){
-  $("cards").innerHTML=S.lus.map((lu,i)=>`<div class="card"><div class="h"><span style="flex:none">#${i+1} ${LL.btn(i)}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()}</span></div><table>`+
+  $("cards").innerHTML=CASH.order(S.lus.length).map(i=>[S.lus[i],i]).map(([lu,i])=>`<div class="card"><div class="h"><span style="flex:none">#${i+1} ${LL.btn(i)}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()}</span></div>${CASH.line(i)}<table>`+
     lu.players.map(p=>`<tr><td class="mut">${p.slot}</td><td class="l" title="${esc(p.name)}"><div class="nm"><span class="n">${esc(p.name)}</span>${lowMkt(p)}</div></td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>").join("");
   LL.marks();
 }
 async function loadPool(){
-  S.lock.clear();S.excl.clear();S.exp={};S.slot={};$("cards").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;S.lus=[];
+  S.lock.clear();S.excl.clear();S.exp={};S.slot={};$("cards").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;S.lus=[];CASH.clear();
   if(!S.run||!S.dg){S.pool=[];S.kicks=[];S.swap=null;render();LL.load();$("err").textContent=S.dg?"No run for this week.":"";return}
   $("err").textContent="";
   const dg=S.dg,run=S.run;

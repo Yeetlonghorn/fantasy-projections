@@ -121,17 +121,18 @@ $("ncsv").onclick=()=>{ // built from the lineups on screen, so the file always 
   const txt="PG,SG,SF,PF,C,G,F,UTIL\n"+S.lus.map(lu=>lu.players.map(p=>p.dk_player_id).join(",")).join("\n")+"\n";
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv"}));a.download=`dk_nba_lineups_${S.lusDg}.csv`;a.click();
 };
+const CASH=cashBox({el:$("ncash"),sport:"nba",state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),redraw:()=>cards()});
 function show(j){
   $("nexpo").innerHTML=j.exposure.map(e=>`<tr><td class="l">${posBadge(e.position)} ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
   S.lus=j.lineups;
-  cards();
+  cards();CASH.run();
 }
 function cards(){
-  $("ncards").innerHTML=S.lus.map((lu,i)=>`<div class="card"><div class="h"><span style="flex:none">#${i+1} ${LL.btn(i)}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()}</span></div><table>`+
+  $("ncards").innerHTML=CASH.order(S.lus.length).map(i=>[S.lus[i],i]).map(([lu,i])=>`<div class="card"><div class="h"><span style="flex:none">#${i+1} ${LL.btn(i)}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()}</span></div>${CASH.line(i)}<table>`+
     lu.players.map(p=>`<tr><td class="mut">${esc(p.slot)}</td><td class="l" title="${esc(p.name)}"><div class="nm"><span class="n">${esc(p.name)}</span>${injChip(p)}${startChip(p)}${lowMkt(p)}</div></td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>").join("");
   LL.marks();
 }
-function clearResults(){S.lus=[];$("ncards").innerHTML="";$("nexpo").innerHTML="";$("ncsv").disabled=true;$("nstatus").textContent=""}
+function clearResults(){S.lus=[];CASH.clear();$("ncards").innerHTML="";$("nexpo").innerHTML="";$("ncsv").disabled=true;$("nstatus").textContent=""}
 
 // ---- loading
 async function loadPool(){

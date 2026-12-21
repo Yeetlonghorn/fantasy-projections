@@ -462,6 +462,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
 
     stat_rows = []
     fp_rows = []
+    quantiles = {}   # player_id -> DK points if he plays (fp.model.simulate.quantile_grid), for Cash %
     def status_cols(pid):
         s_ = st.get(pid) or {}
         return (s_.get("status"), s_.get("source"), s_.get("starter"), pulled.get(pid),
@@ -480,6 +481,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
                                            play_chance=play,
                                            ranges=None if player_ranges is None else
                                            player_ranges.for_player(pid, d["minutes"], d["prop"]))
+        quantiles[pid] = sim["q"]
         for stat in nba_db.STATS:
             if stat in means:
                 c = single.get(pid, {}).get(stat)
@@ -527,7 +529,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     if live_started:
         notes += "; started without a pre-tip run (projected live): " + ", ".join(sorted(live_started))
     return {"fp_rows": fp_rows, "stat_rows": stat_rows, "team_rows": team_rows, "frozen": frozen, "notes": notes,
-            "settings": settings}
+            "settings": settings, "quantiles": [(r[0], quantiles[r[0]]) for r in fp_rows if r[0] in quantiles]}
 
 
 def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetime] = None) -> Optional[int]:
@@ -558,6 +560,8 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
             "INSERT INTO team_minutes (run_id, game_id, team, target_minutes, minutes_sum, market_minutes, "
             "fill_scale, points_scale, implied_points, flag, out_minutes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             [(run_id,) + r for r in team_rows])
+        con.executemany("INSERT INTO dk_quantiles (run_id, player_id, q) VALUES (?,?,?)",
+                        [(run_id,) + r for r in res["quantiles"]])
         for gid, src in frozen.items():
             con.execute(
                 "INSERT INTO fp_projections (run_id, player_id, scoring, name, position, team, opp, game_id, minutes, "
