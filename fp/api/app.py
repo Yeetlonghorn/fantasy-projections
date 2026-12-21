@@ -924,6 +924,66 @@ def optimize_csv(req: OptimizeRequest):
     )
 
 
+# --------------------------------------------------------------------------- locked lineups
+class LockedPlayer(BaseModel):
+    dk_player_id: int
+    slot: str
+    proj: float
+
+
+class LockedLineup(BaseModel):
+    sport: str
+    draft_group_id: int
+    players: List[LockedPlayer]
+
+
+@app.get("/api/locked_lineups")
+def locked_lineups(sport: str, draft_group_id: int):
+    """The slate's locked lineups, oldest first: [{id, sport, draft_group_id, salary, proj, created_at, players
+    [{dk_player_id, slot, name, team, position, salary, start_utc, proj}]}]. proj = when it was locked."""
+    from fp import locked_lineups as ll
+    sport = _sport(sport)
+    con = _con()
+    try:
+        return ll.list_lineups(con, sport, draft_group_id)
+    finally:
+        con.close()
+
+
+@app.post("/api/locked_lineups")
+def save_locked_lineup(body: LockedLineup):
+    """Save one built lineup. 422 = not a full lineup of that slate; saving it twice keeps one."""
+    from fp import locked_lineups as ll
+    sport = _sport(body.sport)
+    con = _con()
+    try:
+        sal = nba_db.connect() if sport == "nba" else con
+        try:
+            return ll.save(con, sal, sport, body.draft_group_id, [p.model_dump() for p in body.players])
+        finally:
+            if sal is not con:
+                sal.close()
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        con.close()
+
+
+@app.delete("/api/locked_lineups/{lineup_id}")
+def delete_locked_lineup(lineup_id: int):
+    """deleted = False when it was already gone (removed in another browser)."""
+    from fp import locked_lineups as ll
+    con = _con()
+    try:
+        return {"deleted": ll.delete(con, lineup_id)}
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        con.close()
+
+
 # --------------------------------------------------------------------------- data refresh
 def _refresh(odds_only: bool = True, sport: str = "nfl"):
     import os
