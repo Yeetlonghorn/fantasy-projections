@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from fp import db, nba_db
+from fp import db, injuries, nba_db
 from fp.markets import IDP_POSITIONS, IDP_STATS, KICKER_STATS
 
 WEB_DIR = Path(__file__).resolve().parent.parent.parent / "web"
@@ -298,12 +298,7 @@ def projections(
             sources.setdefault(r["player_id"], {})[r["stat"]] = r["source"]
             n_books.setdefault(r["player_id"], {})[r["stat"]] = r["n_books"]
 
-        inj: dict[str, dict] = {}
-        for r in con.execute(
-            "SELECT player_id, status, detail, updated_at FROM injuries "
-            "WHERE player_id IS NOT NULL ORDER BY updated_at ASC"
-        ):
-            inj[r["player_id"]] = {"status": r["status"], "detail": r["detail"]}
+        inj = injuries.week_statuses(con, season, week)
 
         if draft_group_id is None:
             sl = _slates(con, season, week)

@@ -41,6 +41,9 @@ _Avoid_: projected minutes
 Whether a player is expected to play on a game day: from his entry on RotoWire's lineups page, else his Sleeper injury status. OUT means 0 minutes; Doubtful, Questionable, Probable, GTD and DTD are shown only.
 _Avoid_: injury status (that's Sleeper's own field, one of the two sources)
 
+**Leftover Out** (NFL):
+An Out from last week's game with no news since the new week started. Shown as Questionable and projected as if he plays (ADR 0028).
+
 **Team fill** (NBA):
 The minutes a team's prop players leave of 240 + expected overtime (241.5), given to its players without props: split by position group (G, F, C) in the team's recent mix of minutes, then by each player's baseline: his team-recent minutes (his minutes in the team's last 10 games / the games he played, at least 5), at least 27 for a RotoWire starter. No cap but 48; a fill player past 1.5x his baseline flags the team (ADR 0023; older runs: capped at 1.5x or 40). A team goes over 241.5 only when its prop players' minutes do, and is flagged.
 
