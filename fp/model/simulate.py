@@ -8,6 +8,9 @@ Structure (keeps volume and yards correlated, which drives sd and the DK 100/300
   receiving: tgt ~ NB(r=10); rec ~ Bin(tgt, catch%); yds ~ Gamma(1.2*rec, ypr/1.2)
              TDs ~ Poisson(lam * (0.3 + 0.7*rec/E[rec]))
   fumbles_lost, two_pt ~ Poisson.
+Player ranges (ADR 0029): `ranges` (fp.model.nfl_ranges.NflRanges.for_player) replaces the fixed volume spread
+(the r above) and yards-per-touch spread (the gamma shapes above) with the player's fitted ones, the same ones the
+price solver used; a part that is None, or no ranges at all, keeps the fixed one.
 TD multipliers have expectation 1, so stat means are preserved. Reported fantasy mean = exact linear
 mean of the stat means (+ simulated expected bonus for dk); sd/quantiles come from the draws, shifted
 by the small Monte Carlo error in the linear part. The band is widened if needed so p10 <= mean <= p90.
@@ -19,9 +22,13 @@ import zlib
 import numpy as np
 
 from fp.markets import SCORING, SCORING_SYSTEMS
+from fp.model.ranges import nb_size
 from fp.model.scoring import points, points_draws
 
 N_SIMS = 5000
+# The fixed spreads per group (volume r, yards-per-touch gamma shape), used where a player range is missing.
+FIXED_SIZE = {"pass": 60.0, "rush": 15.0, "rec": 10.0}
+FIXED_SHAPE = {"pass": 1.2, "rush": 0.7, "rec": 1.2}
 
 
 def _seed(key: str) -> int:
@@ -45,7 +52,16 @@ def _poisson(rng, lam):
     return rng.poisson(np.maximum(lam, 0.0)).astype(float)
 
 
-def simulate_stats(means: dict, n: int = N_SIMS, seed: int | str = 0) -> dict[str, np.ndarray]:
+def _spread(ranges, group: str, volume_mean: float) -> tuple[float, float]:
+    """(negative binomial size, gamma shape per touch) of one group."""
+    size, shape = FIXED_SIZE[group], FIXED_SHAPE[group]
+    r = (ranges or {}).get(group) or {}
+    if r.get("volume") is not None:
+        size = float(nb_size(volume_mean, *r["volume"]))
+    return size, float(r["shape"]) if r.get("shape") is not None else shape
+
+
+def simulate_stats(means: dict, n: int = N_SIMS, seed: int | str = 0, ranges: dict | None = None) -> dict[str, np.ndarray]:
     rng = np.random.default_rng(_seed(seed) if isinstance(seed, str) else seed)
     g = lambda k: float(means.get(k) or 0.0)  # noqa: E731
     d = {}
@@ -53,9 +69,10 @@ def simulate_stats(means: dict, n: int = N_SIMS, seed: int | str = 0) -> dict[st
     ma, mc, my = g("pass_att"), g("pass_cmp"), g("pass_yds")
     if ma > 0.5 and my > 0:
         mc = mc if 0 < mc < ma else 0.65 * ma
-        att = _nb(rng, ma, 60, n)
+        size, shape = _spread(ranges, "pass", ma)
+        att = _nb(rng, ma, size, n)
         cmp_ = rng.binomial(att.astype(int), min(mc / ma, 0.95)).astype(float)
-        yds = _gamma_sum(rng, cmp_, my / mc, 1.2)
+        yds = _gamma_sum(rng, cmp_, my / mc, shape)
         d.update(pass_att=att, pass_cmp=cmp_, pass_yds=yds,
                  pass_tds=_poisson(rng, g("pass_tds") * (0.4 + 0.6 * yds / my)),
                  pass_int=_poisson(rng, g("pass_int") * att / ma))
@@ -65,8 +82,9 @@ def simulate_stats(means: dict, n: int = N_SIMS, seed: int | str = 0) -> dict[st
     # rushing
     mra, mry = g("rush_att"), g("rush_yds")
     if mra > 0.05 and mry > 0:
-        att = _nb(rng, mra, 15, n)
-        yds = _gamma_sum(rng, att, mry / mra, 0.7)
+        size, shape = _spread(ranges, "rush", mra)
+        att = _nb(rng, mra, size, n)
+        yds = _gamma_sum(rng, att, mry / mra, shape)
         d.update(rush_att=att, rush_yds=yds, rush_tds=_poisson(rng, g("rush_tds") * (0.3 + 0.7 * att / mra)))
     else:
         d.update(rush_att=np.full(n, mra), rush_yds=np.full(n, mry), rush_tds=_poisson(rng, np.full(n, g("rush_tds"))))
@@ -75,9 +93,10 @@ def simulate_stats(means: dict, n: int = N_SIMS, seed: int | str = 0) -> dict[st
     if mr > 0.05 and mry2 > 0:
         if mt < mr:
             mt = mr / 0.7
-        tgt = _nb(rng, mt, 10, n)
+        size, shape = _spread(ranges, "rec", mr)    # fitted on catches: a share of targets keeps their size
+        tgt = _nb(rng, mt, size, n)
         rec = rng.binomial(tgt.astype(int), min(mr / mt, 0.98)).astype(float)
-        yds = _gamma_sum(rng, rec, mry2 / mr, 1.2)
+        yds = _gamma_sum(rng, rec, mry2 / mr, shape)
         d.update(targets=tgt, rec=rec, rec_yds=yds, rec_tds=_poisson(rng, g("rec_tds") * (0.3 + 0.7 * rec / mr)))
     else:
         d.update(targets=np.full(n, mt), rec=np.full(n, mr), rec_yds=np.full(n, mry2),
@@ -96,9 +115,9 @@ def summarize(values: np.ndarray, exact_mean: float | None = None) -> dict:
             "p50": float(q50), "p90": float(max(q90, mean))}
 
 
-def fantasy_distribution(means: dict, n: int = N_SIMS, seed: int | str = 0) -> tuple[dict, dict]:
+def fantasy_distribution(means: dict, n: int = N_SIMS, seed: int | str = 0, ranges: dict | None = None) -> tuple[dict, dict]:
     """-> ({scoring: {mean, sd, p10, p50, p90}}, {stat: sd})."""
-    draws = simulate_stats(means, n, seed)
+    draws = simulate_stats(means, n, seed, ranges)
     out = {}
     for sc in SCORING_SYSTEMS:
         pts = points_draws(draws, sc)
