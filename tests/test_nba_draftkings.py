@@ -116,6 +116,45 @@ def test_match_players_by_name_and_team(con):
     assert len(um) == 138 and {"name": "Anthony Edwards", "team": "MIN"} in um
 
 
+def _dk_row(con, gid, dkid, name, team, day=DAY):
+    con.execute("INSERT INTO dk_salaries (draft_group_id, dk_player_id, name, position, roster_positions, salary,"
+                " team, game_day, fetched_at) VALUES (?,?,?,'PG','PG/G/UTIL',5000,?,?,'x')", (gid, dkid, name, team, day))
+
+
+def test_known_dk_names_that_differ_from_sleeper_match_and_nothing_is_guessed(con):
+    for pid, name, team in (("sarr", "Alex Sarr", "WAS"), ("ej", "Elijah Harkless", "DET"), ("gg", "GG Jackson", "MEM"),
+                            ("ty", "Tyler Jones", "WAS"), ("jal", "Jalen Williams", "OKC")):
+        _player(con, pid, name, team)
+    rows = [("Alexandre Sarr", "WAS"), ("EJ Harkless", "DET"), ("Gregory Jackson II", "MEM"),
+            ("Gabriel Jackson", "MEM"), ("Terrance Jones", "WAS"),   # same last name and initial: somebody else
+            ("Jaylin Williams", "OKC")]
+    for i, (name, team) in enumerate(rows):
+        _dk_row(con, 1, i, name, team)
+    con.commit()
+    assert dk.match_players(con, DAY) == 3
+    got = dict(con.execute("SELECT name, player_id FROM dk_salaries").fetchall())
+    assert got == {"Alexandre Sarr": "sarr", "EJ Harkless": "ej", "Gregory Jackson II": "gg", "Gabriel Jackson": None,
+                   "Terrance Jones": None, "Jaylin Williams": None}
+
+
+def test_a_player_with_dks_own_spelling_wins_over_the_known_other_name(con):
+    _player(con, "gg", "GG Jackson", "MEM")
+    _player(con, "greg", "Gregory Jackson", "MEM")
+    _dk_row(con, 1, 1, "Gregory Jackson", "MEM")
+    con.commit()
+    dk.match_players(con, DAY)
+    assert con.execute("SELECT player_id FROM dk_salaries").fetchone()[0] == "greg"
+
+
+def test_matching_every_day_fills_in_past_slates(con):
+    _player(con, "sarr", "Alex Sarr", "WAS")
+    _dk_row(con, 1, 1, "Alexandre Sarr", "WAS", "2026-12-08")
+    _dk_row(con, 2, 2, "Alexandre Sarr", "WAS")
+    con.commit()
+    assert dk.match_players(con, DAY) == 1
+    assert dk.match_players(con) == 1
+
+
 def test_import_csv_stores_a_synthetic_slate_and_reimport_replaces_it(con):
     a = dk.import_salary_csv(con, NIGHT, label="DKSalaries", now=BEFORE)
     assert a["draft_group_id"] < 0 and a["game_day"] == DAY and a["rows"] == 141 and a["games"] == 4

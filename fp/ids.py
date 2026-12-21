@@ -25,6 +25,7 @@ NICKNAMES = {
     "gabedavis": "gabrieldavis",
     "chigokonkwo": "chigoziemokonkwo",
     "cdlamb": "ceedeelamb",
+    "bamknight": "zonovanknight",
 }
 # First-name equivalents (tried in both directions).
 FIRST = {
