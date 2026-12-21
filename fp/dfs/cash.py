@@ -24,8 +24,6 @@ from fp.model import together
 from fp.model.simulate import QUANTILES, unpack_quantiles
 
 N_SIMS = 4000
-# Contest types, as DraftKings runs them: share of entries paid, and prize as a multiple of the fee.
-PRESETS = {"double_up": {"paid_share": 0.435, "prize_x": 2.0}, "fifty_fifty": {"paid_share": 0.5, "prize_x": 1.8}}
 NIGHTS = {"bad": 10, "typical": 50, "good": 90}     # percentiles of how many of your lineups cash
 NFL_OUT = {"Out", "IR", "PUP", "Sus", "NA", "COV"}
 NFL_TAGGED = {"Questionable", "Doubtful"}

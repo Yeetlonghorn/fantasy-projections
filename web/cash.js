@@ -45,8 +45,8 @@ function cashBox(o){
     finally{if(my===seq){busy=false;draw();o.redraw()}}
   }
   function line(i){const x=R&&R.lineups[i];if(!x)return "";
-    const warn=x.out.length?` <span class="err" title="Ruled OUT: scores 0">OUT: ${esc(x.out.join(", "))}</span>`
-      :x.tagged.length?` <span class="tagw" title="Injury-tagged: Cash % assumes he plays">⚠ ${esc(x.tagged.join(", "))}</span>`:"";
+    const warn=(x.out.length?` <span class="err" title="Ruled OUT: scores 0">OUT: ${esc(x.out.join(", "))}</span>`:"")
+      +(x.tagged.length?` <span class="tagw" title="Injury-tagged: Cash % assumes he plays">⚠ ${esc(x.tagged.join(", "))}</span>`:"");
     return `<div class="cashl"><b>Cash ${pct(x.cash)}</b> <span class="mut">break-even ${pct(R.break_even)}</span> · <span class="${x.profit>=0?"up":"down"}">${money(x.profit)}</span> <span class="mut">expected</span>${warn}</div>`}
   function order(n){const ix=[...Array(n).keys()];
     if(sort==="cash"&&R&&R.lineups.length===n)ix.sort((a,b)=>R.lineups[b].cash-R.lineups[a].cash||a-b);return ix}
