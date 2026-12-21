@@ -19,7 +19,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Optional
 
-from fp import db
+from fp import db, injuries
 from fp.markets import IDP_POSITIONS, SCORING, SCORING_SYSTEMS
 from fp.model import dst as dst_mod
 from fp.model import dst_sacks
@@ -50,7 +50,7 @@ def _q(con, sql, args=()):
         return []
 
 
-def build_rosters(con, teams: set[str], market: dict, notes: list) -> dict[str, list[dict]]:
+def build_rosters(con, teams: set[str], market: dict, notes: list, inj: dict) -> dict[str, list[dict]]:
     players = {}
     for r in _q(con, f"SELECT * FROM players WHERE position IN ({','.join('?' * len(POSITIONS))})", POSITIONS):
         players[r["player_id"]] = dict(r)
@@ -65,10 +65,6 @@ def build_rosters(con, teams: set[str], market: dict, notes: list) -> dict[str, 
     unmatched = _q(con, "SELECT COUNT(*) FROM dk_salaries WHERE player_id IS NULL AND position != 'DST'")
     if unmatched and unmatched[0][0]:
         notes.append(f"{unmatched[0][0]} DK salary rows without player_id skipped")
-    # latest injury status per player
-    inj = {}
-    for r in _q(con, "SELECT player_id, status, updated_at FROM injuries WHERE player_id IS NOT NULL ORDER BY updated_at"):
-        inj[r["player_id"]] = r["status"]
     market_pids = {pid for pid, mkt in market if mkt not in KICK_IDP_MARKETS}
 
     rosters: dict[str, list[dict]] = {t: [] for t in teams}
@@ -83,12 +79,13 @@ def build_rosters(con, teams: set[str], market: dict, notes: list) -> dict[str, 
         pstat = (p.get("status") or "").lower()
         if pstat in SKIP_PLAYER_STATUS and not d and pid not in market_pids:
             continue
-        avail = availability(inj.get(pid))
+        i_ = inj.get(pid) or {}
+        avail = 1.0 if i_.get("carried_out") else availability(i_.get("status"))
         if pstat in OUT_PLAYER_STATUS:
             avail = 0.0
         seen.add(pid)
         rosters[team].append({"pid": pid, "name": p.get("full_name") or (d or {}).get("name") or pid, "pos": pos,
-                              "team": team, "avail": avail, "status": inj.get(pid) or p.get("status"),
+                              "team": team, "avail": avail, "status": i_.get("status") or p.get("status"),
                               "on_dk": d is not None, "salary": d["salary"] if d else None})
     orphan = market_pids - seen
     if orphan:
@@ -103,11 +100,8 @@ def _market_share(stats: dict, scoring: str) -> float:
     return mk / tot if tot > 0 else 0.0
 
 
-def build_def_rosters(con, teams: set[str], by_player: dict) -> dict[str, list[dict]]:
-    """team -> [{pid, name, pos (K/LB/DB), team, avail, status}] from players + latest injuries."""
-    inj = {}
-    for r in _q(con, "SELECT player_id, status FROM injuries WHERE player_id IS NOT NULL ORDER BY updated_at"):
-        inj[r["player_id"]] = r["status"]
+def build_def_rosters(con, teams: set[str], by_player: dict, inj: dict) -> dict[str, list[dict]]:
+    """team -> [{pid, name, pos (K/LB/DB), team, avail, status}] from players + inj (injuries.week_statuses)."""
     out: dict[str, list[dict]] = {t: [] for t in teams}
     for r in _q(con, "SELECT * FROM players"):
         pos = DEF_POS_MAP.get((r["position"] or "").upper())
@@ -117,9 +111,12 @@ def build_def_rosters(con, teams: set[str], by_player: dict) -> dict[str, list[d
         pstat = (r["status"] or "").lower()
         if pstat in SKIP_PLAYER_STATUS and r["player_id"] not in by_player:
             continue
-        avail = 0.0 if pstat in OUT_PLAYER_STATUS else availability(inj.get(r["player_id"]))
+        i_ = inj.get(r["player_id"]) or {}
+        avail = 1.0 if i_.get("carried_out") else availability(i_.get("status"))
+        if pstat in OUT_PLAYER_STATUS:
+            avail = 0.0
         out[team].append({"pid": r["player_id"], "name": r["full_name"] or r["player_id"], "pos": pos, "team": team,
-                          "avail": avail, "status": inj.get(r["player_id"]) or r["status"]})
+                          "avail": avail, "status": i_.get("status") or r["status"]})
     return out
 
 
@@ -137,9 +134,9 @@ def _lb_db_cap(prow_all: list[dict], tw: dict, real: set) -> float:
     return min(max(num / den + 0.05, 0.65), 0.92) if den > 500 else idp_mod.LB_DB_SHARE
 
 
-def project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes):
+def project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes, inj):
     """Kicker + IDP stat rows and fp rows (std/half/ppr). Degrades to model/replacement levels without data."""
-    rosters = build_def_rosters(con, set(ctx), by_player)
+    rosters = build_def_rosters(con, set(ctx), by_player, inj)
     rows_by_pid, prow_all = recent_player_rows(con, season, week, gsis_map, n=kicker_mod.KICK_GAMES)
     team_rows = [dict(r) for r in _q(con, """SELECT * FROM team_week_stats WHERE (season=? AND week<?) OR season=?
                                               ORDER BY season DESC, week DESC""", (season, week, season - 1))]
@@ -263,7 +260,11 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
         by_player.setdefault(pid, {})[mkt] = (v["mean"], v["n_books"])
     gsis_map = {r["gsis_id"]: r["player_id"] for r in _q(con, "SELECT gsis_id, player_id FROM players WHERE gsis_id IS NOT NULL")}
     hist = load_history(con, season, week, gsis_map)
-    rosters = build_rosters(con, set(ctx), market, notes)
+    inj = injuries.week_statuses(con, season, week)
+    rosters = build_rosters(con, set(ctx), market, notes, inj)
+    n_carried = sum(1 for ps in rosters.values() for p in ps if (inj.get(p["pid"]) or {}).get("carried_out"))
+    if n_carried:
+        notes.append(f"{n_carried} offensive players Out last week, no news yet: projected as playing")
 
     created = now_dt.replace(microsecond=0).isoformat()
     stat_rows, fp_rows = [], []
@@ -326,7 +327,7 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
             notes.append(f"{team}: DST failed")
 
     try:
-        k_stats, k_fp, kd_counts = project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes)
+        k_stats, k_fp, kd_counts = project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes, inj)
         stat_rows += k_stats
         fp_rows += k_fp
     except Exception:  # noqa: BLE001

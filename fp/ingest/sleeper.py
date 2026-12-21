@@ -73,7 +73,7 @@ def load_players(con, data: dict) -> int:
         ))
         if p.get("injury_status"):
             inj.append((rows[-1][0], name, team, p["injury_status"], p.get("injury_notes") or p.get("injury_body_part"),
-                        "sleeper", now))
+                        "sleeper", now, p.get("news_updated")))
     with con:
         con.executemany(
             """INSERT INTO players(player_id,full_name,search_name,position,team,gsis_id,espn_id,status,updated_at)
@@ -82,7 +82,8 @@ def load_players(con, data: dict) -> int:
                position=excluded.position, team=excluded.team, gsis_id=excluded.gsis_id, espn_id=excluded.espn_id,
                status=excluded.status, updated_at=excluded.updated_at""", rows)
         con.execute("DELETE FROM injuries WHERE source='sleeper'")
-        con.executemany("INSERT INTO injuries(player_id,raw_name,team,status,detail,source,updated_at) VALUES(?,?,?,?,?,?,?)", inj)
+        con.executemany("INSERT INTO injuries(player_id,raw_name,team,status,detail,source,updated_at,news_updated) "
+                        "VALUES(?,?,?,?,?,?,?,?)", inj)
     return len(rows)
 
 
