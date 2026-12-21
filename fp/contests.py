@@ -256,7 +256,8 @@ def import_results(con: sqlite3.Connection, text: str, file_name: Optional[str] 
         sport = r[0] if r else None
     sport = sport or (sport_hint or "").lower() or None
     if not sport:
-        raise ValueError("Couldn't tell if this contest is NFL or NBA.")
+        raise ValueError("Couldn't tell if this contest is NFL or NBA. Pick the sport in the filter and upload it "
+                         "again.")
     replaced = con.execute("SELECT 1 FROM dk_contest_results WHERE contest_key=?", (key,)).fetchone() is not None
     con.execute("DELETE FROM dk_contest_standings WHERE contest_key=?", (key,))
     con.execute("DELETE FROM dk_contest_players WHERE contest_key=?", (key,))
@@ -277,7 +278,7 @@ def import_results(con: sqlite3.Connection, text: str, file_name: Optional[str] 
     user = get_username(con)
     mine = sum(1 for s in res["standings"] if user and s["username"].lower() == user.lower())
     return {"contest_key": key, "sport": sport, "entries": len(res["standings"]), "players": len(res["players"]),
-            "mine": mine, "replaced": replaced}
+            "mine": mine, "replaced": replaced, "deleted": key in deleted_ids(con)}
 
 
 def _save_raw(raw_dir: Optional[Path], name: str, text: str) -> Optional[Path]:
@@ -317,29 +318,81 @@ def _totals(rows: List[sqlite3.Row]) -> dict:
             "cashed": cashed, "cash_rate": round(cashed / len(rows), 4) if rows else None}
 
 
-def summary(con: sqlite3.Connection, sport: str) -> dict:
-    rows = con.execute("SELECT * FROM dk_entries WHERE sport=? ORDER BY contest_date, entry_key", (sport,)).fetchall()
+def _cid(r: sqlite3.Row) -> str:
+    """Id of the contest an entry belongs to (the entry's own key when DK gave no contest key)."""
+    return r["contest_key"] or r["entry_key"]
+
+
+def deleted_ids(con: sqlite3.Connection) -> Dict[str, str]:
+    """Contest id -> when the Owner deleted it."""
+    return {r[0]: r[1] for r in con.execute("SELECT contest_id, deleted_at FROM dk_deleted_contests")}
+
+
+def delete(con: sqlite3.Connection, ids: List[str]) -> int:
+    """Leave these contests out of every total and list, also after the history is uploaded again. Returns how many
+    were newly deleted; unknown ids are ignored. Saved rows stay so restore() can undo it."""
+    known = {_cid(r) for r in con.execute("SELECT contest_key, entry_key FROM dk_entries")}
+    known |= {r[0] for r in con.execute("SELECT contest_key FROM dk_contest_results")}
+    todo = (set(ids) & known) - set(deleted_ids(con))
+    now = _now()
+    con.executemany("INSERT INTO dk_deleted_contests (contest_id, deleted_at) VALUES (?, ?)",
+                    [(i, now) for i in sorted(todo)])
+    con.commit()
+    return len(todo)
+
+
+def restore(con: sqlite3.Connection, ids: List[str]) -> int:
+    """Undo delete(). Returns how many contests came back."""
+    todo = set(ids) & set(deleted_ids(con))
+    con.executemany("DELETE FROM dk_deleted_contests WHERE contest_id=?", [(i,) for i in sorted(todo)])
+    con.commit()
+    return len(todo)
+
+
+def summary(con: sqlite3.Connection, sports: Optional[List[str]] = None, game_type: Optional[str] = None,
+            date_from: Optional[str] = None, date_to: Optional[str] = None, search: Optional[str] = None,
+            has_results: Optional[bool] = None) -> dict:
+    """Profit/loss and contest list. Every filter is optional and applies to the totals, chart and groups alike.
+
+    sports: e.g. ["nfl", "nba"], None = every sport. game_type: exact DK type ("Unknown" = none given).
+    date_from / date_to: 'YYYY-MM-DD', both included. search: text in the contest name or id, any case.
+    has_results: only contests with (True) or without (False) uploaded full results.
+    Deleted contests are never counted; they are listed under "deleted" whatever the filters."""
     results = {r["contest_key"]: r for r in con.execute("SELECT * FROM dk_contest_results")}
     user = get_username(con).lower()
+    gone = deleted_ids(con)
+    needle = (search or "").strip().lower()
+    everything = con.execute("SELECT * FROM dk_entries ORDER BY contest_date, entry_key").fetchall()
+    live = [r for r in everything if _cid(r) not in gone]
+
+    def keep(r) -> bool:
+        day = (r["contest_date"] or "")[:10]
+        return ((sports is None or r["sport"] in sports)
+                and (not game_type or (r["game_type"] or "Unknown") == game_type)
+                and (not date_from or day >= date_from)
+                and (not date_to or (day != "" and day <= date_to))
+                and (not needle or needle in (r["contest_name"] or "").lower() or needle in _cid(r).lower())
+                and (has_results is None or (r["contest_key"] in results) == has_results))
+
+    rows = [r for r in live if keep(r)]
 
     contests: Dict[str, dict] = {}
     for r in rows:
-        k = r["contest_key"] or r["entry_key"]
-        c = contests.setdefault(k, {"contest_key": r["contest_key"], "name": r["contest_name"],
-                                    "date": r["contest_date"], "game_type": r["game_type"],
-                                    "field": r["contest_entries"], "places_paid": r["places_paid"],
-                                    "_rows": []})
+        c = contests.setdefault(_cid(r), {"id": _cid(r), "contest_key": r["contest_key"], "sport": r["sport"],
+                                          "name": r["contest_name"], "date": r["contest_date"],
+                                          "game_type": r["game_type"], "field": r["contest_entries"],
+                                          "places_paid": r["places_paid"], "_rows": []})
         c["_rows"].append(r)
     out_contests = []
-    for k, c in contests.items():
+    for c in contests.values():
         rs = c.pop("_rows")
         t = _totals(rs)
         places = [r["place"] for r in rs if r["place"]]
         c.update({"entries": t["entries"], "fees": t["fees"], "winnings": t["winnings"], "profit": t["profit"],
                   "best_place": min(places) if places else None,
-                  "has_results": bool(c["contest_key"] and c["contest_key"] in results)})
+                  "has_results": c["contest_key"] in results})
         out_contests.append(c)
-    out_contests.sort(key=lambda c: (c["date"] or "", c["contest_key"] or ""), reverse=True)
+    out_contests.sort(key=lambda c: (c["date"] or "", c["id"]), reverse=True)
 
     def group(keyf):
         g: Dict[str, list] = {}
@@ -348,28 +401,49 @@ def summary(con: sqlite3.Connection, sport: str) -> dict:
         return [dict(_totals(v), key=k) for k, v in sorted(g.items())]
 
     series, run = [], 0.0
-    for c in sorted(out_contests, key=lambda c: (c["date"] or "", c["contest_key"] or "")):
+    for c in reversed(out_contests):
         run += c["profit"]
         series.append({"date": (c["date"] or "")[:10], "profit": round(run, 2)})
 
-    # uploaded results with no entry-history rows (P/L unknown until the history is uploaded)
-    known = {r["contest_key"] for r in rows if r["contest_key"]}
+    # Uploaded results with no entry-history rows (P/L unknown until the history is uploaded). They have no type or
+    # date, so those filters leave them out.
+    known = {r["contest_key"] for r in everything if r["contest_key"]}
     orphans = []
     for k, r in results.items():
-        if r["sport"] != sport or k in known:
+        if (k in known or k in gone or (sports is not None and r["sport"] not in sports)
+                or game_type or date_from or date_to or has_results is False
+                or (needle and needle not in k.lower() and needle not in (r["file_name"] or "").lower())):
             continue
         mine = con.execute("SELECT COUNT(*), MIN(rank) FROM dk_contest_standings WHERE contest_key=? "
                            "AND LOWER(username)=?", (k, user)).fetchone() if user else (0, None)
-        orphans.append({"contest_key": k, "file_name": r["file_name"], "field": r["n_entries"],
-                        "mine": mine[0], "best_place": mine[1], "imported_at": r["imported_at"]})
+        orphans.append({"id": k, "contest_key": k, "sport": r["sport"], "file_name": r["file_name"],
+                        "field": r["n_entries"], "mine": mine[0], "best_place": mine[1],
+                        "imported_at": r["imported_at"]})
 
-    all_sports = {}
-    for sp, in con.execute("SELECT DISTINCT sport FROM dk_entries"):
-        all_sports[sp] = _totals(con.execute("SELECT * FROM dk_entries WHERE sport=?", (sp,)).fetchall())
-    return {"sport": sport, "username": get_username(con), "totals": _totals(rows), "contests": out_contests,
+    gone_rows: Dict[str, list] = {}
+    for r in everything:
+        if _cid(r) in gone:
+            gone_rows.setdefault(_cid(r), []).append(r)
+    deleted = []
+    for i, when in sorted(gone.items(), key=lambda x: (x[1], x[0]), reverse=True):
+        rs, res = gone_rows.get(i), results.get(i)
+        deleted.append({"id": i, "deleted_at": when,
+                        "sport": rs[0]["sport"] if rs else (res["sport"] if res else None),
+                        "name": rs[0]["contest_name"] if rs else (res["file_name"] if res else None),
+                        "date": rs[0]["contest_date"] if rs else None,
+                        "entries": len(rs) if rs else 0, "profit": _totals(rs)["profit"] if rs else None})
+
+    by_sport: Dict[str, list] = {}
+    for r in live:
+        by_sport.setdefault(r["sport"], []).append(r)
+    return {"username": get_username(con), "totals": _totals(rows), "contests": out_contests,
+            "by_sport": group(lambda r: r["sport"]),
             "by_game_type": group(lambda r: r["game_type"] or "Unknown"),
             "by_month": group(lambda r: (r["contest_date"] or "")[:7] or "Unknown"),
-            "series": series, "results_only": orphans, "all_sports": all_sports}
+            "series": series, "results_only": orphans, "deleted": deleted,
+            # not filtered: what the filters can offer, and each sport's whole record
+            "game_types": sorted({r["game_type"] or "Unknown" for r in live}),
+            "all_sports": {k: _totals(v) for k, v in sorted(by_sport.items())}}
 
 
 def contest(con: sqlite3.Connection, key: str) -> dict:
