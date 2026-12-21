@@ -245,6 +245,13 @@ CREATE TABLE IF NOT EXISTS dk_contest_players (
     fpts             REAL,
     PRIMARY KEY (contest_key, name, roster_position)
 );
+
+-- Contests the Owner deleted on the Contests page. Their rows above stay, but every total and list leaves them out,
+-- so uploading the entry history again does not bring them back and a delete can be undone.
+CREATE TABLE IF NOT EXISTS dk_deleted_contests (
+    contest_id       TEXT PRIMARY KEY,      -- dk_entries.contest_key, or entry_key when DK gave no contest key
+    deleted_at       TEXT NOT NULL
+);
 """
 
 # Projected double-up ownership (ADR 0030), the same two tables in both databases; written by fp.dfs.ownership.

@@ -999,6 +999,10 @@ class ContestSettings(BaseModel):
     username: str = Field("", max_length=100)
 
 
+class ContestIds(BaseModel):
+    ids: List[str]
+
+
 async def _csv_body(request: Request) -> str:
     raw = await request.body()
     if not raw.strip():
@@ -1056,12 +1060,36 @@ async def contest_import_results(request: Request, file_name: Optional[str] = No
 
 
 @app.get("/api/contests")
-def contest_summary(sport: str = "nfl"):
-    """Profit/loss of one sport from the entry history; shape: fp.contests.summary."""
+def contest_summary(sport: str = "nfl,nba", game_type: Optional[str] = None, date_from: Optional[str] = None,
+                    date_to: Optional[str] = None, search: Optional[str] = None, has_results: Optional[bool] = None):
+    """Profit/loss from the entry history, filtered; sport = comma list or "all". Shape: fp.contests.summary."""
     from fp import contests
     con = _con()
     try:
-        return contests.summary(con, sport.lower())
+        sports = None if sport.lower() == "all" else [s.strip() for s in sport.lower().split(",") if s.strip()]
+        return contests.summary(con, sports, game_type=game_type, date_from=date_from, date_to=date_to,
+                                search=search, has_results=has_results)
+    finally:
+        con.close()
+
+
+@app.post("/api/contests/delete")
+def contest_delete(body: ContestIds):
+    """Leave contests out of the record (undo with restore)."""
+    from fp import contests
+    con = _con()
+    try:
+        return {"deleted": contests.delete(con, body.ids)}
+    finally:
+        con.close()
+
+
+@app.post("/api/contests/restore")
+def contest_restore(body: ContestIds):
+    from fp import contests
+    con = _con()
+    try:
+        return {"restored": contests.restore(con, body.ids)}
     finally:
         con.close()
 
