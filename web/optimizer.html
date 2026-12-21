@@ -20,7 +20,8 @@
   <div class="scroll"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
  </div>
  <div>
-  <div class="panel" style="margin-bottom:10px"><h2>Locked lineup</h2><div id="lockboard" class="lockboard"></div></div>
+  <div class="panel" style="margin-bottom:10px"><div class="tabs lltabs" id="lltabs"><button data-t="players">Locked players</button><button data-t="lineups">Locked lineups<span id="llcount"></span></button></div>
+   <div class="llmsg" id="llmsg" hidden></div><div class="err" id="llerr"></div><div id="lockboard" class="lockboard"></div><div id="lllist" class="lockboard lllist" hidden></div></div>
   <div class="panel"><h2>Settings</h2>
    <div class="settings">
     <label>Lineups<input type="number" id="n" value="10" min="1" max="150"></label>
@@ -49,7 +50,8 @@
   <div class="scroll"><table><thead id="nthead"></thead><tbody id="ntbody"></tbody></table></div>
  </div>
  <div>
-  <div class="panel" style="margin-bottom:10px"><h2>Locked lineup</h2><div id="nlockboard" class="lockboard"></div></div>
+  <div class="panel" style="margin-bottom:10px"><div class="tabs lltabs" id="nlltabs"><button data-t="players">Locked players</button><button data-t="lineups">Locked lineups<span id="nllcount"></span></button></div>
+   <div class="llmsg" id="nllmsg" hidden></div><div class="err" id="nllerr"></div><div id="nlockboard" class="lockboard"></div><div id="nlllist" class="lockboard lllist" hidden></div></div>
   <div class="panel"><h2>Settings</h2>
    <div class="settings">
     <label>Lineups<input type="number" id="nn" value="10" min="1" max="150"></label>
@@ -66,5 +68,5 @@
  </div>
 </div>
 <div class="cards" id="ncards"></div></main>
-<script src="sport.js"></script><script src="optimizer.js"></script><script src="nba_optimizer.js"></script><script src="refresh.js"></script><script src="align.js"></script>
+<script src="sport.js"></script><script src="locked_lineups.js"></script><script src="optimizer.js"></script><script src="nba_optimizer.js"></script><script src="refresh.js"></script><script src="align.js"></script>
 </body></html>
