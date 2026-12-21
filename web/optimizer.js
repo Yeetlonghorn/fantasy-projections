@@ -4,9 +4,31 @@ const POS=["ALL","QB","RB","WR","TE","DST"];
 const S={pool:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},run:null,dg:null,sort:"proj",dir:-1,lus:[],lusDg:null,kicks:[],swap:null};
 const val=p=>p.salary?p.proj/(p.salary/1000):0;
 // red ! = little of the projection came from market data (DST market share is only its INT points, so flag only 0)
-const lowMkt=p=>{const m=p.market_share;if(m==null||m>=(p.position==="DST"?1e-9:0.5))return "";
+const isLowMkt=p=>{const m=p.market_share;return m!=null&&m<(p.position==="DST"?1e-9:0.5)};
+// "Leave out low-market players" setting (checkbox id box): red-! players are excluded unless locked
+const lowOut=(p,lock,box)=>{const b=$(box);return !!(b&&b.checked)&&isLowMkt(p)&&!lock.has(p.dk_player_id)};
+const lowMkt=p=>{if(!isLowMkt(p))return "";const m=p.market_share;
   return ` <span class="lowmkt" title="Low market share: ${Math.round(m*100)}% of the projection from betting markets">!</span>`};
 const col={name:p=>p.name,position:p=>p.position,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val};
+// ---- saved work (localStorage): settings for all slates; locks, excludes, max % and swap time per slate
+const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}return null};
+const OPK=dg=>"fp.nflOpt."+dg,SETK="fp.nflOptSettings";
+const SET=["n","min_unique","qb_stack","bring_back","randomness","min_salary","max_exposure","no_opp_dst","no_low_mkt"];
+function saveOpt(){if(!S.dg)return;
+  LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp,swap:S.swapSet?S.swap:null}))}
+function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};S.swapSet=false;
+  let o=null;try{o=JSON.parse(LS(OPK(S.dg))||"null")}catch(e){}
+  if(!o)return;
+  const ids=new Set(S.pool.map(p=>p.dk_player_id));
+  (o.lock||[]).forEach(i=>{if(ids.has(i))S.lock.add(i)});
+  (o.excl||[]).forEach(i=>{if(ids.has(i)&&!S.lock.has(i))S.excl.add(i)});
+  Object.entries(o.exp||{}).forEach(([k,v])=>{if(ids.has(+k))S.exp[k]=v});
+  if(o.swap&&S.kicks.some(k=>k.kickoff_utc===o.swap)){S.swap=o.swap;S.swapSet=true}
+}
+function saveSettings(){const o={};SET.forEach(k=>{const e=$(k);o[k]=e.type==="checkbox"?e.checked:e.value});LS(SETK,JSON.stringify(o))}
+function restoreSettings(){let o=null;try{o=JSON.parse(LS(SETK)||"null")}catch(e){}
+  if(o)SET.forEach(k=>{const e=$(k),v=o[k];if(v==null||v==="")return;if(e.type==="checkbox")e.checked=!!v;else e.value=v});
+  SET.forEach(k=>{$(k).onchange=saveSettings;$(k).oninput=saveSettings})}
 
 function pillUi(){$("pills").innerHTML=POS.map(p=>`<button data-k="${p}" class="${p===S.pos?"on":""}">${p}</button>`).join("");
  $("pills").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.pos=b.dataset.k;pillUi();render()})}
@@ -26,7 +48,7 @@ function swapUi(){const t=S.kicks,sel=$("swaptime");
   const n=S.pool.filter(early).length,lk=S.pool.filter(p=>early(p)&&S.lock.has(p.dk_player_id)).length;
   $("swapinfo").hidden=!n;
   $("swapinfo").textContent=n?`Late swap: ${n} players in games before ${koFmt(S.swap)} are left out unless locked (${lk} locked). Lock the ones already in your lineup.`:""}
-$("swaptime").onchange=e=>{S.swap=e.target.value;render()};
+$("swaptime").onchange=e=>{S.swap=e.target.value;S.swapSet=true;saveOpt();render()};
 function render(){
   swapUi();
   const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"]];
@@ -37,21 +59,21 @@ function render(){
   const rows=S.pool.filter(p=>(S.pos==="ALL"||p.position===S.pos)&&(!q||(p.name+" "+p.team).toLowerCase().includes(q)));
   const f=col[S.sort];
   rows.sort((a,b)=>{const x=f(a),y=f(b);return (typeof x==="string"?x.localeCompare(y):x-y)*S.dir});
-  $("tbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),E=early(p)&&!L,X=S.excl.has(id)||E;
-    return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game kicks off before the swap time: left out unless locked"':""}><td class="l"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}${lowMkt(p)}</td>
+  $("tbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),E=early(p)&&!L,M=lowOut(p,S.lock,"no_low_mkt"),X=S.excl.has(id)||E||M;
+    return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game kicks off before the swap time: left out unless locked"':M?' title="Low market share: left out by the setting unless locked"':""}><td class="l"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}${lowMkt(p)}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
     <td><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button></td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
   $("pinfo").textContent=`(${rows.length}/${S.pool.length})`;
-  document.querySelectorAll("[data-l]").forEach(b=>b.onclick=()=>{const id=+b.dataset.l;S.lock.has(id)?S.lock.delete(id):(S.lock.add(id),S.excl.delete(id));render()});
-  document.querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>{const id=+b.dataset.x;S.excl.has(id)?S.excl.delete(id):(S.excl.add(id),S.lock.delete(id));render()});
+  document.querySelectorAll("[data-l]").forEach(b=>b.onclick=()=>{const id=+b.dataset.l;S.lock.has(id)?S.lock.delete(id):(S.lock.add(id),S.excl.delete(id));saveOpt();render()});
+  document.querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>{const id=+b.dataset.x;S.excl.has(id)?S.excl.delete(id):(S.excl.add(id),S.lock.delete(id));saveOpt();render()});
   document.querySelectorAll("input.ex").forEach(i=>i.onchange=()=>{const v=i.value===""?null:Math.max(0,Math.min(100,+i.value));
-    if(v==null)delete S.exp[i.dataset.id];else S.exp[i.dataset.id]=v});
+    if(v==null)delete S.exp[i.dataset.id];else S.exp[i.dataset.id]=v;saveOpt()});
 }
 function body(){
   const g=id=>+$(id).value, ex={};
   for(const [k,v] of Object.entries(S.exp))ex[k]=v/100;
-  return {run_id:S.run,draft_group_id:S.dg,n:g("n"),locks:[...S.lock],excludes:[...S.excl],exposures:ex,
+  return {run_id:S.run,draft_group_id:S.dg,n:g("n"),locks:[...S.lock],excludes:[...new Set([...S.excl,...S.pool.filter(p=>lowOut(p,S.lock,"no_low_mkt")).map(p=>p.dk_player_id)])],exposures:ex,
     max_exposure:g("max_exposure")/100,min_unique:g("min_unique"),qb_stack:g("qb_stack"),min_salary:g("min_salary"),bring_back:g("bring_back"),
     randomness:g("randomness"),no_opp_dst:$("no_opp_dst").checked,swap_utc:S.swap};
 }
@@ -96,7 +118,7 @@ async function loadPool(){
   const dg=S.dg,run=S.run;
   const pool=await (await fetch(`/api/pool?run_id=${run}&draft_group_id=${dg}`)).json();
   if(dg!==S.dg||run!==S.run)return; // a newer slate/week was chosen meanwhile
-  S.pool=pool;S.kicks=kicks(pool);S.swap=defSwap();render();
+  S.pool=pool;S.kicks=kicks(pool);S.swap=defSwap();restoreOpt();render();
 }
 async function loadWeek(){
   const [s,w]=$("week").value.split("-");
@@ -138,6 +160,6 @@ $("impfile").onchange=async()=>{
   $("week").onchange=loadWeek;$("slate").onchange=()=>{S.dg=+$("slate").value;
     try{localStorage.setItem("slate-"+$("week").value,S.dg)}catch(e){}loadPool()};
   $("q").oninput=e=>{S.q=e.target.value;render()};
-  $("clear").onclick=()=>{S.lock.clear();S.excl.clear();S.exp={};render()};
-  pillUi();if(WEEKS.length)loadWeek();else $("err").textContent="No projection runs yet.";
+  $("clear").onclick=()=>{S.lock.clear();S.excl.clear();S.exp={};saveOpt();render()};
+  restoreSettings();$("no_low_mkt").addEventListener("change",render);pillUi();if(WEEKS.length)loadWeek();else $("err").textContent="No projection runs yet.";
 })();
