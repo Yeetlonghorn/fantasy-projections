@@ -24,6 +24,7 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 - Rest-of-season (ROS) projections.
 
 ## Proposed, awaiting Owner approval
+- NBA on/off court minutes in the fill (ADR 0028): stints from ESPN play-by-play; small proven gain (-0.04 min MAE), needs a new table and backfill.
 - Ownership-results CSV import and weekly ownership accuracy tracking (needed to calibrate ADR 0011).
 - Backtest projections against actual results.
 - DL IDP projections (tackle props exist).

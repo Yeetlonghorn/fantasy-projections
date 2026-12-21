@@ -40,6 +40,10 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
                       "settings": {"season_weights": [1.0, 0.5, 0.25, 0.125]}, "options": {}}),
     ("points_fit", {"label": "Points fit: fill minutes fitted so team points equal the team total (ADR 0019)",
                     "settings": {"points_fit": True, "minutes_warning": 40.0}, "options": {}}),
+    ("fill_fit", {"label": "Fitted fill: no-prop players' minutes fitted on box scores (ADR 0028)",
+                  "settings": {"fill_fit": nba_db.DEFAULT_SETTINGS["fill_fit"]}, "options": {}}),
+    ("fill_old", {"label": "Fill before ADR 0028: last 10 games, starters at least 27, strict position groups",
+                  "settings": {"fill_fit": None}, "options": {}}),
 ])
 
 
@@ -296,6 +300,7 @@ def _effective_settings(con, run_settings: Optional[str], override: Dict[str, An
             pass
     if "points_fit" not in stored:   # a run before ADR 0019 (or with no stored settings) re-runs the old way
         stored["points_fit"] = False
+    stored.setdefault("fill_fit", None)   # a run before ADR 0028 re-runs with the fill it had
     base.update(stored)
     base.update(override)
     return base

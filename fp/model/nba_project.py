@@ -20,6 +20,10 @@ What is market and what is fill:
   (48 hard). Flags on the player's row (fp_projections.minutes_flag), not the team: a starter whose baseline was
   raised ('Spot starter'), a fill player past fill_flag_factor (1.5) x his baseline. Runs whose settings lack
   these keys: no starter floor, fill capped at min(1.5 x team-recent, 40).
+  ADR 0028 (setting fill_fit): the baseline and the split are fitted on box scores (fp.model.nba_fill): the team's
+  earlier games this season weighted by how recent they are and how much the same players were available, his
+  minutes in today's role, benched games as 0; only a fitted share of the minutes goes through the position groups.
+  It replaces team-recent minutes, starter_minutes and the last-10-games position mix. Runs without it: as above.
 - Recent minutes of a prop player (shown, and used only when no prop implies minutes) count only games of the
   game day's season.
 - Team-recent minutes = his minutes in the team's last 10 final games this season / the games he PLAYED in them,
@@ -57,7 +61,7 @@ import sqlite3
 from typing import Dict, List, Optional
 
 from fp import nba_db, nba_markets, nba_status
-from fp.model import nba_minutes, nba_props, nba_rates, nba_simulate, nba_team
+from fp.model import nba_fill, nba_minutes, nba_props, nba_rates, nba_simulate, nba_team
 
 
 def _team_days(con: sqlite3.Connection, team: str, game_day: str, n: int) -> List[str]:
@@ -195,7 +199,11 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     info = {}
     for r in con.execute("SELECT player_id, full_name, position, team FROM players"):
         r = dict(r)
-        if snapshot is not None and r["player_id"] in snapshot:
+        if snapshot is not None:
+            # a re-run knows the source run's players only: anyone else may have changed teams since (a traded player
+            # would show up on both), and everyone the source run projected has a row in it
+            if r["player_id"] not in snapshot:
+                continue
             r["team"] = snapshot[r["player_id"]].get("team")
             if snapshot[r["player_id"]].get("position") is not None:
                 r["position"] = snapshot[r["player_id"]]["position"]
@@ -292,6 +300,31 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
                         "Spot starter: %s team-recent min, fill baseline raised to %g" % (
                             "no" if not rec else "%.1f" % rec, float(starter_floor)))
                 pool[pid] = max(pool.get(pid, 0.0), float(starter_floor))
+    # ADR 0028 (setting fill_fit): fitted baselines from this season's box scores replace the ones above. The pool is
+    # everyone available without props who has played for the team this season, starts today or just came over. A team
+    # without a final game this season keeps the baselines above. fill_weight = what the fill splits by.
+    fill_fit = settings.get("fill_fit")
+    fill_weight, group_weight = fill_recent, {team: 1.0 for team in team_game}
+    if fill_fit:
+        fill_weight = dict(fill_recent)
+        season = nba_fill.season_before(con, game_day)
+        for team in team_game:
+            avail = {p for p in by_team.get(team, []) if p not in out_set}
+            starters = {p for p in avail if st.get(p, {}).get("starter") is not None}
+            known = nba_fill.played_for(season, team) | starters | set(fill_recent[team])
+            pool = {p for p in avail if p not in single and p in known}
+            base, team_mix, new = nba_fill.team_baselines(season, team, pool, avail, starters or None, fill_fit,
+                                                           positions)
+            if not base:
+                continue
+            fill_recent[team], mix[team], group_weight[team] = base, team_mix, fill_fit["group_weight"]
+            fill_weight[team] = {p: b ** fill_fit["power"] for p, b in base.items()}
+            for p in pool:
+                minutes_flags.pop(p, None)
+            for p in new:
+                minutes_flags[p] = ["Spot starter: no earlier start for this team, fill baseline %.1f leans on the "
+                                    "average starter without props" % base[p]]
+            fill_starters = (fill_starters - pool) | (pool & starters)
     # OUT players that would have been projected get a zero row.
     out_rows = sorted(p for p in out_set if p in single or team_recent[info[p]["team"]].get(p, 0.0) > 0
                       or st[p].get("starter") is not None)
@@ -335,8 +368,8 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         team_props = {p: (proj[p]["minutes"] or 0.0) for p in prop_ids if info[p]["team"] == team}
         prop_min = sum(team_props.values())
         mins, _moved, flag = nba_minutes.team_fill(
-            fill_recent[team], positions, prop_min, nba_minutes.group_minutes(team_props, positions), mix[team],
-            cap_factor=cap_factor)
+            fill_weight[team], positions, prop_min, nba_minutes.group_minutes(team_props, positions), mix[team],
+            cap_factor=cap_factor, group_weight=group_weight[team])
         rsum = sum(raw_recent[team].values())
         scale = sum(mins.values()) / rsum if rsum > 0 else None
         team_info[team] = {"prop_min": prop_min, "scale": scale, "flag": flag, "fill": mins}
@@ -369,10 +402,10 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
                 prop[p] = {"minutes": proj[p]["minutes"], "pts": c["mean"] if c else None,
                            "pts_rate": (proj[p]["rate"] or {}).get("pts")}
             fit = nba_minutes.fit_points(
-                ti["implied"], fill_recent[team], positions, mix[team], prop,
+                ti["implied"], fill_weight[team], positions, mix[team], prop,
                 {p: (proj[p]["rate"] or {}).get("pts") for p in ti["fill"]}, warn=warn,
                 names={p: info[p]["full_name"] for p in list(prop) + list(ti["fill"])}, fixed_points=still,
-                cap_factor=cap_factor)
+                cap_factor=cap_factor, group_weight=group_weight[team])
             for p, m in list(fit["prop"].items()) + list(fit["fill"].items()):
                 proj[p]["minutes"] = m
             ti["fill"] = fit["fill"]
