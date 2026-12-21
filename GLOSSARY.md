@@ -93,6 +93,10 @@ _Avoid_: contest (a contest is one tournament on a slate)
 Cash: ~half the field wins a flat prize. GPP: a large tournament with top-heavy payouts.
 _Avoid_: tournament (say GPP), 50/50 (a kind of cash)
 
+**Double-up**:
+A kind of cash contest: slightly under half the field wins, each about twice the entry fee.
+_Avoid_: 50/50 (its near twin: half the field wins a bit less than twice the fee)
+
 **Rake**:
 DraftKings' fee taken from every contest; an edge must beat it to be +EV.
 
@@ -110,7 +114,7 @@ An optimizer setting (NBA): no player of that team appears in any generated line
 DraftKings' main NBA lineup format: 8 slots PG, SG, SF, PF, C, G (PG/SG), F (SF/PF), UTIL (any), $50,000 cap, players from at least two games. A player may fill any slot in his DK roster positions.
 
 **Ownership**:
-The share of the whole contest field that drafts a player. *Projected* comes from the field simulation; *actual* is DraftKings' "% Drafted" after lock.
+The share of one contest's whole field that drafts a player. It depends on the contest type: a double-up field crowds onto the same players more than a GPP field. *Projected* comes from the field simulation and means double-up ownership unless labeled otherwise; *actual* is DraftKings' "% Drafted" after lock. A player's projected ownership stops changing when his game starts; players still to play keep updating with late news.
 _Avoid_: exposure (that's our own lineups)
 
 **Cumulative ownership**:
