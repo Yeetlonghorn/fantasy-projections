@@ -55,6 +55,9 @@ tr.locked{background:rgba(57,196,138,.08)}tr.excluded{opacity:.4}
 td input.ex{width:54px;padding:1px 4px}
 td.nw{white-space:nowrap}select.slot{font-size:11px;padding:0 2px;margin-left:3px}
 .lockboard table{width:100%}.lockboard td{padding:2px 4px;border:0}.lockboard td.l{width:100%}
+.lltabs{display:flex;gap:6px;margin-bottom:8px}.llmsg{margin:0 0 8px;color:var(--good)}.lltabs~.err:empty{margin:0}
+.lllist{max-height:60vh;overflow:auto}.ll{border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-bottom:8px}
+.ll .h{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px}.ll .h .sp{flex:1}.ll td.l{max-width:0;overflow:hidden}.ll .nm{display:flex;align-items:baseline;gap:4px;min-width:0}.ll .nm .n{overflow:hidden;text-overflow:ellipsis;min-width:0}.ll .nm>:not(.n){flex:none}.ll tr.go{opacity:.6}.ll .miss{color:var(--bad)}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:10px;margin-top:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px;min-width:0}
 .card .h{display:flex;justify-content:space-between;gap:8px;align-items:baseline;font-weight:700;margin-bottom:4px}

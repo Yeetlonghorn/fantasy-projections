@@ -244,6 +244,19 @@ CREATE TABLE IF NOT EXISTS dk_contest_players (
     fpts             REAL,
     PRIMARY KEY (contest_key, name, roster_position)
 );
+
+-- Lineups the Owner locked on the optimizer page, both sports, to late swap from later (fp.locked_lineups).
+CREATE TABLE IF NOT EXISTS locked_lineups (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    sport            TEXT NOT NULL,         -- 'nfl' / 'nba'
+    draft_group_id   INTEGER NOT NULL,
+    lineup_key       TEXT NOT NULL,         -- sorted 'slot:dk_player_id', so one lineup is saved once
+    salary           INTEGER NOT NULL,
+    proj             REAL NOT NULL,         -- DK points when locked
+    players          TEXT NOT NULL,         -- JSON, slot order: dk_player_id, slot, name, team, position, salary, start_utc, proj
+    created_at       TEXT NOT NULL,
+    UNIQUE (sport, draft_group_id, lineup_key)
+);
 """
 
 

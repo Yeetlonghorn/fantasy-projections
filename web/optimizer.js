@@ -81,6 +81,8 @@ function swapUi(){const t=S.kicks,sel=$("swaptime");
   $("swapinfo").hidden=!n;
   $("swapinfo").textContent=n?`Late swap: ${n} players in games before ${koFmt(S.swap)} are left out unless locked (${lk} locked). Lock the ones already in your lineup.`:""}
 $("swaptime").onchange=e=>{S.swap=e.target.value;S.swapSet=true;saveOpt();render()};
+const LL=window.fpSport==="nba"?null:lockedLineups({sport:"nfl",S,pre:"",startKey:"kickoff_utc",fmt:koFmt,next:defSwap,
+  badge:p=>`<span class="pos ${p.position}">${p.position}</span>`,chips:()=>"",changed:()=>{saveOpt();render()}});
 function render(){
   swapUi();
   const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"]];
@@ -143,17 +145,18 @@ function cards(){
   $("cards").innerHTML=o.map(({lu,i})=>{
     const d=Math.round(lu.exposure_sum-avg),c=d>0?"#b45309":d<0?"#2563eb":"inherit";
     const dt=d===0?"±0":(d>0?"+":"−")+Math.abs(d);
-    return `<div class="card"><div class="h"><span style="flex:none">#${i+1}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()} · <span title="${esc(TIP)}">Exp ${Math.round(lu.exposure_sum)}%</span> <span style="color:${c};opacity:.85;font-size:.9em" title="${esc(TIP)}">(${dt} vs avg)</span></span></div><table>`+
+    return `<div class="card"><div class="h"><span style="flex:none">#${i+1} ${LL.btn(i)}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()} · <span title="${esc(TIP)}">Exp ${Math.round(lu.exposure_sum)}%</span> <span style="color:${c};opacity:.85;font-size:.9em" title="${esc(TIP)}">(${dt} vs avg)</span></span></div><table>`+
     lu.players.map(p=>`<tr><td class="mut">${p.slot}</td><td class="l" title="${esc(p.name)}"><div class="nm"><span class="n">${esc(p.name)}</span>${lowMkt(p)}</div></td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>"}).join("");
+  LL.marks();
 }
 async function loadPool(){
   S.lock.clear();S.excl.clear();S.exp={};S.slot={};$("cards").innerHTML="";$("esum").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;S.lus=[];
-  if(!S.run||!S.dg){S.pool=[];S.kicks=[];S.swap=null;render();$("err").textContent=S.dg?"No run for this week.":"";return}
+  if(!S.run||!S.dg){S.pool=[];S.kicks=[];S.swap=null;render();LL.load();$("err").textContent=S.dg?"No run for this week.":"";return}
   $("err").textContent="";
   const dg=S.dg,run=S.run;
   const pool=await (await fetch(`/api/pool?run_id=${run}&draft_group_id=${dg}`)).json();
   if(dg!==S.dg||run!==S.run)return; // a newer slate/week was chosen meanwhile
-  S.pool=pool;S.kicks=kicks(pool);S.swap=defSwap();restoreOpt();render();
+  S.pool=pool;S.kicks=kicks(pool);S.swap=defSwap();restoreOpt();render();LL.load();
 }
 async function loadWeek(){
   const [s,w]=$("week").value.split("-");

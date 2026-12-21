@@ -94,6 +94,9 @@ function render(){
     if(v==null)delete S.exp[i.dataset.id];else S.exp[i.dataset.id]=v;saveOpt()});
 }
 
+const LL=lockedLineups({sport:"nba",S,pre:"n",startKey:"tip_utc",fmt:t=>tipFmt(t),next:defSwap,
+  badge:p=>posBadge(p.position),chips:injChip,changed:()=>{saveOpt();render()}});
+
 // ---- optimize
 function body(){
   const g=id=>+$(id).value,ex={};
@@ -135,8 +138,9 @@ function cards(){
   $("ncards").innerHTML=o.map(({lu,i})=>{
     const d=Math.round(lu.exposure_sum-avg),c=d>0?"#b45309":d<0?"#2563eb":"inherit";
     const dt=d===0?"±0":(d>0?"+":"−")+Math.abs(d);
-    return `<div class="card"><div class="h"><span style="flex:none">#${i+1}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()} · <span title="${esc(TIP)}">Exp ${Math.round(lu.exposure_sum)}%</span> <span style="color:${c};opacity:.85;font-size:.9em" title="${esc(TIP)}">(${dt} vs avg)</span></span></div><table>`+
+    return `<div class="card"><div class="h"><span style="flex:none">#${i+1} ${LL.btn(i)}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()} · <span title="${esc(TIP)}">Exp ${Math.round(lu.exposure_sum)}%</span> <span style="color:${c};opacity:.85;font-size:.9em" title="${esc(TIP)}">(${dt} vs avg)</span></span></div><table>`+
     lu.players.map(p=>`<tr><td class="mut">${esc(p.slot)}</td><td class="l" title="${esc(p.name)}"><div class="nm"><span class="n">${esc(p.name)}</span>${injChip(p)}${startChip(p)}${lowMkt(p)}</div></td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>"}).join("");
+  LL.marks();
 }
 function clearResults(){S.lus=[];S.es=null;$("ncards").innerHTML="";$("nesum").innerHTML="";$("nexpo").innerHTML="";$("ncsv").disabled=true;$("nstatus").textContent=""}
 
@@ -144,15 +148,15 @@ function clearResults(){S.lus=[];S.es=null;$("ncards").innerHTML="";$("nesum").i
 async function loadPool(){
   clearResults();$("nerr").textContent="";
   S.pool=[];S.left=[];S.run=null;S.tips=[];S.swap=null;
-  if(!S.dg){render();leftUi();return}
+  if(!S.dg){render();leftUi();LL.load();return}
   const dg=S.dg,gd=S.gd;
   const r=await fetch(`/api/nba/pool?game_day=${encodeURIComponent(gd)}&draft_group_id=${dg}`);
   if(dg!==S.dg||gd!==S.gd)return; // a newer slate was chosen meanwhile
-  if(!r.ok){notice((await errText(r))+" Press Refresh to build projections.");render();leftUi();return}
+  if(!r.ok){notice((await errText(r))+" Press Refresh to build projections.");render();leftUi();LL.load();return}
   const j=await r.json();
   S.run=j.run_id;S.pool=j.rows||[];S.left=j.left_out||[];S.tips=j.tips||[];S.swap=defSwap();
   notice([S.slate&&S.slate.locked?"This slate has started: DraftKings no longer takes new lineups for it. Lineups built here are for reference only.":"",S.blocked||""].filter(Boolean).join(" "));
-  restoreOpt();leftUi();render();
+  restoreOpt();leftUi();render();LL.load();
 }
 const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
 let SLATES=[];
