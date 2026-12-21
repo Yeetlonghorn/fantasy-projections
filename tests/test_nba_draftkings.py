@@ -121,23 +121,29 @@ def _dk_row(con, gid, dkid, name, team, day=DAY):
                 " team, game_day, fetched_at) VALUES (?,?,?,'PG','PG/G/UTIL',5000,?,?,'x')", (gid, dkid, name, team, day))
 
 
-def test_dk_first_names_that_differ_from_sleeper_still_match(con):
-    for pid, name, team in (("sarr", "Alex Sarr", "WAS"), ("ej", "Elijah Harkless", "DET"),
-                            ("gg", "GG Jackson", "MEM"), ("ty", "Tyler Jackson", "MEM"),
-                            ("jal", "Jalen Williams", "OKC"), ("a1", "Amen Thompson", "HOU"),
-                            ("b1", "Bob Smith", "LAL"), ("b2", "Bill Smith", "LAL")):
+def test_known_dk_names_that_differ_from_sleeper_match_and_nothing_is_guessed(con):
+    for pid, name, team in (("sarr", "Alex Sarr", "WAS"), ("ej", "Elijah Harkless", "DET"), ("gg", "GG Jackson", "MEM"),
+                            ("ty", "Tyler Jones", "WAS"), ("jal", "Jalen Williams", "OKC")):
         _player(con, pid, name, team)
     rows = [("Alexandre Sarr", "WAS"), ("EJ Harkless", "DET"), ("Gregory Jackson II", "MEM"),
-            ("Jaylin Williams", "OKC"), ("Jalen Williams", "OKC"),   # his teammate, not in our players
-            ("Ausar Thompson", "DET"),                               # same last name, other team
-            ("Ben Smith", "LAL")]                                    # two possible players
+            ("Gabriel Jackson", "MEM"), ("Terrance Jones", "WAS"),   # same last name and initial: somebody else
+            ("Jaylin Williams", "OKC")]
     for i, (name, team) in enumerate(rows):
         _dk_row(con, 1, i, name, team)
     con.commit()
-    assert dk.match_players(con, DAY) == 4
+    assert dk.match_players(con, DAY) == 3
     got = dict(con.execute("SELECT name, player_id FROM dk_salaries").fetchall())
-    assert got == {"Alexandre Sarr": "sarr", "EJ Harkless": "ej", "Gregory Jackson II": "gg", "Jaylin Williams": None,
-                   "Jalen Williams": "jal", "Ausar Thompson": None, "Ben Smith": None}
+    assert got == {"Alexandre Sarr": "sarr", "EJ Harkless": "ej", "Gregory Jackson II": "gg", "Gabriel Jackson": None,
+                   "Terrance Jones": None, "Jaylin Williams": None}
+
+
+def test_a_player_with_dks_own_spelling_wins_over_the_known_other_name(con):
+    _player(con, "gg", "GG Jackson", "MEM")
+    _player(con, "greg", "Gregory Jackson", "MEM")
+    _dk_row(con, 1, 1, "Gregory Jackson", "MEM")
+    con.commit()
+    dk.match_players(con, DAY)
+    assert con.execute("SELECT player_id FROM dk_salaries").fetchone()[0] == "greg"
 
 
 def test_matching_every_day_fills_in_past_slates(con):
