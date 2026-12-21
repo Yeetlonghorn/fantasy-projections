@@ -184,6 +184,66 @@ CREATE TABLE IF NOT EXISTS fp_projections (
     frozen_run_id INTEGER,                 -- NULL = live; else the pre-kickoff run these numbers were copied from
     PRIMARY KEY (run_id, player_id, scoring)
 );
+
+-- DraftKings contest history, both sports (fp.contests; Owner uploads, ADR 0026). Lives here, not in nba.db,
+-- so one file holds the Owner's whole profit/loss. Money in dollars. contest_key / entry_key = DK's ids.
+-- Owner settings for these pages: key -> text (e.g. dk_username).
+CREATE TABLE IF NOT EXISTS app_settings (
+    key          TEXT PRIMARY KEY,
+    value        TEXT
+);
+
+-- One row per Owner entry, from DK's "Download Entry History" CSV. P/L = winnings_cash + winnings_ticket - entry_fee.
+CREATE TABLE IF NOT EXISTS dk_entries (
+    entry_key        TEXT PRIMARY KEY,
+    contest_key      TEXT,
+    sport            TEXT NOT NULL,         -- 'nfl' / 'nba' / other DK sports in lower case
+    game_type        TEXT,
+    contest_name     TEXT,
+    contest_date     TEXT,                  -- as DK gives it (Eastern), 'YYYY-MM-DD HH:MM:SS'
+    place            INTEGER,
+    points           REAL,
+    winnings_cash    REAL,
+    winnings_ticket  REAL,
+    entry_fee        REAL,
+    contest_entries  INTEGER,
+    prize_pool       REAL,
+    places_paid      INTEGER,
+    imported_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_dk_entries_contest ON dk_entries(contest_key);
+
+-- One row per uploaded full-results file ("contest standings" CSV).
+CREATE TABLE IF NOT EXISTS dk_contest_results (
+    contest_key      TEXT PRIMARY KEY,
+    sport            TEXT NOT NULL,
+    file_name        TEXT,
+    raw_path         TEXT,                  -- copy under data/raw/dk_contests/
+    n_entries        INTEGER,
+    imported_at      TEXT NOT NULL
+);
+
+-- Every entry in an uploaded contest (the whole field), with its lineup as DK writes it.
+CREATE TABLE IF NOT EXISTS dk_contest_standings (
+    contest_key      TEXT NOT NULL,
+    entry_key        TEXT NOT NULL,
+    rank             INTEGER,
+    entry_name       TEXT,                  -- 'username (3/20)'
+    username         TEXT,                  -- entry_name without the '(n/m)' part
+    points           REAL,
+    lineup           TEXT,                  -- e.g. 'C Nikola Jokic F ... UTIL ...'
+    PRIMARY KEY (contest_key, entry_key)
+);
+
+-- The players table of an uploaded contest: actual ownership and DK points.
+CREATE TABLE IF NOT EXISTS dk_contest_players (
+    contest_key      TEXT NOT NULL,
+    name             TEXT NOT NULL,
+    roster_position  TEXT NOT NULL,
+    pct_drafted      REAL,                  -- percent, 0..100
+    fpts             REAL,
+    PRIMARY KEY (contest_key, name, roster_position)
+);
 """
 
 
