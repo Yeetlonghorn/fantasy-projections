@@ -1,0 +1,376 @@
+"""Double-up ownership (ADR 0030): the field simulation, late swap, saved predictions, contest matching, scoring."""
+from __future__ import annotations
+
+import itertools
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import pytest
+
+from fp import db, nba_db
+from fp.dfs import field, ownership, ownership_job
+from fp.dfs import ownership_tuning as tuning
+
+LOCK = datetime(2026, 12, 19, 0, 0, tzinfo=timezone.utc)      # 7pm ET on the 18th
+LATE = LOCK + timedelta(hours=2)
+POS = ["PG", "SG", "SF", "PF", "C"]
+FLEX = {"PG": "PG/G/UTIL", "SG": "SG/G/UTIL", "SF": "SF/F/UTIL", "PF": "PF/F/UTIL", "C": "C/UTIL"}
+
+
+def nba_players(n=40, seed=3):
+    """Two early games and two late ones; projections roughly follow salary."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for i in range(n):
+        g = i % 4
+        sal = int(rng.integers(30, 100)) * 100
+        out.append({"dk_player_id": 1000 + i, "name": f"Player {chr(65 + i % 26)}{'x' * (i // 26)}", "team": f"T{g}",
+                    "position": POS[(i // 4) % 5], "roster_positions": FLEX[POS[(i // 4) % 5]], "salary": sal,
+                    "game_id": f"g{g}", "start": ownership._iso(LOCK if g < 2 else LATE),
+                    "proj": sal / 210 + float(rng.normal(0, 3)), "sd": 9.0, "market_share": 1.0, "out": False})
+    return out
+
+
+def by_id(players):
+    return {p["dk_player_id"]: p for p in players}
+
+
+def check_legal(sport, players, lineups):
+    P = by_id(players)
+    for lu in lineups:
+        assert len(set(lu)) == len(field.SLOTS[sport]) == len(lu)
+        assert sum(P[d]["salary"] for d in lu) <= 50000
+        assert len({P[d]["game_id"] for d in lu}) >= 2
+        assert all(s in field.slots_for(sport, P[d]) for s, d in zip(field.SLOTS[sport], lu))
+
+
+# --------------------------------------------------------------------------- building lineups
+def test_the_best_lineup_is_really_the_best():
+    """Against every combination of a pool small enough to try them all."""
+    P = nba_players(13)
+    for i, pos in enumerate(["PG/SG/G/UTIL", "SF/PF/F/UTIL", "C/UTIL", "PG/G/UTIL"]):
+        P[i]["roster_positions"] = pos
+    score = np.array([p["proj"] for p in P])
+    sal = np.array([float(p["salary"]) for p in P])
+    elig = [field.slots_for("nba", p) for p in P]
+    got = field.best_lineup("nba", score, sal, elig, [p["game_id"] for p in P], np.ones(13, bool),
+                            field.SLOTS["nba"], 50000, set())
+    best = 0.0
+    for c in itertools.combinations(range(13), 8):
+        if sal[list(c)].sum() <= 50000 and score[list(c)].sum() > best:
+            try:
+                field.seat(list(c), elig, [""] * 13, field.SLOTS["nba"])
+            except ValueError:
+                continue
+            best = score[list(c)].sum()
+    assert got is not None and score[got].sum() == pytest.approx(best)
+
+
+@pytest.mark.parametrize("n", [40, 160])
+def test_same_best_lineup_as_the_site_optimizer(n):
+    from fp.optimizer import nba
+    P = nba_players(n)
+    lu = field.simulate("nba", P, {"noise": 0.0}, 1)[0]
+    check_legal("nba", P, [lu])
+    site = nba.optimize([dict(p, opp="", tip_utc=p["start"]) for p in P], 1)[0]
+    assert sum(by_id(P)[d]["proj"] for d in lu) == pytest.approx(site["proj"], abs=1e-3)
+
+
+def test_nfl_lineups_are_legal_and_match_the_site_optimizer():
+    from fp.optimizer import dk
+    rng = np.random.default_rng(5)
+    P = []
+    for i, (pos, k) in enumerate((p, k) for p, m in (("QB", 6), ("RB", 14), ("WR", 20), ("TE", 9), ("DST", 6))
+                                 for k in range(m)):
+        P.append({"dk_player_id": i, "name": f"n{i}", "team": f"T{k % 4}", "opp": f"T{(k % 4) ^ 1}", "position": pos,
+                  "roster_positions": pos, "salary": int(rng.integers(28, 85)) * 100, "game_id": f"g{k % 4 // 2}",
+                  "start": ownership._iso(LOCK), "proj": float(rng.uniform(4, 22)), "sd": 6.0})
+    check_legal("nfl", P, field.simulate("nfl", P, {"noise": 0.4}, 15))
+    lu = field.simulate("nfl", P, {"noise": 0.0}, 1)[0]
+    site = dk.optimize(P, 1, qb_stack=0, no_opp_dst=False, max_per_team=9)[0]
+    assert sum(P[d]["proj"] for d in lu) == pytest.approx(site["proj"], abs=1e-3)
+
+
+def test_a_lineup_never_comes_from_one_game():
+    P = nba_players(40)
+    for p in P:
+        p["proj"] += 60 if p["game_id"] == "g0" else 0
+        p["salary"] = 5000
+    check_legal("nba", P, field.simulate("nba", P, {"noise": 0.0}, 1))
+
+
+def test_same_slate_same_lineups_and_only_players_with_a_projection():
+    P = nba_players()
+    P[0].update(proj=None)
+    P[1].update(proj=90.0, salary=3000, out=True)
+    a = field.simulate("nba", P, {"noise": 0.3}, 12, seed=7)
+    assert a == field.simulate("nba", list(reversed(P)), {"noise": 0.3}, 12, seed=7)
+    assert not {1000, 1001} & {d for lu in a for d in lu}
+    check_legal("nba", P, a)
+    own = field.ownership(a)
+    assert sum(own.values()) == pytest.approx(800)
+
+
+def test_the_field_believes_less_of_a_projection_no_market_backs():
+    P = nba_players()
+    P[5].update(proj=40.0, salary=3500, market_share=0.0)
+    d = P[5]["dk_player_id"]
+    full = field.ownership(field.simulate("nba", P, {"noise": 0.2, "fill_trust": 1.0}, 20))
+    half = field.ownership(field.simulate("nba", P, {"noise": 0.2, "fill_trust": 0.4}, 20))
+    assert full[d] > 90 and half.get(d, 0) < 50
+
+
+# --------------------------------------------------------------------------- late swap
+def _locked(share, change):
+    P = nba_players()
+    before = field.simulate("nba", P, {"noise": 0.4}, 40, seed=1)
+    started = {p["dk_player_id"] for p in P if p["start"] == ownership._iso(LOCK)}
+    change(P, before)
+    after = field.simulate("nba", P, {"noise": 0.4, "swap_share": share}, 40, seed=1, lineups=before, started=started)
+    return P, before, after, started
+
+
+def test_after_lock_started_players_stay_in_their_slots():
+    def news(P, before):
+        for p in P:
+            if p["start"] == ownership._iso(LATE):
+                p["proj"] = max(1.0, 60 - p["proj"])
+            else:
+                p["proj"] = 99.0      # must not matter any more
+    P, before, after, started = _locked(1.0, news)
+    check_legal("nba", P, after)
+    assert after != before
+    for a, b in zip(before, after):
+        assert all(y == x for x, y in zip(a, b) if x in started)
+        assert not [y for x, y in zip(a, b) if x not in started and y in started]
+
+
+def test_a_ruled_out_late_player_is_always_swapped_and_others_keep_their_lineup():
+    hit = {}
+
+    def news(P, before):
+        late = [d for lu in before for d in lu if by_id(P)[d]["start"] == ownership._iso(LATE)]
+        hit["d"] = max(set(late), key=late.count)
+        by_id(P)[hit["d"]]["out"] = True
+    P, before, after, _ = _locked(0.0, news)
+    had = [hit["d"] in lu for lu in before]
+    assert any(had) and not all(had)
+    assert not any(hit["d"] in lu for lu in after)
+    assert [a == b for a, b in zip(before, after)] == [not h for h in had]
+
+
+def test_a_ruled_out_early_player_stays_in_the_lineup():
+    def news(P, before):
+        early = next(d for d in before[0] if by_id(P)[d]["start"] == ownership._iso(LOCK))
+        by_id(P)[early].update(out=True, proj=0.0)
+    _, before, after, _ = _locked(0.0, news)
+    assert before == after
+
+
+# --------------------------------------------------------------------------- baseline
+def test_baseline_fills_whole_lineups_and_likes_value():
+    P = nba_players()
+    b = field.baseline("nba", P, 0.4)
+    assert sum(b.values()) == pytest.approx(800) and max(b.values()) <= 100
+    P[3]["proj"] += 15
+    assert field.baseline("nba", P, 0.4)[P[3]["dk_player_id"]] > b[P[3]["dk_player_id"]]
+    P[3]["out"] = True
+    assert P[3]["dk_player_id"] not in field.baseline("nba", P, 0.4)
+
+
+def test_after_lock_the_baseline_still_adds_up_to_full_lineups():
+    P = nba_players()
+    before = field.baseline("nba", P, 0.4)
+    kept = {p["dk_player_id"]: before[p["dk_player_id"]] for p in P if p["start"] == ownership._iso(LOCK)}
+    for p in P:
+        p["proj"] += 9 if p["dk_player_id"] % 3 else -3
+    after = field.baseline("nba", P, 0.4, kept)
+    assert sum(after.values()) == pytest.approx(800)
+    assert all(after[d] == v for d, v in kept.items())
+    assert any(after[d] != before[d] for d in after if d not in kept)
+
+
+# --------------------------------------------------------------------------- saved predictions
+@pytest.fixture()
+def con(tmp_path):
+    c = nba_db.connect(tmp_path / "nba.db")
+    yield c
+    c.close()
+
+
+def add_slate(con, P, gid=77):
+    con.execute("INSERT INTO dk_slates (draft_group_id, game_day, label, source, games, start_utc, fetched_at)"
+                " VALUES (?, '2026-12-18', 'Main', 'lobby', 4, ?, 'x')", (gid, ownership._iso(LOCK)))
+    con.executemany("INSERT INTO dk_salaries (draft_group_id, dk_player_id, player_id, name, position, roster_positions,"
+                    " salary, team, game_id, game_day, tip_utc, fetched_at) VALUES (?,?,?,?,?,?,?,?,?,'2026-12-18',?,'x')",
+                    [(gid, p["dk_player_id"], str(p["dk_player_id"]), p["name"], p["position"], p["roster_positions"],
+                      p["salary"], p["team"], p["game_id"], p["start"]) for p in P])
+    con.commit()
+
+
+def add_run(con, P, when):
+    rid = con.execute("INSERT INTO projection_runs (game_day, created_at) VALUES ('2026-12-18', ?)",
+                      (ownership._iso(when),)).lastrowid
+    con.executemany("INSERT INTO fp_projections (run_id, player_id, scoring, name, team, mean, sd, market_share, status)"
+                    " VALUES (?,?,'dk',?,?,?,?,?,?)",
+                    [(rid, str(p["dk_player_id"]), p["name"], p["team"], p["proj"], p["sd"], p["market_share"],
+                      "OUT" if p["out"] else None) for p in P if p["proj"] is not None])
+    con.commit()
+    return rid
+
+
+def test_every_update_is_saved_and_a_started_player_keeps_his_number(con):
+    P = nba_players()
+    P[0]["proj"] = None
+    add_slate(con, P)
+    t1, t2, t3 = LOCK - timedelta(hours=3), LOCK - timedelta(minutes=5), LATE - timedelta(minutes=5)
+    assert ownership.update_slate(con, "nba", 77, t1, 20) is None          # no projections yet
+    add_run(con, P, t1)
+    assert ownership.update_slate(con, "nba", 77, t1, 20)
+    assert ownership.update_slate(con, "nba", 77, t1, 20) is None          # same projections: nothing new
+    for p in P:
+        p["proj"] = p["proj"] and p["proj"] + (4 if p["dk_player_id"] % 3 else -4)
+    add_run(con, P, t2)
+    assert ownership.update_slate(con, "nba", 77, t2, 20)
+    at_lock = ownership.latest(con, 77)
+    assert P[0]["dk_player_id"] not in at_lock["own"]                       # no projection: no number
+    late = [p for p in P if p["start"] == ownership._iso(LATE)]
+    top = max(late, key=lambda p: at_lock["own"].get(p["dk_player_id"], 0))
+    top["out"] = True
+    add_run(con, P, t3)
+    assert ownership.update_slate(con, "nba", 77, t3, 20)
+    got = ownership.at_lock_and_final(con, 77)
+    assert got["lock"]["own"] == pytest.approx(at_lock["own"])
+    for p in P:
+        if p not in late:
+            for k in ("own", "base"):
+                assert got["final"][k].get(p["dk_player_id"]) == got["lock"][k].get(p["dk_player_id"])
+    assert got["lock"]["own"][top["dk_player_id"]] > 0 and top["dk_player_id"] not in got["final"]["own"]
+    assert con.execute("SELECT COUNT(*) FROM ownership_runs").fetchone()[0] == 3
+    assert con.execute("SELECT COUNT(*) FROM ownership_lineups").fetchone()[0] == 1
+    add_run(con, P, LATE)
+    assert ownership.update_slate(con, "nba", 77, LATE, 20) is None        # every game has started
+
+
+def test_a_slate_first_seen_after_lock_gets_no_numbers(con):
+    P = nba_players()
+    add_slate(con, P)
+    add_run(con, P, LOCK - timedelta(hours=1))
+    assert ownership.update_slate(con, "nba", 77, LOCK + timedelta(minutes=1), 20) is None
+    assert ownership.at_lock_and_final(con, 77) is None
+
+
+def test_due_slates_lock_today_and_still_have_a_game_to_start(con):
+    add_slate(con, nba_players())
+    assert ownership.due(con, "nba", LOCK - timedelta(hours=8)) == [77]
+    assert ownership.due(con, "nba", LATE - timedelta(minutes=1)) == [77]
+    assert ownership.due(con, "nba", LATE) == []
+    assert ownership.due(con, "nba", LOCK - timedelta(hours=26)) == []
+    con.execute("UPDATE dk_salaries SET game_id='g0'")                     # a one-game Showdown
+    assert ownership.due(con, "nba", LOCK - timedelta(hours=8)) == []
+
+
+def test_a_slate_over_several_days_keeps_updating_after_its_first_day(con):
+    P = nba_players()
+    for p in P:
+        if p["start"] == ownership._iso(LATE):
+            p["start"] = ownership._iso(LOCK + timedelta(days=3))
+    add_slate(con, P)
+    two_days_on = LOCK + timedelta(days=2)
+    assert ownership.due(con, "nba", two_days_on) == []                    # never simulated before lock: too late
+    add_run(con, P, LOCK - timedelta(hours=1))
+    ownership.update_slate(con, "nba", 77, LOCK - timedelta(hours=1), 20)
+    assert ownership.due(con, "nba", two_days_on) == [77]
+    assert ownership.due(con, "nba", LOCK + timedelta(days=3)) == []
+
+
+def test_old_databases_get_the_ownership_tables(tmp_path):
+    for m in (db, nba_db):
+        c = m.connect(tmp_path / (m.__name__ + ".db"))
+        assert c.execute("SELECT COUNT(*) FROM ownership_runs").fetchone()[0] == 0
+        c.close()
+
+
+# --------------------------------------------------------------------------- scoring and fitting
+def test_contests_match_their_slate_and_score_missing_players(tmp_path, con):
+    f = db.connect(tmp_path / "fp.db")
+    P = nba_players()
+    P[0]["proj"] = None
+    add_slate(con, P)
+    add_run(con, P, LOCK - timedelta(minutes=5))
+    for key, name, when in (("1", "NBA $3 Double Up", "2026-12-18 19:00:00"), ("2", "NBA $5 Shot", "2026-12-18 19:00:00"),
+                            ("3", "NBA $1 Double Up", "2026-12-18 21:00:00")):
+        f.execute("INSERT INTO dk_entries (entry_key, contest_key, sport, game_type, contest_name, contest_date,"
+                  " winnings_cash, winnings_ticket, entry_fee, imported_at) VALUES (?,?,'nba','Classic',?,?,0,0,1,'x')",
+                  ("e" + key, key, name, when))
+        f.execute("INSERT INTO dk_contest_results (contest_key, sport, n_entries, imported_at) VALUES (?,'nba',62,'x')", (key,))
+        f.executemany("INSERT INTO dk_contest_players (contest_key, name, roster_position, pct_drafted, fpts)"
+                      " VALUES (?,?,?,?,0)", [(key, P[0]["name"], "PG", 30.0), (key, P[0]["name"], "UTIL", 10.0),
+                                              (key, P[1]["name"], "PG", 50.0)])
+    data, skipped = tuning.load(f, con)
+    f.close()
+    assert [d["contest_key"] for d in data] == ["1"] and len(skipped) == 2
+    t = dict(data[0]["target"])
+    assert t[P[0]["dk_player_id"]] == 40.0 and len(t) == len(P)           # drafted without a projection: scored
+    assert tuning.average_miss({}, data[0]["target"]) == pytest.approx(90 / len(P))
+    assert [s[0] for s in data[0]["steps"]] == [LOCK - timedelta(seconds=1), LATE - timedelta(seconds=1)]
+
+
+def test_held_out_settings_never_see_their_own_slate():
+    losses = {0: {0: 0.0, 1: 9.0}, 1: {0: 5.0, 1: 1.0}, 2: {0: 5.0, 1: 1.0}}
+    assert tuning.leave_one_out(losses, lambda s: "all")[0] == 1            # slate 0 alone prefers setting 0
+
+
+def test_slates_that_share_games_are_held_out_together():
+    losses = {0: {0: 0.0, 1: 9.0}, 1: {0: 0.0, 1: 9.0}, 2: {0: 5.0, 1: 1.0}}
+    apart = tuning.leave_one_out(losses, lambda s: "all")
+    together = tuning.leave_one_out(losses, lambda s: "all", lambda a, b: {a, b} == {0, 1})
+    assert (apart[0], together[0]) == (0, 1)
+
+
+def test_the_swap_share_is_fitted_without_the_slate_it_is_judged_on():
+    """Slate 0's share may only use the others' misses under the settings fitted without slate 0."""
+    chosen = {0: 7, 1: 8, 2: 8}
+    miss = {(i, g): {0: 5.0, 1: 5.0} for i in range(3) for g in (7, 8)}
+    miss[(1, 7)] = miss[(2, 7)] = {0: 9.0, 1: 1.0}
+    miss[(1, 8)] = miss[(2, 8)] = {0: 1.0, 1: 9.0}
+    assert tuning.held_out_swaps(chosen, miss, lambda s: "all", lambda a, b: False)[0] == 1
+
+
+def test_a_group_starts_at_the_shared_settings_and_moves_with_its_own_slates():
+    losses = {i: {0: 2.0, 1: 1.0} for i in range(20)}                       # the sport prefers setting 1
+    losses.update({i: {0: 1.0, 1: 1.6} for i in range(20, 32)})             # this group prefers setting 0
+    assert tuning.pick(losses, [20], list(losses)) == 1
+    assert tuning.pick(losses, list(range(20, 32)), list(losses)) == 0
+
+
+# --------------------------------------------------------------------------- background job
+def test_the_job_runs_once_more_when_asked_while_running(monkeypatch):
+    import threading
+    calls, go, done = [], threading.Event(), threading.Event()
+
+    def run(sport):
+        calls.append(sport)
+        if len(calls) == 1:
+            go.wait(5)
+            raise RuntimeError("boom")      # a failure must not stop the next one
+        done.set()
+    monkeypatch.setattr(ownership_job, "_run", run)
+    assert ownership_job.start("nba") is True
+    assert ownership_job.start("nba") is False and ownership_job.start("nba") is False
+    go.set()
+    assert done.wait(5) and calls == ["nba", "nba"]
+
+
+def test_a_refresh_starts_the_job_only_when_it_made_projections(monkeypatch):
+    from fp import pipeline
+    from fp.api import app as app_mod
+    calls = []
+    monkeypatch.setattr(ownership_job, "start", calls.append)
+    monkeypatch.setattr(pipeline, "run", lambda *a, **k: None)
+    app_mod._refresh(sport="nba")
+    assert calls == []
+    monkeypatch.setattr(pipeline, "run", lambda *a, **k: 5)
+    app_mod._refresh(sport="nba")
+    app_mod._refresh(odds_only=False)
+    assert calls == ["nba", "nfl"]
