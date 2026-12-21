@@ -116,6 +116,39 @@ def test_match_players_by_name_and_team(con):
     assert len(um) == 138 and {"name": "Anthony Edwards", "team": "MIN"} in um
 
 
+def _dk_row(con, gid, dkid, name, team, day=DAY):
+    con.execute("INSERT INTO dk_salaries (draft_group_id, dk_player_id, name, position, roster_positions, salary,"
+                " team, game_day, fetched_at) VALUES (?,?,?,'PG','PG/G/UTIL',5000,?,?,'x')", (gid, dkid, name, team, day))
+
+
+def test_dk_first_names_that_differ_from_sleeper_still_match(con):
+    for pid, name, team in (("sarr", "Alex Sarr", "WAS"), ("ej", "Elijah Harkless", "DET"),
+                            ("gg", "GG Jackson", "MEM"), ("ty", "Tyler Jackson", "MEM"),
+                            ("jal", "Jalen Williams", "OKC"), ("a1", "Amen Thompson", "HOU"),
+                            ("b1", "Bob Smith", "LAL"), ("b2", "Bill Smith", "LAL")):
+        _player(con, pid, name, team)
+    rows = [("Alexandre Sarr", "WAS"), ("EJ Harkless", "DET"), ("Gregory Jackson II", "MEM"),
+            ("Jaylin Williams", "OKC"), ("Jalen Williams", "OKC"),   # his teammate, not in our players
+            ("Ausar Thompson", "DET"),                               # same last name, other team
+            ("Ben Smith", "LAL")]                                    # two possible players
+    for i, (name, team) in enumerate(rows):
+        _dk_row(con, 1, i, name, team)
+    con.commit()
+    assert dk.match_players(con, DAY) == 4
+    got = dict(con.execute("SELECT name, player_id FROM dk_salaries").fetchall())
+    assert got == {"Alexandre Sarr": "sarr", "EJ Harkless": "ej", "Gregory Jackson II": "gg", "Jaylin Williams": None,
+                   "Jalen Williams": "jal", "Ausar Thompson": None, "Ben Smith": None}
+
+
+def test_matching_every_day_fills_in_past_slates(con):
+    _player(con, "sarr", "Alex Sarr", "WAS")
+    _dk_row(con, 1, 1, "Alexandre Sarr", "WAS", "2026-12-08")
+    _dk_row(con, 2, 2, "Alexandre Sarr", "WAS")
+    con.commit()
+    assert dk.match_players(con, DAY) == 1
+    assert dk.match_players(con) == 1
+
+
 def test_import_csv_stores_a_synthetic_slate_and_reimport_replaces_it(con):
     a = dk.import_salary_csv(con, NIGHT, label="DKSalaries", now=BEFORE)
     assert a["draft_group_id"] < 0 and a["game_day"] == DAY and a["rows"] == 141 and a["games"] == 4

@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 import requests  # noqa: F401  (fetch; tests patch dk.requests.get)
 
 from fp.ingest.draftkings import _parse_export
+from fp.ids import _tokens
 from fp.names import search_name
 from fp.nba_teams import norm_team
 
@@ -104,31 +105,62 @@ def store_slate(con, draft_group_id: int, label: str, source: str, rows: List[di
     return len(rows)
 
 
-def match_players(con, game_day: str) -> int:
-    """Fill dk_salaries.player_id for the day: alias ('dk', 'search_name|TEAM'); same name and team;
-    the one player with that name. No alias rows are written. Returns rows newly matched."""
+def match_players(con, game_day: Optional[str] = None) -> int:
+    """Fill dk_salaries.player_id for the day (None = every stored day, so names a past slate could not match are
+    picked up once they can be): alias ('dk', 'search_name|TEAM'); same name and team; the one player with that
+    name; else DK's other first name for him (_other_first_name). No alias rows are written.
+    Returns rows newly matched."""
+    where, args = ("game_day=? AND ", (game_day,)) if game_day else ("", ())
     todo = con.execute("SELECT draft_group_id, dk_player_id, name, team FROM dk_salaries"
-                       " WHERE game_day=? AND player_id IS NULL", (game_day,)).fetchall()
+                       " WHERE " + where + "player_id IS NULL", args).fetchall()
     if not todo:
         return 0
     by_name = {}  # type: dict
-    for pid, sn, team in con.execute("SELECT player_id, search_name, team FROM players"):
+    by_team = {}  # type: dict
+    for pid, name, sn, team in con.execute("SELECT player_id, full_name, search_name, team FROM players"):
         by_name.setdefault(sn, []).append((pid, team))
+        by_team.setdefault(team, []).append((pid, name))
     aliases = {k: v for k, v in con.execute("SELECT source_key, player_id FROM player_aliases WHERE source='dk'")}
-    n = 0
+    taken = {}  # type: dict  # draft group -> player ids its DK rows already have
+    for gid, pid in con.execute("SELECT draft_group_id, player_id FROM dk_salaries WHERE player_id IS NOT NULL"):
+        taken.setdefault(gid, set()).add(pid)
+    picks, left = [], []
+    for gid, dkid, name, team in todo:
+        sn = search_name(name)
+        pick = aliases.get("%s|%s" % (sn, team))
+        if not pick:
+            cands = by_name.get(sn, [])
+            same = [p for p, t in cands if t == team]
+            pick = same[0] if len(same) == 1 else (cands[0][0] if len(cands) == 1 else None)
+        if pick:
+            picks.append((pick, gid, dkid))
+            taken.setdefault(gid, set()).add(pick)
+        elif sn not in by_name:
+            left.append((gid, dkid, name, team))
+    for gid, dkid, name, team in left:   # after every exact match, so nobody's own row can be taken
+        free = [(p, n) for p, n in by_team.get(team, []) if p not in taken.get(gid, set())]
+        pick = _other_first_name(name, free)
+        if pick:
+            picks.append((pick, gid, dkid))
+            taken.setdefault(gid, set()).add(pick)
     with con:
-        for gid, dkid, name, team in todo:
-            sn = search_name(name)
-            pick = aliases.get("%s|%s" % (sn, team))
-            if not pick:
-                cands = by_name.get(sn, [])
-                same = [p for p, t in cands if t == team]
-                pick = same[0] if len(same) == 1 else (cands[0][0] if len(cands) == 1 else None)
-            if pick:
-                con.execute("UPDATE dk_salaries SET player_id=? WHERE draft_group_id=? AND dk_player_id=?",
-                            (pick, gid, dkid))
-                n += 1
-    return n
+        con.executemany("UPDATE dk_salaries SET player_id=? WHERE draft_group_id=? AND dk_player_id=?", picks)
+    return len(picks)
+
+
+def _other_first_name(name: str, teammates: List[tuple]) -> Optional[str]:
+    """DK and Sleeper sometimes use different first names ('Alexandre Sarr' / 'Alex Sarr', 'EJ' / 'Elijah'
+    Harkless, 'Gregory' / 'GG' Jackson). The one free player on the same team with the same last name and first
+    initial, else None. teammates = [(player_id, full_name)] not yet matched on that slate."""
+    toks = _tokens(name)
+    if len(toks) < 2:
+        return None
+    hits = []
+    for pid, full in teammates:
+        t = _tokens(full)
+        if len(t) >= 2 and t[1:] == toks[1:] and t[0][0] == toks[0][0]:
+            hits.append(pid)
+    return hits[0] if len(hits) == 1 else None
 
 
 def _slate_day(con, gid: int) -> str:
@@ -229,7 +261,7 @@ def fetch(con, game_day: str, now: Optional[datetime] = None, pace: float = 1.0)
             rows_n += store_slate(con, gid, g["label"], "lobby", rows, now=now)
             slates += 1
     finally:
-        matched = match_players(con, game_day)  # also after a block: slates stored so far get matched
+        matched = match_players(con)  # also after a block: slates stored so far get matched
     return {"slates": slates, "rows": rows_n, "kept": kept, "skipped": skipped, "matched": matched,
             "unmatched": len(unmatched(con, game_day))}
 
