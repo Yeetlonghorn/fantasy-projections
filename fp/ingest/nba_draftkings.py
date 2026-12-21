@@ -104,11 +104,22 @@ def store_slate(con, draft_group_id: int, label: str, source: str, rows: List[di
     return len(rows)
 
 
-def match_players(con, game_day: str) -> int:
-    """Fill dk_salaries.player_id for the day: alias ('dk', 'search_name|TEAM'); same name and team;
-    the one player with that name. No alias rows are written. Returns rows newly matched."""
+# DraftKings' name -> the name in our players (both as fp.names.search_name), where DK uses another first name.
+# Kept by hand, never guessed: a new mismatch shows up in unmatched() and is added here.
+DK_NAMES = {
+    "alexandresarr": "alexsarr",
+    "gregoryjackson": "ggjackson",
+    "ejharkless": "elijahharkless",
+}
+
+
+def match_players(con, game_day: Optional[str] = None) -> int:
+    """Fill dk_salaries.player_id for the day (None = every stored day, so names a past slate could not match are
+    picked up once they can be): alias ('dk', 'search_name|TEAM'); same name and team; the one player with that
+    name; a name nobody has is looked up in DK_NAMES first. No alias rows are written. Returns rows newly matched."""
+    where, args = ("game_day=? AND ", (game_day,)) if game_day else ("", ())
     todo = con.execute("SELECT draft_group_id, dk_player_id, name, team FROM dk_salaries"
-                       " WHERE game_day=? AND player_id IS NULL", (game_day,)).fetchall()
+                       " WHERE " + where + "player_id IS NULL", args).fetchall()
     if not todo:
         return 0
     by_name = {}  # type: dict
@@ -121,7 +132,7 @@ def match_players(con, game_day: str) -> int:
             sn = search_name(name)
             pick = aliases.get("%s|%s" % (sn, team))
             if not pick:
-                cands = by_name.get(sn, [])
+                cands = by_name.get(sn) or by_name.get(DK_NAMES.get(sn, ""), [])
                 same = [p for p, t in cands if t == team]
                 pick = same[0] if len(same) == 1 else (cands[0][0] if len(cands) == 1 else None)
             if pick:
@@ -229,7 +240,7 @@ def fetch(con, game_day: str, now: Optional[datetime] = None, pace: float = 1.0)
             rows_n += store_slate(con, gid, g["label"], "lobby", rows, now=now)
             slates += 1
     finally:
-        matched = match_players(con, game_day)  # also after a block: slates stored so far get matched
+        matched = match_players(con)  # also after a block: slates stored so far get matched
     return {"slates": slates, "rows": rows_n, "kept": kept, "skipped": skipped, "matched": matched,
             "unmatched": len(unmatched(con, game_day))}
 

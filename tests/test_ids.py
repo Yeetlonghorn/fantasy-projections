@@ -18,6 +18,7 @@ PLAYERS = [
     ("9", "Mike Williams", "WR", "PIT", "00-0009"),
     ("10", "Mike Williams", "WR", "NYJ", "00-0010"),
     ("11", "Christopher Rodriguez", "RB", "WAS", "00-0011"),
+    ("12", "Zonovan Knight", "RB", "ARI", "00-0012"),
 ]
 
 
@@ -45,6 +46,7 @@ def test_dots_and_nicknames(con):
     assert resolve(con, "rotowire", "Hollywood Brown", "KC") == "1"
     assert resolve(con, "rotowire", "Chig Okonkwo", "TEN") == "8"
     assert resolve(con, "rotowire", "Chris Rodriguez", "WAS") == "11"
+    assert resolve(con, "rotowire", "Bam Knight", "ARI") == "12"   # props have no position to help
 
 
 def test_tiebreak_team_and_position(con):

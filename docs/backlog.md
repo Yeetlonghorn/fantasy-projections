@@ -32,7 +32,6 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 - Project status page on the site.
 - NBA: import DK entries CSV so late swap exports an upload file and handles many entries.
 - NBA: a Showdown CSV imported by hand gives only "no feasible lineups"; give a clear message.
-- NBA: 'dk' aliases for Alex Sarr / Elijah Harkless.
 - NFL: Median column next to Floor/Ceiling.
 
 ## Known issues
