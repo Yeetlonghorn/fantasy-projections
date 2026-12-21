@@ -160,3 +160,17 @@ def test_nba_slot_lock():
     pgs = [p for p in pool if p["roster_positions"] == "PG/G/UTIL"][:2]
     with pytest.raises(ValueError, match="both locked in PG"):
         nba_optimize(pool, 1, slot_locks={p["dk_player_id"]: "PG" for p in pgs})
+
+
+def test_flex_gets_the_latest_kickoff_and_ties_keep_the_higher_projection_in_the_position_slot():
+    from fp.optimizer.dk import _build
+    def pl(i, pos, ko, proj):
+        return dict(dk_player_id=i, name=f"P{i}", position=pos, salary=5000, proj=proj,
+                    kickoff_utc=f"2026-12-06T{ko}:00:00Z")
+    pool = [pl(0, "QB", 18, 20), pl(1, "RB", 18, 15), pl(2, "RB", 21, 10), pl(3, "RB", 13, 18),
+            pl(4, "WR", 13, 12), pl(5, "WR", 13, 11), pl(6, "WR", 13, 10), pl(7, "TE", 13, 8), pl(8, "DST", 13, 5)]
+    flex = [p for p in _build(pool, list(range(9)))["players"] if p["slot"] == "FLEX"]
+    assert flex[0]["dk_player_id"] == 2  # latest RB
+    pool[2]["kickoff_utc"] = pool[1]["kickoff_utc"]  # tie at 18:00: lower projection (10 < 15) goes to FLEX
+    flex = [p for p in _build(pool, list(range(9)))["players"] if p["slot"] == "FLEX"]
+    assert flex[0]["dk_player_id"] == 2
