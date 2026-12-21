@@ -96,6 +96,13 @@ _Avoid_: tournament (say GPP), 50/50 (a kind of cash)
 **Rake**:
 DraftKings' fee taken from every contest; an edge must beat it to be +EV.
 
+**Cash %**:
+A lineup's simulated chance of finishing in a contest's paid places. For double-ups and 50/50s only.
+_Avoid_: win percentage, win rate (could mean finishing 1st)
+
+**Break-even**:
+The Cash % at which a contest's prizes exactly cover its entry fee: 50% for a double-up paying 2x, about 56% for a 50/50 paying 1.8x.
+
 **Exposure**:
 The share of the Owner's generated lineups that contain a player.
 
