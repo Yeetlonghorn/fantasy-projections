@@ -178,6 +178,18 @@ def test_baseline_fills_whole_lineups_and_likes_value():
     assert P[3]["dk_player_id"] not in field.baseline("nba", P, 0.4)
 
 
+def test_after_lock_the_baseline_still_adds_up_to_full_lineups():
+    P = nba_players()
+    before = field.baseline("nba", P, 0.4)
+    kept = {p["dk_player_id"]: before[p["dk_player_id"]] for p in P if p["start"] == ownership._iso(LOCK)}
+    for p in P:
+        p["proj"] += 9 if p["dk_player_id"] % 3 else -3
+    after = field.baseline("nba", P, 0.4, kept)
+    assert sum(after.values()) == pytest.approx(800)
+    assert all(after[d] == v for d, v in kept.items())
+    assert any(after[d] != before[d] for d in after if d not in kept)
+
+
 # --------------------------------------------------------------------------- saved predictions
 @pytest.fixture()
 def con(tmp_path):
@@ -258,6 +270,20 @@ def test_due_slates_lock_today_and_still_have_a_game_to_start(con):
     assert ownership.due(con, "nba", LOCK - timedelta(hours=8)) == []
 
 
+def test_a_slate_over_several_days_keeps_updating_after_its_first_day(con):
+    P = nba_players()
+    for p in P:
+        if p["start"] == ownership._iso(LATE):
+            p["start"] = ownership._iso(LOCK + timedelta(days=3))
+    add_slate(con, P)
+    two_days_on = LOCK + timedelta(days=2)
+    assert ownership.due(con, "nba", two_days_on) == []                    # never simulated before lock: too late
+    add_run(con, P, LOCK - timedelta(hours=1))
+    ownership.update_slate(con, "nba", 77, LOCK - timedelta(hours=1), 20)
+    assert ownership.due(con, "nba", two_days_on) == [77]
+    assert ownership.due(con, "nba", LOCK + timedelta(days=3)) == []
+
+
 def test_old_databases_get_the_ownership_tables(tmp_path):
     for m in (db, nba_db):
         c = m.connect(tmp_path / (m.__name__ + ".db"))
@@ -293,6 +319,22 @@ def test_contests_match_their_slate_and_score_missing_players(tmp_path, con):
 def test_held_out_settings_never_see_their_own_slate():
     losses = {0: {0: 0.0, 1: 9.0}, 1: {0: 5.0, 1: 1.0}, 2: {0: 5.0, 1: 1.0}}
     assert tuning.leave_one_out(losses, lambda s: "all")[0] == 1            # slate 0 alone prefers setting 0
+
+
+def test_slates_that_share_games_are_held_out_together():
+    losses = {0: {0: 0.0, 1: 9.0}, 1: {0: 0.0, 1: 9.0}, 2: {0: 5.0, 1: 1.0}}
+    apart = tuning.leave_one_out(losses, lambda s: "all")
+    together = tuning.leave_one_out(losses, lambda s: "all", lambda a, b: {a, b} == {0, 1})
+    assert (apart[0], together[0]) == (0, 1)
+
+
+def test_the_swap_share_is_fitted_without_the_slate_it_is_judged_on():
+    """Slate 0's share may only use the others' misses under the settings fitted without slate 0."""
+    chosen = {0: 7, 1: 8, 2: 8}
+    miss = {(i, g): {0: 5.0, 1: 5.0} for i in range(3) for g in (7, 8)}
+    miss[(1, 7)] = miss[(2, 7)] = {0: 9.0, 1: 1.0}
+    miss[(1, 8)] = miss[(2, 8)] = {0: 1.0, 1: 9.0}
+    assert tuning.held_out_swaps(chosen, miss, lambda s: "all", lambda a, b: False)[0] == 1
 
 
 def test_a_group_starts_at_the_shared_settings_and_moves_with_its_own_slates():

@@ -7,15 +7,14 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Set
+from datetime import datetime, timezone
+from typing import Dict, List, Optional, Set
 from zoneinfo import ZoneInfo
 
 from fp.dfs import field
 from fp.dfs.settings import FITTED, SMALL_GAMES, STEEPNESS
 
 ET = ZoneInfo("America/New_York")
-_DAY = timedelta(days=1)
 N_LINEUPS = 500
 START = {"nfl": "kickoff_utc", "nba": "tip_utc"}
 
@@ -24,9 +23,7 @@ def _iso(t: datetime) -> str:
     return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def utc(s: Optional[str]) -> Optional[datetime]:
-    if not s:
-        return None
+def utc(s: str) -> datetime:
     t = datetime.fromisoformat(s.replace("Z", "+00:00"))
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
@@ -103,33 +100,37 @@ def predict(sl: dict, players: List[dict], now: datetime, settings: dict, steepn
     slate has locked (None then = we were too late to simulate this field). A player whose game has started keeps his
     number, simulated and baseline alike."""
     started = started_ids(players, now)
-    if started and not prev:
+    if started and prev is None:
         return None
     lineups = field.simulate(sl["sport"], players, settings, n, seed=sl["gid"],
-                             lineups=prev["lineups"] if started else None, started=started)
+                             lineups=prev["lineups"] if started and prev else None, started=started)
     if not lineups:
         return None
     sim = field.ownership(lineups)
-    base = field.baseline(sl["sport"], players, steepness)
     own = {p["dk_player_id"]: sim.get(p["dk_player_id"], 0.0) for p in players if has_projection(p)}
-    if started:
-        for new, old in ((own, prev["own"]), (base, prev["base"])):
-            for d in started:
-                new.pop(d, None)
-                if d in old:
-                    new[d] = old[d]
+    kept_base = {}
+    if started and prev:
+        own = {d: v for d, v in own.items() if d not in started}
+        own.update({d: v for d, v in prev["own"].items() if d in started})
+        kept_base = {d: prev["base"].get(d, 0.0) for d in started}
+    base = field.baseline(sl["sport"], players, steepness, kept_base)
+    if started and prev:
+        base = {d: v for d, v in base.items() if d not in started or d in prev["base"]}   # no number stays no number
     return {"own": own, "base": base, "lineups": lineups}
 
 
 # --------------------------------------------------------------------------- saved predictions
+def _by_id(s: str) -> Dict[int, float]:
+    return {int(k): v for k, v in json.loads(s).items()}
+
+
 def latest(con, gid: int) -> Optional[dict]:
     """The slate's newest saved update with its lineups, as predict() returns it."""
     r = con.execute("SELECT o.own, o.base, l.lineups FROM ownership_lineups l JOIN ownership_runs o"
                     " ON o.own_id=l.own_id WHERE l.draft_group_id=?", (gid,)).fetchone()
     if not r:
         return None
-    ints = lambda s: {int(k): v for k, v in json.loads(s).items()}
-    return {"own": ints(r["own"]), "base": ints(r["base"]), "lineups": json.loads(r["lineups"])}
+    return {"own": _by_id(r["own"]), "base": _by_id(r["base"]), "lineups": json.loads(r["lineups"])}
 
 
 def save(con, sl: dict, run_id: int, now: datetime, settings: dict, steepness: float, got: dict) -> int:
@@ -167,17 +168,18 @@ def update_slate(con, sport: str, gid: int, now: Optional[datetime] = None, n: i
 
 
 def due(con, sport: str, now: Optional[datetime] = None) -> List[int]:
-    """Slates locking today (US Eastern) with a game still to start, soonest lock first. One-game slates (Showdown)
-    are left out."""
+    """Slates with a game still to start that lock today (US Eastern), or have locked and were simulated before that
+    (an NFL slate can run Thursday to Monday); soonest lock first. One-game slates (Showdown) are left out."""
     now = now or datetime.now(timezone.utc)
     col = START[sport]
     today = now.astimezone(ET).date()
-    since, until = _iso(now.replace(hour=0, minute=0) - _DAY), _iso(now + 2 * _DAY)
+    simulated = {r[0] for r in con.execute("SELECT draft_group_id FROM ownership_lineups")}
     out = []
     for gid, first, last in con.execute(
-            f"SELECT draft_group_id, MIN({col}), MAX({col}) FROM dk_salaries WHERE {col} BETWEEN ? AND ?"
-            " GROUP BY draft_group_id HAVING COUNT(DISTINCT game_id) > 1", (since, until)):
-        if utc(first).astimezone(ET).date() == today and utc(last) > now:
+            f"SELECT draft_group_id, MIN({col}), MAX({col}) FROM dk_salaries WHERE {col} IS NOT NULL"
+            " GROUP BY draft_group_id HAVING COUNT(DISTINCT game_id) > 1"):
+        lock = utc(first)
+        if utc(last) > now and (lock.astimezone(ET).date() == today or (lock <= now and gid in simulated)):
             out.append((first, gid))
     return [g for _, g in sorted(out)]
 
@@ -204,7 +206,7 @@ def at_lock_and_final(con, gid: int) -> Optional[dict]:
     before = [r for r in rows if utc(r["created_at"]) < utc(r["lock_utc"])]
     if not before:
         return None
-    load = lambda r: {k: {int(d): v for d, v in json.loads(r[k]).items()} for k in ("own", "base")}
+    load = lambda r: {"own": _by_id(r["own"]), "base": _by_id(r["base"])}
     return {"lock": load(before[-1]), "final": load(rows[-1])}
 
 

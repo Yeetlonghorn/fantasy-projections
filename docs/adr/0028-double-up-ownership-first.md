@@ -19,3 +19,4 @@ After the slate locks, ownership keeps updating but never starts over: each simu
 - *Average miss*: the mean gap between projected and actual ownership over everyone who had a projection at lock or was drafted. The set does not depend on the settings.
 - Three settings per group: each entrant's own noise, how much of a projection with no market behind it the field believes (`fill_trust`), and the late-swap share. `fill_trust` was added after the first results showed the field ignoring cheap NBA players whose minutes come only from our fill, so the evidence for it from those slates is weaker than the held-out scores suggest; slates saved from now on are the real test.
 - A group's settings start from its sport's, which count as five slates of the group's own.
+- Held out means fully: slates that share games with the judged one (an afternoon slate inside the main slate) don't help fit it either.

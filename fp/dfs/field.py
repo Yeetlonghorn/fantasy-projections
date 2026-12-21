@@ -15,9 +15,10 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 import numpy as np
 from scipy.optimize import linprog
 
-CAP = 50000
-SLOTS = {"nfl": ("QB", "RB", "RB", "WR", "WR", "WR", "TE", "FLEX", "DST"),
-         "nba": ("PG", "SG", "SF", "PF", "C", "G", "F", "UTIL")}
+from fp.optimizer import dk, nba
+
+CAP = dk.CAP     # the same $50,000 for both sports
+SLOTS = {"nfl": tuple(dk.SLOTS), "nba": tuple(nba.SLOTS)}
 _NFL_SLOTS = {"QB": ("QB",), "RB": ("RB", "FLEX"), "WR": ("WR", "FLEX"), "TE": ("TE", "FLEX"), "DST": ("DST",)}
 
 # noise: size of each entrant's own opinion, in multiples of the player's projected standard deviation. Some
@@ -99,9 +100,10 @@ def _solve(score, sal, elig, ids, need: Dict[str, int], cap: float) -> Optional[
         return None
     if n <= CORE:
         return _table(score, sal, elig, ids, need, cap)
-    top, cost = _relaxed(score, sal, elig, ids, need, cap)
-    if top is None:
+    relaxed = _relaxed(score, sal, elig, ids, need, cap)
+    if relaxed is None:
         return None
+    top, cost = relaxed
     order = np.argsort(cost, kind="stable")
     k = CORE
     while True:
@@ -114,7 +116,7 @@ def _solve(score, sal, elig, ids, need: Dict[str, int], cap: float) -> Optional[
         k = min(n, useful if got is not None else 2 * k)
 
 
-def _relaxed(score, sal, elig, ids, need, cap) -> Tuple[Optional[float], Optional[np.ndarray]]:
+def _relaxed(score, sal, elig, ids, need, cap) -> Optional[Tuple[float, np.ndarray]]:
     """(best total when players can be split, what each player costs that total by being used)."""
     n = len(ids)
     classes: Dict[frozenset, List[int]] = defaultdict(list)
@@ -137,7 +139,7 @@ def _relaxed(score, sal, elig, ids, need, cap) -> Tuple[Optional[float], Optiona
     lp = linprog(obj, A_ub=room, b_ub=[cap / 100.0], A_eq=eq, b_eq=[0.0] * len(classes) + [float(v) for v in need.values()],
                  bounds=np.column_stack([np.zeros(len(ub)), ub]), method="highs")
     if lp.x is None or lp.status != 0:
-        return None, None
+        return None
     return -lp.fun, np.where(lp.x[:n] > 1e-9, 0.0, np.maximum(lp.lower.marginals[:n], 0.0))
 
 
@@ -224,7 +226,7 @@ def simulate(sport: str, players: List[dict], settings: Optional[dict] = None, n
     players = sorted(players, key=lambda p: p["dk_player_id"])
     idx = {p["dk_player_id"]: i for i, p in enumerate(players)}
     proj = np.array([0.0 if p.get("out") else float(p.get("proj") or 0.0) for p in players])
-    market = np.array([float(p["market_share"]) if p.get("market_share") is not None else 1.0 for p in players])
+    market = np.array([float(p["market_share"]) if p.get("market_share") is not None else 0.0 for p in players])
     sd = np.array([float(p["sd"]) if p.get("sd") is not None else float(p.get("proj") or 0.0) for p in players])
     base = proj * (1 - (1 - st["fill_trust"]) * (1 - np.clip(market, 0, 1)))
     sal = np.array([float(p["salary"]) for p in players])
@@ -234,14 +236,15 @@ def simulate(sport: str, players: List[dict], settings: Optional[dict] = None, n
     playable = (proj > 0) & np.array([bool(e) for e in elig])
     can = playable & np.array([p["dk_player_id"] not in started for p in players])
     slots = SLOTS[sport]
-    late = bool(started) and lineups is not None
+    before = lineups if started and lineups is not None else []
+    late = bool(before)
     out: List[List[int]] = []
-    for k in range(len(lineups) if late else n):
+    for k in range(len(before) if late else n):
         u, sharp, z = _entrant(seed, k, len(players))
         score = np.clip(base + st["noise"] * sharp * sd * z, 0, None)
         kept: Dict[int, int] = {}
         if late:
-            old = lineups[k]
+            old = before[k]
             kept = {s: d for s, d in enumerate(old) if d in started}
             ruled_out = any(d not in started and (d not in idx or not playable[idx[d]]) for d in old)
             if len(kept) == len(slots) or not (ruled_out or u < st["swap_share"]):
@@ -277,16 +280,19 @@ def ownership(lineups: List[List[int]]) -> Dict[int, float]:
 _NFL_TOTALS = {"QB": 100.0, "RB": 200 + 100 / 3, "WR": 300 + 100 / 3, "TE": 100 + 100 / 3, "DST": 100.0}
 
 
-def baseline(sport: str, players: List[dict], steepness: float) -> Dict[int, float]:
+def baseline(sport: str, players: List[dict], steepness: float, kept: Optional[Dict[int, float]] = None) -> Dict[int, float]:
     """Projected points above what the slate's players at that salary usually project for (a straight line), turned
     into ownership: every extra point multiplies it by e^steepness, nobody passes 100%, and the totals are full
-    lineups (NBA 8 x 100%; NFL per position)."""
+    lineups (NBA 8 x 100%; NFL per position). kept = the numbers of players whose game has started: they stay, and
+    the others share what is left."""
+    kept = kept or {}
+    position = {p["dk_player_id"]: p["position"] for p in players}
     pool = [p for p in players if (p.get("proj") or 0) > 0 and not p.get("out")]
     if len(pool) < 3:
-        return {}
+        return dict(kept)
     sal = np.array([p["salary"] / 1000.0 for p in pool])
     pr = np.array([float(p["proj"]) for p in pool])
-    out: Dict[int, float] = {}
+    out: Dict[int, float] = dict(kept)
     groups = {"all": 800.0} if sport == "nba" else _NFL_TOTALS
     for g, total in groups.items():
         m = np.array([sport == "nba" or p["position"] == g for p in pool])
@@ -294,14 +300,19 @@ def baseline(sport: str, players: List[dict], steepness: float) -> Dict[int, flo
             continue
         x, y = sal[m], pr[m]
         fit = np.polyval(np.polyfit(x, y, 1), x) if len(set(x)) > 1 else np.full(len(x), y.mean())
-        w = np.exp(steepness * (y - fit - (y - fit).max()))
-        own = _fill(w, total)
-        for p, o in zip([p for p, k in zip(pool, m) if k], own):
+        above = y - fit
+        group = [p for p, k in zip(pool, m) if k]
+        is_open = np.array([p["dk_player_id"] not in kept for p in group])
+        if not is_open.any():
+            continue
+        used = sum(o for d, o in kept.items() if sport == "nba" or position.get(d) == g)
+        w = np.exp(steepness * (above[is_open] - above[is_open].max()))
+        for p, o in zip([p for p, k in zip(group, is_open) if k], _share_out(w, max(0.0, total - used))):
             out[p["dk_player_id"]] = float(o)
     return out
 
 
-def _fill(w: np.ndarray, total: float) -> np.ndarray:
+def _share_out(w: np.ndarray, total: float) -> np.ndarray:
     """Shares proportional to w adding up to total, none over 100."""
     own = np.zeros(len(w))
     free = np.ones(len(w), bool)
