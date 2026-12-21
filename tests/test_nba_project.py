@@ -35,6 +35,12 @@ def con(tmp_path):
     return c
 
 
+@pytest.fixture
+def fixed_ranges(monkeypatch):
+    """The old fixed ranges, so a market mean is exactly nba_props.consensus (ADR 0029 solves it again per player)."""
+    monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "ranges", None)
+
+
 def prop(con, pid, market, line=20.5, over=-110, under=-110, book="dk"):
     con.execute("INSERT INTO props (fetched_at, game_day, player_id, raw_name, market, book, line, over_price, under_price) "
                 "VALUES (?,?,?,?,?,?,?,?,?)", ("2026-12-10T12:00:00Z", DAY, pid, "n", market, book, line, over, under))
@@ -46,7 +52,7 @@ def stats(con, run, pid):
         "SELECT * FROM stat_projections WHERE run_id=? AND player_id=?", (run, pid))}
 
 
-def test_all_seven_props_is_pure_market(con):
+def test_all_seven_props_is_pure_market(con, fixed_ranges):
     for m in nba_db.STATS:
         prop(con, "E", m, line=5.5)
     cons = nba_props.consensus(con, DAY)
@@ -65,7 +71,7 @@ def test_all_seven_props_is_pure_market(con):
     assert fp["minutes_source"] == "props-position"
 
 
-def test_pts_only_fills_other_stats(con, monkeypatch):
+def test_pts_only_fills_other_stats(con, monkeypatch, fixed_ranges):
     from fp import nba_db
     own = {"half_life": None, "season_decay": 0.5, "shrinkage": 0.0}   # no shrinkage, no recency: hand rates below
     monkeypatch.setitem(nba_db.DEFAULT_SETTINGS, "rate_params", {s: own for s in nba_db.STATS})
@@ -136,7 +142,7 @@ def test_each_call_new_run(con):
     assert row["game_day"] == DAY and len(row["created_at"]) >= 19
 
 
-def test_implied_minutes_use_the_settings_weights_and_old_runs_the_old_ones(con, monkeypatch):
+def test_implied_minutes_use_the_settings_weights_and_old_runs_the_old_ones(con, monkeypatch, fixed_ranges):
     """ADR 0018: implied minutes weigh each stat by the settings' implied_weights; settings without the key (runs
     before it) use nba_minutes.BASE_WEIGHT (1 / .5 / .25)."""
     from fp.model import nba_minutes, nba_rates
@@ -160,3 +166,19 @@ def test_implied_minutes_use_the_settings_weights_and_old_runs_the_old_ones(con,
     monkeypatch.delitem(nba_db.DEFAULT_SETTINGS, "implied_weights")
     got_old, _ = implied(nba_db.get_settings(con))
     assert got_old == pytest.approx(want_old, abs=0.06)
+
+
+def test_ranges_solve_the_means_again_and_a_run_without_them_is_unchanged(con):
+    """ADR 0029: with the setting, an even-money points line has a mean further above it (points spread wider) and the
+    Floor-Ceiling band is wider; a run whose settings lack it is exactly the old projection."""
+    prop(con, "E", "pts", line=20.5)
+    first = nba_props.consensus(con, DAY)[("E", "pts")]["mean"]
+    old = dict(nba_db.DEFAULT_SETTINGS)
+    old.pop("ranges")
+    now = dt.datetime(2026, 12, 10, 12, tzinfo=dt.timezone.utc)
+    runs = {k: nba_project.compute_run(con, DAY, now, settings=s) for k, s in
+            (("old", old), ("new", nba_db.DEFAULT_SETTINGS))}
+    mean = {k: next(r[2] for r in v["stat_rows"] if r[0] == "E" and r[1] == "pts") for k, v in runs.items()}
+    assert mean["old"] == first and 0.1 < mean["new"] - first < 1.5
+    row = {k: next(r for r in v["fp_rows"] if r[0] == "E") for k, v in runs.items()}
+    assert row["new"][18] - row["new"][16] > row["old"][18] - row["old"][16]

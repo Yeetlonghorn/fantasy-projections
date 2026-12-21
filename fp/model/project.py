@@ -3,7 +3,8 @@
     run_projections(con, season, week) -> run_id
     python -m fp.model.project --season 2026 --week 13
 
-Pipeline: week games -> team contexts (team totals / lines) -> prop consensus -> per-team usage
+Pipeline: week games -> team contexts (team totals / lines) -> prop consensus (volume and yards
+solved under each player's range, fp.model.nfl_ranges) -> per-team usage
 allocation (markets first, usage model fills gaps, team adds up) -> Monte Carlo fantasy distributions
 -> DSTs -> kickers (fp.model.kicker) and IDP tackles (fp.model.idp) -> write projection_runs / stat_projections / fp_projections. Missing data degrades to model
 defaults; any per-team/per-player failure is logged in projection_runs.notes, never raised.
@@ -25,6 +26,7 @@ from fp.model import dst as dst_mod
 from fp.model import dst_sacks
 from fp.model import idp as idp_mod
 from fp.model import kicker as kicker_mod
+from fp.model.nfl_ranges import NflRanges, resolve_market
 from fp.model.props import market_consensus
 from fp.model.scoring import DST_WEIGHTS
 from fp.model.simulate import fantasy_distribution
@@ -235,7 +237,9 @@ def find_freeze_sources(con, season: int, week: int, games: dict, now: datetime)
     return frozen, live_started
 
 
-def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, notes_extra: str = "") -> int:
+def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, notes_extra: str = "",
+                    ranges_cfg: Optional[dict] = None) -> int:
+    """ranges_cfg: player ranges to use instead of fp/model/nfl_ranges.json ({} = the old fixed ranges, ADR 0029)."""
     notes: list[str] = []
     now_dt = _parse_ts(now) or datetime.now(timezone.utc)
     all_games = week_games(con, season, week)
@@ -258,10 +262,13 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
         market = market_consensus(con, season, week)
     except Exception as e:  # noqa: BLE001
         market, _ = {}, notes.append(f"props consensus failed: {e}")
+    gsis_map = {r["gsis_id"]: r["player_id"] for r in _q(con, "SELECT gsis_id, player_id FROM players WHERE gsis_id IS NOT NULL")}
+    player_ranges = NflRanges(con, season, week, gsis_map, ranges_cfg)
+    market = resolve_market(market, player_ranges, {r["player_id"]: r["position"] for r in _q(
+        con, "SELECT player_id, position FROM players")})
     by_player: dict[str, dict] = {}
     for (pid, mkt), v in market.items():
         by_player.setdefault(pid, {})[mkt] = (v["mean"], v["n_books"])
-    gsis_map = {r["gsis_id"]: r["player_id"] for r in _q(con, "SELECT gsis_id, player_id FROM players WHERE gsis_id IS NOT NULL")}
     hist = load_history(con, season, week, gsis_map)
     rosters = build_rosters(con, set(ctx), market, notes)
 
@@ -285,7 +292,8 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
                 continue
             try:
                 means = {k: v["mean"] for k, v in stats.items()}
-                dist, sds = fantasy_distribution(means, seed=f"{season}-{week}-{p['pid']}")
+                dist, sds = fantasy_distribution(means, seed=f"{season}-{week}-{p['pid']}",
+                                                 ranges=player_ranges.for_player(p["pid"], p["pos"]))
             except Exception:  # noqa: BLE001
                 notes.append(f"{p['pid']}: simulation failed")
                 continue

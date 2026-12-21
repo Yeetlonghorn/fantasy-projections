@@ -4,6 +4,10 @@ The Owner wants each optimizer lineup's chance of cashing (2026-12-21). It cover
 
 ## Decisions
 - **Ranges first.** Each stat's spread is a blend of the player's own history, his position and everyone, weighted by what predicts held-out games. Purely personal spreads were rejected: a split-half check found a clear personal pattern in NBA minutes (0.72) and points (0.50) and NFL passing yards (0.63), but almost none in rebounds (0.02).
+  Fitted (2026-12-21): once a player's average level is accounted for, his own history helps NBA minutes and points
+  and NFL carries, pass attempts and yards per carry or catch; for everything else it adds little or nothing. A stat
+  changes only when it beats the old range on seasons left out by more than two standard errors: NBA turnovers and NFL
+  yards per completion did not and keep the old one.
 - **The market's 50/50 point stays fixed.** When a stat's spread changes, its mean is solved again from the same fair price, so projections can move. Keeping the mean and letting the median drift was rejected because the median is what the price states.
 - **Players in the same game move together** by amounts measured on past box scores, in the Cash % simulation only.
 - **A tie at the cash line counts as the share of the prize it pays**, so Cash % and expected profit agree.

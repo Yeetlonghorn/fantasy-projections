@@ -77,6 +77,10 @@ Once a game starts (NFL kickoff, NBA tip-off), its players' projections stop cha
 The 10th, 50th and 90th percentile of a player's simulated DK points: a bad night, a typical night, a great night. NBA: from the minutes-first simulation.
 _Avoid_: p10/p50/p90 on the page
 
+**Player range**:
+How far one player's minutes or stat usually lands from what is expected of him: his own past misses blended with his position's and everyone's, in proportions fitted on past seasons (ADR 0029). The price solver and the simulation use the same one, so half of the simulated games land over a line priced 50/50. Floor and Ceiling come out of it.
+_Avoid_: volatility, consistency rating
+
 **Minutes-first simulation** (NBA):
 Many simulated games per player: minutes are drawn first, then each stat given those minutes (so a short night lowers every stat together), with DK double-double/triple-double bonuses scored on each draw. Gives DK points (mean incl. expected bonus) and Floor/Median/Ceiling.
 

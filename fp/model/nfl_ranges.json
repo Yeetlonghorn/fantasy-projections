@@ -1,0 +1,76 @@
+{
+ "per_touch": {
+  "pass": {
+   "all": 11.146,
+   "QB": 11.146
+  },
+  "rush": {
+   "all": 4.303,
+   "RB": 4.246,
+   "QB": 4.316,
+   "WR": 5.855
+  },
+  "rec": {
+   "all": 11.166,
+   "WR": 12.753,
+   "TE": 10.681,
+   "RB": 7.737
+  }
+ },
+ "volume": {
+  "pass": {
+   "k": 20.0,
+   "season_decay": 1.0,
+   "miss_mean": 0.8881,
+   "position": {},
+   "phi": 2.4603,
+   "tau": 0.0
+  },
+  "rush": {
+   "k": 20.0,
+   "season_decay": 0.5,
+   "miss_mean": 1.0267,
+   "position": {
+    "RB": 1.119,
+    "QB": 0.491
+   },
+   "phi": 2.4694,
+   "tau": 0.0
+  },
+  "rec": {
+   "k": 80.0,
+   "season_decay": 0.5,
+   "miss_mean": 0.9501,
+   "position": {
+    "WR": 0.98,
+    "TE": 0.966,
+    "RB": 1.08
+   },
+   "phi": 1.2757,
+   "tau": 0.009
+  }
+ },
+ "yards": {
+  "rush": {
+   "k": 40.0,
+   "season_decay": 0.5,
+   "miss_mean": 0.8036,
+   "position": {
+    "RB": 0.981,
+    "QB": 1.086
+   },
+   "shape": 0.458
+  },
+  "rec": {
+   "k": 160.0,
+   "season_decay": 1.0,
+   "miss_mean": 0.8462,
+   "position": {
+    "WR": 0.928,
+    "TE": 0.807,
+    "RB": 1.376
+   },
+   "shape": 1.242
+  }
+ }
+}

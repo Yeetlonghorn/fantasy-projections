@@ -44,6 +44,10 @@ What is market and what is fill:
   of sitting (the setting's chance to play by status); his mean stays "if he plays". fp_projections.mean = exact linear DK points + the simulated double/triple-double bonus (stored
   in bonus); sd, p10 (Floor), p50 (Median), p90 (Ceiling) come from the simulated DK points; single-stat sd from
   the draws. market_share stays the linear market fraction. OUT rows are all 0.
+- RANGES (ADR 0029, setting ranges; fp.model.nba_ranges): how far each player's minutes and stats spread is fitted per
+  player. The price solver and the simulation share it: a propped stat's mean is solved again from the same line and
+  fair price under his range (minutes for that = the implied minutes of the first solve), then everything below runs
+  on those means. Runs whose settings lack it keep the old fixed ranges.
 - FREEZE (ADR 0005): a game that has started (status in_progress/final/suspended, or tip_utc <= now; never when
   postponed/canceled) is not re-projected: its fp/stat/team_minutes rows are copied from the latest run of the
   game day created before its tip (frozen_run_id = that run, kept through later copies). Started with no pre-tip
@@ -57,7 +61,7 @@ import sqlite3
 from typing import Dict, List, Optional
 
 from fp import nba_db, nba_markets, nba_status
-from fp.model import nba_minutes, nba_props, nba_rates, nba_simulate, nba_team
+from fp.model import nba_minutes, nba_props, nba_ranges, nba_rates, nba_simulate, nba_team
 
 
 def _team_days(con: sqlite3.Connection, team: str, game_day: str, n: int) -> List[str]:
@@ -303,6 +307,12 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
 
     rates = nba_rates.player_rates(con, game_day, settings, ids)
     recent = _season_recent(con, game_day, settings["recent_games"], prop_ids)
+    player_ranges = nba_ranges.PlayerRanges(con, game_day, settings) if settings.get("ranges") else None
+    if player_ranges is not None:
+        first = {pid: nba_minutes.projected_minutes(nba_minutes.implied_minutes(
+            {s: c["mean"] for s, c in single[pid].items()}, (rates.get(pid) or {}).get("rates"), recent.get(pid),
+            implied_w)[0], recent.get(pid)) for pid in prop_ids}
+        single = dict(single, **player_ranges.resolve({pid: single[pid] for pid in prop_ids}, first))
     implied_pts = {}
     for gid, d in nba_team.day_implied(con, game_day).items():
         g = next(x for x in games if x["game_id"] == gid)
@@ -434,7 +444,9 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         means = means_of[pid]
         play = play_chances.get((st.get(pid) or {}).get("status"), 1.0)
         sim = nba_simulate.simulate_player(means, d["minutes"], nba_simulate.seed_for(game_day, pid),
-                                           play_chance=play)
+                                           play_chance=play,
+                                           ranges=None if player_ranges is None else
+                                           player_ranges.for_player(pid, d["minutes"], d["prop"]))
         for stat in nba_db.STATS:
             if stat in means:
                 c = single.get(pid, {}).get(stat)

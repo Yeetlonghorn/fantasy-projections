@@ -282,7 +282,7 @@ def test_different_settings_change_the_numbers_and_compare_pairs_only_shared_pla
     mae_flat = sum(abs(flat[p]["proj_dk"] - act[p]) for p in shared) / 16
     c = _compare(client)
     v = {x["variant"]: x for x in c["variants"]}["rates_before"]
-    assert [x["variant"] for x in c["variants"]] == ["points_only", "rates_before", "points_fit"]
+    assert [x["variant"] for x in c["variants"]] == ["points_only", "rates_before", "points_fit", "ranges_before"]
     assert v["label"].startswith("Rates as before Dec 11, 2026")
     assert v["settings_override"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]} and v["options"] == {}
     p = v["paired"]
@@ -312,7 +312,8 @@ def test_compare_is_unproven_with_one_day_and_has_no_band(client, nba):
 
 def test_variants_include_the_rates_before_adr_0016():
     from fp.model import nba_backtest
-    assert list(nba_backtest.VARIANTS) == ["live", "rerun", "points_only", "rates_before", "points_fit"]
+    assert list(nba_backtest.VARIANTS) == ["live", "rerun", "points_only", "rates_before", "points_fit",
+                                           "ranges_before"]
     assert nba_backtest.VARIANTS["rates_before"]["settings"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]}
 
 
@@ -455,3 +456,35 @@ def test_a_run_before_the_points_fit_reruns_with_the_old_points_scaling():
     assert nba_backtest._effective_settings(None, old, nba_backtest.VARIANTS["points_fit"]["settings"])["points_fit"]
     new = json.dumps({"recent_games": 5, "points_fit": True})
     assert nba_backtest._effective_settings(None, new, {})["points_fit"] is True
+
+
+def test_a_run_before_the_player_ranges_reruns_with_the_old_ranges():
+    from fp import nba_db
+    from fp.model import nba_backtest
+    old = json.dumps({"recent_games": 5, "points_fit": True})
+    assert nba_backtest._effective_settings(None, old, {})["ranges"] is None
+    new = json.dumps(nba_db.DEFAULT_SETTINGS)
+    assert nba_backtest._effective_settings(None, new, {})["ranges"] == nba_db.DEFAULT_RANGES
+    assert nba_backtest._effective_settings(None, new, nba_backtest.VARIANTS["ranges_before"]["settings"])["ranges"] is None
+
+
+def test_ranges_before_is_compared_only_on_days_run_with_the_new_ranges(client, nba):
+    from fp import nba_db
+    _seed(nba, tip1=TIP1)
+    _run(nba, at(12))
+    _finish(nba)
+    _score_live(nba)
+    _score(nba, ["rerun", "ranges_before"])
+    v = {x["variant"]: x for x in _compare(client)["variants"]}["ranges_before"]
+    assert v["days_scored"] == 1
+    # the same day as an older run (no ranges in its settings): both re-runs are the same, so it is no evidence
+    con = nba_db.connect(nba)
+    s = json.loads(con.execute("SELECT settings FROM projection_runs").fetchone()[0])
+    s.pop("ranges")
+    con.execute("UPDATE projection_runs SET settings=?", (json.dumps(s),))
+    con.commit()
+    con.close()
+    _score(nba, ["rerun", "ranges_before"])
+    assert _rows(client, "rerun")[1]["S1"]["p90"] == _rows(client, "ranges_before")[1]["S1"]["p90"]
+    v = {x["variant"]: x for x in _compare(client)["variants"]}["ranges_before"]
+    assert v["days_scored"] == 0 and v["paired"]["n"] == 0

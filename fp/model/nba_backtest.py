@@ -29,7 +29,8 @@ from fp.model.nba_project import _ts, compute_run
 from fp.names import search_name
 
 PROVEN_DAYS = 10
-MINUTES_BAND = 7.7   # the #8 sim's minutes sd 6 -> p10..p90 = projected minutes +- 7.7, clipped to 0..48
+MINUTES_BAND = 7.7   # fixed yardstick for minutes_coverage: the old minutes sd 6 -> +- 7.7, clipped to 0..48 (the
+# simulation's own minutes range is per player since ADR 0029)
 VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
     ("live", {"label": "What the site showed", "settings": {}, "options": {}}),
     ("rerun", {"label": "Re-run, same settings (check: should equal live)", "settings": {}, "options": {}}),
@@ -40,6 +41,8 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
                       "settings": {"season_weights": [1.0, 0.5, 0.25, 0.125]}, "options": {}}),
     ("points_fit", {"label": "Points fit: fill minutes fitted so team points equal the team total (ADR 0019)",
                     "settings": {"points_fit": True, "minutes_warning": 40.0}, "options": {}}),
+    ("ranges_before", {"label": "Floor/Median/Ceiling ranges as before Dec 21, 2026 (the same for every player)",
+                       "settings": {"ranges": None}, "options": {}}),
 ])
 
 
@@ -296,6 +299,8 @@ def _effective_settings(con, run_settings: Optional[str], override: Dict[str, An
             pass
     if "points_fit" not in stored:   # a run before ADR 0019 (or with no stored settings) re-runs the old way
         stored["points_fit"] = False
+    if "ranges" not in stored:       # a run before ADR 0029 re-runs with the old fixed ranges
+        stored["ranges"] = None
     base.update(stored)
     base.update(override)
     return base
@@ -544,7 +549,9 @@ def _sub(a: Optional[float], b: Optional[float]) -> Optional[float]:
 
 def compare(con: sqlite3.Connection) -> Dict[str, Any]:
     """Every variant except 'live' and 'rerun' against 'rerun' (same code, same inputs), paired on the same game
-    day and player (both projected and inside the error population). 'reproduction' lists, per re-run day, how
+    day and player (both projected and inside the error population). A day whose source runs already had the variant's
+    settings is left out: it would only add zero differences (e.g. ranges_before on a day run before ADR 0029).
+    'reproduction' lists, per re-run day, how
     many rows differ from live and how many games could not be reproduced."""
     def by_day(variant):
         out: Dict[str, Dict[str, Dict[str, Any]]] = {}
@@ -554,6 +561,8 @@ def compare(con: sqlite3.Connection) -> Dict[str, Any]:
         return out
     rerun_days = {r["game_day"]: json.loads(r["metrics"]) for r in con.execute(
         "SELECT game_day, metrics FROM backtest_days WHERE variant='rerun' ORDER BY game_day")}
+    day_settings = {(r["game_day"], r["variant"]): r["settings"] for r in con.execute(
+        "SELECT game_day, variant, settings FROM backtest_days")}
     base = by_day("rerun")
     repro = [{"game_day": d, "mismatch_vs_live": m.get("mismatch_vs_live"),
               "not_reproducible_games": m.get("not_reproducible_games", 0)} for d, m in sorted(rerun_days.items())]
@@ -567,7 +576,8 @@ def compare(con: sqlite3.Connection) -> Dict[str, Any]:
         all_v: List[Dict[str, Any]] = []
         for d in sorted(set(base) & set(mine)):
             ids = sorted(set(base[d]) & set(mine[d]))
-            if not ids:
+            same = not spec["options"] and day_settings.get((d, name)) == day_settings.get((d, "rerun"))
+            if not ids or same:
                 continue
             mb = metrics([base[d][i] for i in ids])
             mv = metrics([mine[d][i] for i in ids])
