@@ -114,7 +114,8 @@ class History:
 
 
 class PlayerRanges:
-    """The ranges of one game day: factors per player, draws' ingredients and the price solver."""
+    """The ranges of one game day: factors per player, draws' ingredients and the price solver. Kept between runs
+    (fp.model.reuse): built once from past games, never changed after."""
 
     def __init__(self, con, game_day: str, settings: Dict[str, Any]):
         self.cfg = settings["ranges"]
@@ -132,6 +133,7 @@ class PlayerRanges:
             else:
                 z, ok = hist.stat_misses(nba_db.STATS.index(name), part["phi"], part["tau"])
             self._factors[name] = ranges.player_factors(hist.player, hist.season, z, ok, part, hist.position, season)
+            self._factors[name].flags.writeable = False
 
     def factor(self, player_id: str, part: str) -> float:
         i = self._ix.get(player_id)
