@@ -254,6 +254,24 @@ def test_download_error_after_the_player_rows_is_retried(site, con, tmp_path):
     assert_like_full_rebuild(con, tmp_path)
 
 
+def test_snaps_and_their_record_are_saved_together(site, con, monkeypatch, tmp_path):
+    """Another process may reload the player rows at any commit; a record saved apart from its snaps would hide that."""
+    site.edit(sfile(2026), "50,0.8", "51,0.8")
+    save = nflverse._save_load
+
+    def check(c, part, season, files):
+        assert c.in_transaction
+        if part == "snaps":
+            raise RuntimeError("stopped before the record")
+        save(c, part, season, files)
+    with monkeypatch.context() as m:
+        m.setattr(nflverse, "_save_load", check)
+        nflverse.fetch_weekly(con, SEASONS)
+    assert con.execute("SELECT offense_snaps FROM player_week_stats WHERE season=2026 AND gsis_id='00-1'").fetchone()[0] == 50
+    nflverse.fetch_weekly(con, SEASONS)
+    assert_like_full_rebuild(con, tmp_path)
+
+
 def test_same_content_uploaded_again_rewrites_nothing(site, con):
     site.put(pfile(2026), site.files[pfile(2026)].decode(), etag='"new-upload"')
     nflverse.fetch_weekly(con, SEASONS)

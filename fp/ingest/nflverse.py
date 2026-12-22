@@ -72,6 +72,7 @@ class _File:
         return self._get(self.etag)
 
     def _get(self, etag: str | None) -> bool:
+        """Request the file; a full download also updates its tag in nflverse_loads where this content is loaded."""
         r = _download(self.http.get, self.url, self.name, etag)
         if r is None:
             self.etag = self.sha = None
@@ -89,8 +90,10 @@ class _File:
         if self._frame is None:
             if self._body is None:  # unchanged: use the saved copy if it is this version
                 saved = RAW / self.name
-                self._body = saved.read_bytes() if saved.exists() else b""
-                if hashlib.sha256(self._body).hexdigest() != self.sha and not self._get(None):
+                body = saved.read_bytes() if saved.exists() else b""
+                if hashlib.sha256(body).hexdigest() == self.sha:
+                    self._body = body
+                elif not self._get(None):
                     return None
             self._frame = pd.read_csv(io.BytesIO(self._body), low_memory=False)
         return self._frame
@@ -216,8 +219,13 @@ def team_tackles(pdf: pd.DataFrame) -> dict:
 
 
 def apply_snaps(con, snaps: pd.DataFrame, season: int) -> int:
-    """Snap counts have no gsis id: match on (season, week, team, search_name) to player_week_stats."""
+    """Snap counts have no gsis id: match on (season, week, team, search_name) to player_week_stats.
+    Writes inside the caller's transaction, so the snaps and the record of them are saved together."""
     snaps = snaps[snaps["game_type"].isin(SEASON_TYPES)]
+    # Rows kept from the last load: a player no longer in the file has no snaps. First, because this write also locks
+    # the database: another process cannot replace the player rows between the match below and the update.
+    con.execute("UPDATE player_week_stats SET offense_snaps=NULL, offense_pct=NULL, defense_snaps=NULL, defense_pct=NULL "
+                "WHERE season=? AND COALESCE(offense_snaps, offense_pct, defense_snaps, defense_pct) IS NOT NULL", (season,))
     idx = {}
     for r in con.execute("SELECT week, team, name, gsis_id FROM player_week_stats WHERE season=?", (season,)):
         idx[(r["week"], r["team"], search_name(r["name"] or ""))] = r["gsis_id"]
@@ -229,12 +237,8 @@ def apply_snaps(con, snaps: pd.DataFrame, season: int) -> int:
             upd.append((_n(r["offense_snaps"]), _n(r["offense_pct"]),
                         _n(r["defense_snaps"]) if has_def else None, _n(r["defense_pct"]) if has_def else None,
                         season, int(r["week"]), gsis))
-    with con:
-        # rows kept from the last load: a player no longer in the file has no snaps
-        con.execute("UPDATE player_week_stats SET offense_snaps=NULL, offense_pct=NULL, defense_snaps=NULL, defense_pct=NULL "
-                    "WHERE season=? AND COALESCE(offense_snaps, offense_pct, defense_snaps, defense_pct) IS NOT NULL", (season,))
-        con.executemany("UPDATE player_week_stats SET offense_snaps=?, offense_pct=?, defense_snaps=?, defense_pct=? "
-                        "WHERE season=? AND week=? AND gsis_id=?", upd)
+    con.executemany("UPDATE player_week_stats SET offense_snaps=?, offense_pct=?, defense_snaps=?, defense_pct=? "
+                    "WHERE season=? AND week=? AND gsis_id=?", upd)
     return len(upd)
 
 
@@ -258,17 +262,19 @@ def fetch_weekly(con, seasons: list[int]) -> int:
                     _save_load(con, "player", s, [player])
                     con.execute("DELETE FROM nflverse_loads WHERE part='snaps' AND season=?", (s,))  # the new rows have none
                 print(f"nflverse: loaded {s} player rows")
-            if team.check() and not _is_loaded(con, "team", s, [team, games, player]):
+            team_files = [team, games, player]  # scores come from games, tackles from player
+            if team.check() and not _is_loaded(con, "team", s, team_files):
                 trows = team_rows(team.frame(), games.frame(), team_tackles(player.frame()))
                 with con:
                     con.execute("DELETE FROM team_week_stats WHERE season=?", (s,))
                     con.executemany("INSERT OR REPLACE INTO team_week_stats (season,week,team,opp,points_for,points_against,pass_att,rush_att,plays,sacks,def_int,fumbles_rec,def_tds,fg_att,fg_made,xp_att,xp_made,def_tackles) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", trows)
-                    _save_load(con, "team", s, [team, games, player])
+                    _save_load(con, "team", s, team_files)
                 print(f"nflverse: loaded {s} team rows")
             try:
                 if snaps.check() and not _is_loaded(con, "snaps", s, [snaps]):
-                    apply_snaps(con, snaps.frame(), s)
+                    sdf = snaps.frame()
                     with con:
+                        apply_snaps(con, sdf, s)
                         _save_load(con, "snaps", s, [snaps])
                     print(f"nflverse: loaded {s} snap counts")
             except Exception as e:  # snaps are optional
