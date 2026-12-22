@@ -4,6 +4,7 @@
 **Rules:** 30s timeout, `User-Agent: Mozilla/5.0`, save raw responses under `data/raw/`; ingest is idempotent; never bypass a block, login or paywall — offer a manual import instead; started games keep their props/lines (freeze rule).
 
 ## Status
+- NFL ID matching is faster (2026-12-21): `fp/db.py` has an index on `player_week_stats(gsis_id)`; old databases get it on connect. Matching right after an nflverse download took 0.45 s of CPU instead of 12.9 s (medians of 3 runs each, copy of the live database); the index adds about 0.09 s to storing the 34,836 nflverse rows. Every matched player id and alias was identical with and without it.
 - NFL `injuries.news_updated` (2026-12-21, ADR 0028): time of Sleeper's latest news on the player (epoch ms); old databases get the column on connect and it fills on the next refresh.
 - NFL: RotoWire props + game lines/team totals, Sleeper players/injuries/state, ESPN schedule, nflverse history all working.
 - nflverse team `def_tds` (2026-12-13, on `wip`): now def_tds + fumble_recovery_tds + special_teams_tds (`fp.ingest.nflverse.dst_tds`); nflverse's def_tds alone missed fumble-return and return TDs (2025: 28 of 74). The sum reconciles with final scores on all 932 2025-26 regular-season team-games. Local `data/fp.db` back-filled from the saved raw files; DST TD means up ~0.01, DK up 0-0.23.

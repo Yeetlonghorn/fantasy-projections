@@ -144,6 +144,8 @@ CREATE TABLE IF NOT EXISTS player_week_stats (
     def_sacks REAL,
     PRIMARY KEY (season, week, gsis_id)
 );
+-- ID matching (fp.ids.resolve_all) updates by gsis_id alone; without this every update scans the table.
+CREATE INDEX IF NOT EXISTS ix_player_week_stats_gsis ON player_week_stats(gsis_id);
 
 -- Team-level weekly totals (for usage shares + DST model).
 CREATE TABLE IF NOT EXISTS team_week_stats (
