@@ -34,6 +34,7 @@ from __future__ import annotations
 import math
 import sqlite3
 from collections import defaultdict
+from functools import lru_cache
 
 import numpy as np
 from scipy import optimize, special
@@ -47,6 +48,7 @@ NB_SIZE = {"rec": 12.0, "rush_att": 20.0, "pass_att": 60.0, "pass_cmp": 100.0, "
 KICK_PTS_FG_SHARE = 0.68   # share of kicking points from FGs (league ~1.65 FG made, ~2.35 XP made)
 IDP_EXTRA_MARKETS = ("tackles_solo", "tackle_assists", "def_sacks")
 BOOK_WEIGHTS = {"pinnacle": 3.0, "circa": 3.0, "circasports": 3.0, "bookmaker": 2.0, "betcris": 2.0, "betonline": 1.5}
+SOLVED_PRICES_KEPT = 50_000   # per sport; a full NFL week or NBA day is about 6,000 different prices
 
 
 def yards_cv(market: str, line: float | None = None) -> float:
@@ -112,8 +114,10 @@ def prob_over_under(market: str, mean: float, line: float) -> tuple[float, float
     return over, 1.0 - over
 
 
+@lru_cache(maxsize=SOLVED_PRICES_KEPT)
 def solve_mean(market: str, line: float, p_over: float) -> float | None:
-    """Mean such that the (push-excluded) P(over) equals p_over."""
+    """Mean such that the (push-excluded) P(over) equals p_over. Depends on nothing but its arguments, so solved
+    prices are kept in memory and the next refresh solves only the ones that moved."""
     if line is None or p_over is None or line < 0:
         return None
     p = min(max(p_over, 0.02), 0.98)
