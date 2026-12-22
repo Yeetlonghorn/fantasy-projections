@@ -156,6 +156,19 @@ CREATE TABLE IF NOT EXISTS team_week_stats (
     PRIMARY KEY (season, week, team)
 );
 
+-- What the nflverse rows above were built from, so unchanged files are not loaded again (fp.ingest.nflverse).
+-- Saved only with the rows they describe; one row per file each part of a season was built from.
+CREATE TABLE IF NOT EXISTS nflverse_loads (
+    part         TEXT NOT NULL,             -- 'player' / 'snaps' (player_week_stats), 'team' (team_week_stats)
+    season       INTEGER NOT NULL,
+    file         TEXT NOT NULL,
+    etag         TEXT,                      -- the site's version tag, sent back as If-None-Match
+    sha256       TEXT,                      -- of the file's content; NULL if the site did not have the file
+    code         TEXT NOT NULL,             -- version of the code that built the rows
+    loaded_at    TEXT NOT NULL,
+    PRIMARY KEY (part, season, file)
+);
+
 -- Projection output. One run = one execution of the projection engine.
 CREATE TABLE IF NOT EXISTS projection_runs (
     run_id       INTEGER PRIMARY KEY AUTOINCREMENT,
