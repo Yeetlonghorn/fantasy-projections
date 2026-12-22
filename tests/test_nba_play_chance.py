@@ -16,7 +16,7 @@ from fp.model import nba_play_chance_fit as PX
 from fp.model import nba_project
 from fp.model.nba_simulate import simulate_player
 from test_api_nba_rerun import DAY, _seed, at
-from test_nba_fill import FACTS, POS, _fake_history, _rows
+from test_nba_fill import FACTS, POS, _facts, _fake_history, _rows
 from test_nba_fill import Q as FILL
 
 Q = {"chance": [-1.5, 0.3, 0.3, 0.5],
@@ -197,7 +197,8 @@ def test_the_fit_and_the_site_compute_the_same_minutes(monkeypatch):
     hist = X.histories(_fake_history())
     seen, orig = [], F.features
     monkeypatch.setattr(F, "features", lambda *a: seen.append(a) or orig(*a))
-    d = X.build(hist, FACTS)
+    facts = _facts(hist)
+    d = X.build(hist, facts)
     monkeypatch.undo()
     fill = nba_db.DEFAULT_SETTINGS["fill_fit"]
     now = X.predict(d, fill)
@@ -216,7 +217,8 @@ def test_the_fit_and_the_site_compute_the_same_minutes(monkeypatch):
 
 
 def test_the_fit_scores_each_season_on_the_other():
-    d = X.build(X.histories(_fake_history(2, 15)), FACTS)
+    hist = X.histories(_fake_history(2, 15))
+    d = X.build(hist, _facts(hist))
     res = PX.evaluate(d, nba_db.DEFAULT_SETTINGS["fill_fit"], workers=1)
     q = res["fitted"]
     assert len(q["chance"]) == 4 and set(q["minutes"]) == set(P.PARAMS) and len(q["spread"]) == 3

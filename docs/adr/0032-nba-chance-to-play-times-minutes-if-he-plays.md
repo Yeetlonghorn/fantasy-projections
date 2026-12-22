@@ -47,6 +47,19 @@ Minutes were closer on all 12 days, and DK points on all 12 except 12-11, which 
 
 The live numbers, fitted on all seasons, give the same (minutes MAE 4.622 -> 4.284, DK MAE 4.730 -> 4.497).
 
+## Together with the refitted fill (2026-12-22)
+The numbers above were fitted on the fill before its refit (ADR 0031, "the replay knew the result"). Both changes were merged together. Real days 12-10 to 12-21, 1,091 no-prop players, today's ranges, +- = SE by game against the split on the old fill:
+
+| | minutes MAE | DK MAE |
+|---|---|---|
+| neither | 4.749 | 4.684 |
+| split only | 4.434 | 4.471 |
+| refitted fill only | 4.675 | 4.634 |
+| both, split numbers as they were (live) | 4.389 (-0.045 +- 0.008) | 4.440 (-0.031 +- 0.006) |
+| both, split refitted on top | 4.403 (-0.031 +- 0.007) | 4.449 (-0.022 +- 0.006) |
+
+Refitting the split did not do better on real days, so its numbers were not changed; that is the Owner's call. The refit gave chance [-1.55, 0.5972, 0.2911, 3.474]; `python -m fp.model.nba_play_chance_fit` prints the rest.
+
 ## Weak spots
 - Players who enter still get about 3.9 minutes too few on the real days. With today's ranges (ADR 0029) players without props average 1.1 minutes too few with or without the split. That is a separate problem.
 - Minutes if he plays runs about 1 minute high on the replay.
