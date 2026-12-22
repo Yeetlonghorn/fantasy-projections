@@ -4,7 +4,7 @@ Your PC runs the site. Tailscale gives your devices a private network, so only y
 
 ## 1. Start the site (every time)
 Double-click **`start.bat`** in the `fantasy-projections` folder. It pulls the latest code, installs packages,
-loads the current week (auto-detected), opens your browser at http://localhost:8000, and refreshes odds every 30 minutes.
+loads the current week (auto-detected), opens your browser at http://localhost:8000, and keeps the odds fresh on game days (NFL from 6 AM, NBA from noon, extra refreshes just before each game).
 Leave the black window open. Close it to stop.
 
 ## 2. Tailscale (one time, ~5 min)

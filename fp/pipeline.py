@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover
 from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 
-VERSION = 33  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 34  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}
@@ -89,6 +89,7 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
     if not _lock.acquire(blocking=False):
         log("[skip] a refresh is already running")
         return None
+    note_refresh_start("nfl")
     STATUS.update(running=True, started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                   progress=0, step="starting")
     _plan[:] = [n for n in _WEIGHTS if not (odds_only and n == "nflverse history")]
@@ -195,6 +196,7 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
     if not lk.acquire(blocking=False):
         log("[skip] an NBA refresh is already running")
         return None
+    note_refresh_start("nba")
     st.update(running=True, started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
               progress=0, step="starting", last_error=None, dk_blocked=None)
     done: list[str] = []
@@ -269,13 +271,20 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
 
 
 # --------------------------------------------------------------------------- refresh schedule (#10)
-# Auto-refresh: every FP_REFRESH_MIN minutes (the normal schedule, 0 = off) for both sports; NBA also refreshes
-# every PRE_TIP_EVERY minutes in the PRE_TIP_WINDOW minutes before each tip-off (every game, not only a day's first),
-# plus one last refresh PRE_TIP_FINAL minutes before each tip-off so a game's frozen pre-tip record is as fresh as it
-# can be (lineups often turn confirmed in the last half hour).
-PRE_TIP_WINDOW = 90
-PRE_TIP_EVERY = 10
-PRE_TIP_FINAL = 5  # minutes: a refresh takes about a minute, so this leaves room for a slow one
+# The Owner's schedule (2026-12-22). Hours are on the hour, on this computer's clock.
+# NFL: a day without a game = one refresh at 6:00 AM. A game day = every hour from 6:00 AM, then every NFL_NEAR_EVERY
+#      minutes from NFL_NEAR minutes before the day's first kickoff until its last kickoff, plus one refresh
+#      5 minutes before every kickoff.
+# NBA: a day without a game = none. A game day = every hour from noon until the last tip-off, plus 15, 10 and 5
+#      minutes before every tip-off. No game stored for that day or later = one at noon, to find new games.
+# Each planned time is a "mark": done once a refresh started at or after it, dropped once it is too late to be useful.
+FIRST_HOUR = {"nfl": 6, "nba": 12}  # the first hourly refresh of a game day, the only one of a day without a game
+BEFORE_START = {"nfl": (5,), "nba": (15, 10, 5)}  # minutes before every kickoff / tip-off
+NFL_NEAR = 90
+NFL_NEAR_EVERY = 30
+LAST_START_GRACE = timedelta(minutes=2)  # the mark at a day's last kickoff/tip still gets its 30-second tick
+
+_started_at: dict = {sp: None for sp in SPORTS}  # when this process last started (or tried to start) a refresh
 
 
 def utc_now() -> datetime:
@@ -296,83 +305,121 @@ def _iso(t: datetime) -> str:
     return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def normal_refresh_minutes() -> int:
+def auto_refresh_on() -> bool:
+    """FP_REFRESH_MIN: 0 = auto-refresh off, any positive number = the schedule above."""
     import os
     try:
-        return max(0, int(os.environ.get("FP_REFRESH_MIN", "0") or 0))
+        return int(os.environ.get("FP_REFRESH_MIN", "0") or 0) > 0
     except ValueError:
-        return 0
+        return False
 
 
-def nba_next_tip(con, now: datetime) -> datetime | None:
-    """The next tip-off after now, of any game (postponed/canceled games don't count)."""
-    r = con.execute("""SELECT MIN(tip_utc) FROM games
-                       WHERE COALESCE(status, '') NOT IN ('postponed', 'canceled') AND tip_utc IS NOT NULL
-                       AND tip_utc > ?""", (_iso(now),)).fetchone()
-    return _utc(r[0]) if r else None
+def note_refresh_start(sport: str, at: datetime | None = None) -> None:
+    """Marks up to this moment are done, whether or not the refresh works out (so a failing one isn't retried
+    on every tick)."""
+    _started_at[sport] = at or utc_now()
+
+
+def _at_hour(day: date, hour: int, tz) -> datetime:
+    """That hour of the day on the local clock, in UTC. tz None = this computer's time zone."""
+    t = datetime(day.year, day.month, day.day, hour)
+    return (t.replace(tzinfo=tz) if tz else t).astimezone(timezone.utc)
+
+
+def _every(start: datetime, end: datetime, minutes: int) -> list[datetime]:
+    """start, start + minutes, ... up to and including end. In UTC, so clock changes neither skip nor repeat one."""
+    out = []
+    while start <= end:
+        out.append(start)
+        start += timedelta(minutes=minutes)
+    return out
+
+
+def refresh_marks(sport: str, games: dict[date, list[datetime]], day: date, tz=None) -> list[tuple[datetime, datetime]]:
+    """[(mark, too late from), ...] in time order for one day. games: game day -> start times (UTC)."""
+    starts = sorted(games.get(day) or [])
+    if not starts:
+        if sport == "nba" and any(d > day for d in games):
+            return []
+        return [(_at_hour(day, FIRST_HOUR[sport], tz), _at_hour(day + timedelta(days=1), 0, tz))]
+    last = starts[-1]
+    regular = _every(_at_hour(day, FIRST_HOUR[sport], tz), last, 60)
+    if sport == "nfl":
+        near = starts[0] - timedelta(minutes=NFL_NEAR)
+        regular = [t for t in regular if t < near] + _every(near, last, NFL_NEAR_EVERY)
+    return sorted([(t, last if t < last else last + LAST_START_GRACE) for t in regular] +
+                  [(s - timedelta(minutes=m), s) for s in set(starts) for m in BEFORE_START[sport]])
+
+
+def next_mark(sport: str, games: dict[date, list[datetime]], last: datetime | None, now: datetime,
+              tz=None) -> datetime | None:
+    """When the next refresh is due; at or before now = due now (one catch-up, however many marks were missed).
+    last = start of the last refresh."""
+    today = now.astimezone(tz).date()
+    days = {today + timedelta(days=n) for n in (-1, 0, 1)} | set(games)  # -1: tips after local midnight
+    marks = [m for d in days for m in refresh_marks(sport, games, d, tz)]
+    missed = [t for t, late in marks if t <= now < late and (last is None or last < t)]
+    if missed:
+        return max(missed)
+    if sport == "nfl" and (last is None or last.astimezone(tz).date() < today - timedelta(days=1)):
+        return now  # a whole day passed without a refresh
+    return min((t for t, _ in marks if t > now), default=None)
+
+
+def _read(sport: str, sql: str, args: tuple = ()) -> list:
+    """Plain read-only query (no schema setup on every tick); [] when there is no database or table yet. Any other
+    error (busy) is raised: taking it for "no games" would change the schedule."""
+    import os
+    import sqlite3
+    path = nba_db.DB_PATH if sport == "nba" else db.DB_PATH
+    if not os.path.exists(path):
+        return []
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    try:
+        return con.execute(sql, args).fetchall()
+    except sqlite3.OperationalError as e:
+        if "no such table" in str(e):
+            return []
+        raise
+    finally:
+        con.close()
+
+
+def _game_starts(sport: str, now: datetime, tz=None) -> dict[date, list[datetime]]:
+    """Game day -> start times, from two days ago on; postponed and canceled games don't count. NBA days are
+    games.game_day (Eastern); an NFL game belongs to the local date of its kickoff."""
+    since = (now - timedelta(days=2)).date().isoformat()
+    col, day_col = ("tip_utc", "game_day") if sport == "nba" else ("kickoff_utc", "NULL")
+    out: dict = {}
+    for start, day in _read(sport, f"""SELECT {col}, {day_col} FROM games WHERE {col} >= ?
+                                       AND COALESCE(status, '') NOT IN ('postponed', 'canceled')""", (since,)):
+        t = _utc(start)
+        if t:
+            out.setdefault(date.fromisoformat(day) if day else t.astimezone(tz).date(), []).append(t)
+    return out
 
 
 def _last_refresh(sport: str) -> datetime | None:
-    """When this sport's schedule clock last reset: the end of this process's last refresh (else its start, while
-    one runs), else the newest saved projection run. Measuring from the end keeps a slow run from being
-    followed straight away by the next one."""
-    st = _STATUS[sport]
-    t = _utc(st.get("finished")) or _utc(st.get("started"))
-    if t:
-        return t
-    import sqlite3
-    path = nba_db.DB_PATH if sport == "nba" else db.DB_PATH
-    try:  # plain read with a busy timeout: no schema setup on every tick
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
-        try:
-            r = con.execute("SELECT created_at FROM projection_runs ORDER BY run_id DESC LIMIT 1").fetchone()
-        finally:
-            con.close()
-    except sqlite3.Error:  # no database (or table) yet
-        return None
-    return _utc(r[0]) if r else None
+    """Start of this process's last refresh, else (after a restart) the newest saved projection run."""
+    if _started_at[sport]:
+        return _started_at[sport]
+    r = _read(sport, "SELECT created_at FROM projection_runs ORDER BY run_id DESC LIMIT 1")
+    return _utc(r[0][0]) if r else None
 
 
-def refresh_schedule(sport: str, now: datetime | None = None) -> dict:
-    """{refresh_minutes: the interval in force now (0 = auto-refresh off), next_refresh: UTC ISO time the next
-    auto-refresh is due (None when off), pre_tip: inside NBA's pre-tip window}. NBA: every PRE_TIP_EVERY minutes in
-    the PRE_TIP_WINDOW minutes before the next tip-off, and one last refresh PRE_TIP_FINAL minutes before it unless
-    a refresh already ended after that mark."""
+def refresh_schedule(sport: str, now: datetime | None = None, tz=None) -> dict:
+    """{next_refresh: UTC ISO time the next auto-refresh is due, None when auto-refresh is off}."""
     now = now or utc_now()
-    normal = normal_refresh_minutes()
-    if normal <= 0:
-        return {"refresh_minutes": 0, "next_refresh": None, "pre_tip": False}
-    tip = None
-    if sport == "nba":
-        con = nba_db.connect()
-        try:
-            tip = nba_next_tip(con, now)
-        finally:
-            con.close()
-    start = tip - timedelta(minutes=PRE_TIP_WINDOW) if tip else None
-    pre_tip = bool(start and start <= now < tip)
-    last = _last_refresh(sport)
-    if last is None:
-        nxt = now
-    else:
-        # due at the first moment t with t - last >= the interval in force at t
-        nxt = last + timedelta(minutes=normal)
-        if start:
-            fast = max(last + timedelta(minutes=PRE_TIP_EVERY), start)
-            if fast < tip:
-                nxt = min(nxt, fast)
-            final = tip - timedelta(minutes=PRE_TIP_FINAL)
-            if last < final:
-                nxt = min(nxt, final)
-        nxt = max(nxt, now)
-    return {"refresh_minutes": PRE_TIP_EVERY if pre_tip and PRE_TIP_EVERY < normal else normal,
-            "next_refresh": _iso(nxt), "pre_tip": pre_tip}
+    nxt = next_mark(sport, _game_starts(sport, now, tz), _last_refresh(sport), now, tz) if auto_refresh_on() else None
+    return {"next_refresh": _iso(nxt) if nxt else None}
 
 
-def refresh_due(sport: str, now: datetime | None = None) -> bool:
+def refresh_due(sport: str, now: datetime | None = None, tz=None) -> bool:
     now = now or utc_now()
-    sched = refresh_schedule(sport, now)
-    return bool(sched["next_refresh"]) and not _STATUS[sport]["running"] and _utc(sched["next_refresh"]) <= now
+    if _STATUS[sport]["running"]:
+        return False
+    nxt = _utc(refresh_schedule(sport, now, tz)["next_refresh"])
+    return bool(nxt) and nxt <= now
 
 
 def has_history(con) -> bool:

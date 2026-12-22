@@ -247,8 +247,8 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
     games = {gid: g for gid, g in all_games.items() if gid not in frozen}
     # final games are not in week_games: copy them from their last pre-kickoff run too (never project live)
     finals = {}
-    for r in _q(con, "SELECT away_team, home_team, kickoff_utc FROM games WHERE season=? AND week=? AND lower(status)='final'",
-                (season, week)):
+    for r in _q(con, "SELECT away_team, home_team, kickoff_utc FROM games WHERE season=? AND week=? "
+                     "AND lower(status) IN ('final', 'postponed', 'canceled')", (season, week)):
         gid = f"{season}_{week:02d}_{norm_team(r['away_team'])}_{norm_team(r['home_team'])}"
         finals[gid] = {"game_id": gid, "kickoff": r["kickoff_utc"]}
     if finals:

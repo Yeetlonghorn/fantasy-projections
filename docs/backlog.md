@@ -6,7 +6,7 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 - NFL market-based projections: std, half-PPR, PPR, DraftKings; floor/median/ceiling; market share.
 - Kickers; IDP LB and DB (tackles only, 1 pt solo or assisted).
 - Freeze at kickoff; game-window filter (TNF & later, 12:00 & later, 3:00 & later…).
-- Refresh button with last-updated time and % complete; auto-refresh every 30 min.
+- Refresh button with last-updated time and % complete; auto-refresh on game-day schedules (NFL from 6 AM, NBA from noon, extra just before each game).
 - DK optimizer: locks/excludes, per-player and global exposure, min unique, optional stacks/bring-back/salary floor, randomness, many lineups, CSV export.
 - Slate selector incl. Primetime (SNF–MNF); Import DK salaries (CSV) when DraftKings blocks downloads.
 - Runs on the Owner's PC/Mac, reachable via Tailscale.
