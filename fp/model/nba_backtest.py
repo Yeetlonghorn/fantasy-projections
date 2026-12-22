@@ -42,9 +42,12 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
     ("points_fit", {"label": "Points fit: fill minutes fitted so team points equal the team total (ADR 0019)",
                     "settings": {"points_fit": True, "minutes_warning": 40.0}, "options": {}}),
     ("fill_fit", {"label": "Fitted fill: no-prop players' minutes fitted on box scores (ADR 0031)",
-                  "settings": {"fill_fit": nba_db.DEFAULT_SETTINGS["fill_fit"]}, "options": {}}),
+                  "settings": {"fill_fit": nba_db.DEFAULT_SETTINGS["fill_fit"], "play_chance": None}, "options": {}}),
     ("fill_old", {"label": "Fill before ADR 0031: last 10 games, starters at least 27, strict position groups",
-                  "settings": {"fill_fit": None}, "options": {}}),
+                  "settings": {"fill_fit": None, "play_chance": None}, "options": {}}),
+    ("play_chance", {"label": "No-prop players: chance to play x minutes if he plays (ADR 0032)",
+                     "settings": {"fill_fit": nba_db.DEFAULT_SETTINGS["fill_fit"],
+                                  "play_chance": nba_db.DEFAULT_SETTINGS["play_chance"]}, "options": {}}),
     ("ranges_before", {"label": "Floor/Median/Ceiling ranges as before Dec 21, 2026 (the same for every player)",
                        "settings": {"ranges": None}, "options": {}}),
 ])
@@ -304,6 +307,7 @@ def _effective_settings(con, run_settings: Optional[str], override: Dict[str, An
     if "points_fit" not in stored:   # a run before ADR 0019 (or with no stored settings) re-runs the old way
         stored["points_fit"] = False
     stored.setdefault("fill_fit", None)   # a run before ADR 0031 re-runs with the fill it had
+    stored.setdefault("play_chance", None)   # a run before ADR 0032 had no chance to play
     if "ranges" not in stored:       # a run before ADR 0029 re-runs with the old fixed ranges
         stored["ranges"] = None
     base.update(stored)

@@ -41,10 +41,10 @@ CAVEATS = [
 _ENTRY, _TEAMGAME = ("m", "z", "age", "diff", "same", "row"), ("mix_case", "mix_age", "mix_diff", "mix_groups")
 
 
-def _logit(X: np.ndarray, y: np.ndarray) -> np.ndarray:
+def _logit(X: np.ndarray, y: np.ndarray, ridge: float = 0.0) -> np.ndarray:
     X = np.column_stack([np.ones(len(y)), X])
     s = 2.0 * y - 1.0
-    return optimize.minimize(lambda b: np.logaddexp(0.0, -s * (X @ b)).sum(), np.zeros(X.shape[1]), method="BFGS").x
+    return optimize.minimize(lambda b: np.logaddexp(0.0, -s * (X @ b)).sum() + ridge * (b @ b) / 2.0, np.zeros(X.shape[1]), method="BFGS").x
 
 
 def histories(rows: List[tuple]) -> List[Tuple[int, str, nba_fill.TeamHistory]]:
@@ -163,6 +163,13 @@ def split(d: dict, b: np.ndarray, mix: np.ndarray, group_weight: float, power: f
     return (1 - group_weight) * even + group_weight * ((wg * per[c]).sum(axis=1) + even * (spill / left)[c])
 
 
+def team_mix(d: dict, q: dict) -> np.ndarray:
+    """Every case's share of minutes per position group."""
+    g = nba_fill.game_weight(q, d["mix_age"]) * np.exp(-q["sim_all"] * d["mix_diff"])
+    mix = np.column_stack([np.bincount(d["mix_case"], g * d["mix_groups"][:, i], len(d["left"])) for i in range(3)])
+    return mix / mix.sum(axis=1, keepdims=True)
+
+
 def predict(d: dict, q: dict) -> np.ndarray:
     """Fill minutes of every row: nba_fill.baselines on the flat arrays, then split."""
     n = len(d["y"])
@@ -170,10 +177,7 @@ def predict(d: dict, q: dict) -> np.ndarray:
     k = q["prior_games"]
     b = (np.bincount(d["row"], w * d["m"], n) + k * nba_fill.prior(q, d["starts"], d["elsewhere"])) \
         / (np.bincount(d["row"], w, n) + k)
-    g = nba_fill.game_weight(q, d["mix_age"]) * np.exp(-q["sim_all"] * d["mix_diff"])
-    mix = np.column_stack([np.bincount(d["mix_case"], g * d["mix_groups"][:, i], len(d["left"])) for i in range(3)])
-    return split(d, np.maximum(b, nba_fill.MIN_BASELINE), mix / mix.sum(axis=1, keepdims=True), q["group_weight"],
-                 q["power"])
+    return split(d, np.maximum(b, nba_fill.MIN_BASELINE), team_mix(d, q), q["group_weight"], q["power"])
 
 
 def predict_before(d: dict) -> np.ndarray:
@@ -256,9 +260,9 @@ def tune(con, now: Optional[dt.datetime] = None, workers: int = 5) -> dict:
             "params": {"current": nba_db.get_settings(con).get("fill_fit"), "seed": SEED}, "results": res}
 
 
-def store(con, out: dict) -> None:
+def store(con, out: dict, kind: str = KIND) -> None:
     con.execute("INSERT OR REPLACE INTO backtest_tuning (kind, tuned_at, params, results) VALUES (?,?,?,?)",
-                (KIND, out["tuned_at"], json.dumps(out["params"]), json.dumps(out["results"])))
+                (kind, out["tuned_at"], json.dumps(out["params"]), json.dumps(out["results"])))
     con.commit()
 
 

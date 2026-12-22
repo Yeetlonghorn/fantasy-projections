@@ -24,6 +24,10 @@ What is market and what is fill:
   earlier games this season weighted by how recent they are and how much the same players were available, his
   minutes in today's role, benched games as 0; only a fitted share of the minutes goes through the position groups.
   It replaces team-recent minutes, starter_minutes and the last-10-games position mix. Runs without it: as above.
+  ADR 0032 (setting play_chance, needs fill_fit): a fill player's minutes = his chance to play x his minutes if he
+  plays (fp.model.nba_play_chance). The fitted fill above runs first and gives the chance; the minutes left and the
+  points fit are then split by new weights. Both numbers are stored (fp_projections.play_chance, minutes_if_plays;
+  NULL for everyone else) and the simulation draws a benched night as 0. Runs without it: as above.
 - Recent minutes of a prop player (shown, and used only when no prop implies minutes) count only games of the
   game day's season.
 - Team-recent minutes = his minutes in the team's last 10 final games this season / the games he PLAYED in them,
@@ -65,7 +69,7 @@ import sqlite3
 from typing import Dict, List, Optional
 
 from fp import nba_db, nba_markets, nba_status
-from fp.model import nba_fill, nba_minutes, nba_props, nba_ranges, nba_rates, nba_simulate, nba_team
+from fp.model import nba_fill, nba_minutes, nba_play_chance, nba_props, nba_ranges, nba_rates, nba_simulate, nba_team
 
 
 def _team_days(con: sqlite3.Connection, team: str, game_day: str, n: int) -> List[str]:
@@ -309,6 +313,9 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     # without a final game this season keeps the baselines above. fill_weight = what the fill splits by.
     fill_fit = settings.get("fill_fit")
     fill_weight, group_weight = fill_recent, {team: 1.0 for team in team_game}
+    split = settings.get("play_chance") if fill_fit else None   # ADR 0032: chance to play x minutes if he plays
+    split_args: Dict[str, tuple] = {}    # team -> what nba_play_chance.team_split needs of the fitted fill
+    chance: Dict[str, float] = {}        # fill player -> chance to play
     if fill_fit:
         fill_weight = dict(fill_recent)
         season = nba_fill.season_before(con, game_day)
@@ -323,6 +330,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
                 continue
             fill_recent[team], mix[team], group_weight[team] = base, team_mix, fill_fit["group_weight"]
             fill_weight[team] = {p: b ** fill_fit["power"] for p, b in base.items()}
+            split_args[team] = (avail, starters or None)
             for p in pool:
                 minutes_flags.pop(p, None)
             for p in new:
@@ -380,6 +388,15 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         mins, _moved, flag = nba_minutes.team_fill(
             fill_weight[team], positions, prop_min, nba_minutes.group_minutes(team_props, positions), mix[team],
             cap_factor=cap_factor, group_weight=group_weight[team])
+        if split and team in split_args and sum(mins.values()) > 0:
+            avail, starters = split_args[team]
+            p_play, fill_weight[team], mix[team] = nba_play_chance.team_split(
+                season, team, mins, avail, starters, split, fill_fit["injured"], positions)
+            group_weight[team] = split["minutes"]["group_weight"]
+            chance.update(p_play)
+            mins, _moved, flag = nba_minutes.team_fill(
+                fill_weight[team], positions, prop_min, nba_minutes.group_minutes(team_props, positions), mix[team],
+                cap_factor=cap_factor, group_weight=group_weight[team])
         rsum = sum(raw_recent[team].values())
         scale = sum(mins.values()) / rsum if rsum > 0 else None
         team_info[team] = {"prop_min": prop_min, "scale": scale, "flag": flag, "fill": mins}
@@ -471,15 +488,20 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         p = info[pid]
         gid, opp = team_game[p["team"]]
         fp_rows.append((pid, "dk", p["full_name"], p["position"], p["team"], opp, gid, 0.0, None, None, None, "out",
-                        0.0, None, 0.0, 0.0, 0.0, 0.0, 0.0) + status_cols(pid))
+                        0.0, None, 0.0, 0.0, 0.0, 0.0, 0.0) + status_cols(pid) + (None, None))
     for pid in sorted(proj):
         d, p = proj[pid], info[pid]
         means = means_of[pid]
         play = play_chances.get((st.get(pid) or {}).get("status"), 1.0)
+        p_play = if_plays = sim_split = None
+        if pid in chance and d["minutes"] > 0:
+            p_play, if_plays = nba_play_chance.if_he_plays(d["minutes"], chance[pid])
+            sim_split = {"chance": p_play, "minutes": if_plays,
+                         "variance": float(nba_play_chance.spread_variance(split["spread"], if_plays))}
         sim = nba_simulate.simulate_player(means, d["minutes"], nba_simulate.seed_for(game_day, pid),
                                            play_chance=play,
                                            ranges=None if player_ranges is None else
-                                           player_ranges.for_player(pid, d["minutes"], d["prop"]))
+                                           player_ranges.for_player(pid, d["minutes"], d["prop"]), split=sim_split)
         for stat in nba_db.STATS:
             if stat in means:
                 c = single.get(pid, {}).get(stat)
@@ -495,7 +517,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         gid, opp = team_game[p["team"]]
         fp_rows.append((pid, "dk", p["full_name"], p["position"], p["team"], opp, gid, d["minutes"], d["implied"],
                         d["recent"], d["combo_min"], d["source"], sim["mean"], share, sim["bonus"], sim["sd"], sim["p10"], sim["p50"],
-                        sim["p90"]) + status_cols(pid))
+                        sim["p90"]) + status_cols(pid) + (p_play, if_plays))
 
     team_rows = []
     flagged = 0
@@ -552,8 +574,8 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
         con.executemany(
             "INSERT INTO fp_projections (run_id, player_id, scoring, name, position, team, opp, game_id, minutes, "
             "implied_minutes, recent_minutes, combo_minutes, minutes_source, mean, market_share, bonus, sd, p10, "
-            "p50, p90, status, status_source, starter, props_pulled_at, minutes_flag) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [(run_id,) + r for r in fp_rows])
+            "p50, p90, status, status_source, starter, props_pulled_at, minutes_flag, play_chance, minutes_if_plays) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [(run_id,) + r for r in fp_rows])
         con.executemany(
             "INSERT INTO team_minutes (run_id, game_id, team, target_minutes, minutes_sum, market_minutes, "
             "fill_scale, points_scale, implied_points, flag, out_minutes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -562,10 +584,12 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
             con.execute(
                 "INSERT INTO fp_projections (run_id, player_id, scoring, name, position, team, opp, game_id, minutes, "
                 "implied_minutes, recent_minutes, combo_minutes, minutes_source, status, status_source, starter, "
-                "props_pulled_at, mean, sd, p10, p50, p90, market_share, frozen_run_id, bonus, minutes_flag) "
+                "props_pulled_at, mean, sd, p10, p50, p90, market_share, frozen_run_id, bonus, minutes_flag, play_chance, "
+                "minutes_if_plays) "
                 "SELECT ?, player_id, scoring, name, position, team, opp, game_id, minutes, implied_minutes, "
                 "recent_minutes, combo_minutes, minutes_source, status, status_source, starter, props_pulled_at, "
-                "mean, sd, p10, p50, p90, market_share, COALESCE(frozen_run_id, run_id), bonus, minutes_flag "
+                "mean, sd, p10, p50, p90, market_share, COALESCE(frozen_run_id, run_id), bonus, minutes_flag, "
+                "play_chance, minutes_if_plays "
                 "FROM fp_projections WHERE run_id=? AND game_id=?", (run_id, src, gid))
             con.execute(
                 "INSERT INTO stat_projections (run_id, player_id, stat, mean, sd, source, n_books) "

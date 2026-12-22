@@ -17,6 +17,11 @@ is WIDER than the prop distribution (minutes variance sits on top of it).
 Player ranges (ADR 0029, setting `ranges`): simulate_player(ranges=...) replaces the minutes sd and, for the stats
 listed there, draws the stat given minutes with its own fitted variance (fp.model.ranges), the same one the price
 solver used. Stats not listed, and runs without the setting, work as above. Seeded per player and game day, so reruns give identical numbers.
+
+Chance to play (ADR 0032, setting `play_chance`): simulate_player(split=...) for a player without props. In 1 - chance
+of the draws he never enters and scores exactly 0. In the rest his minutes come from a Beta on 0-48 around his minutes
+if he plays, and every stat is scaled up to those minutes. The reported mean stays the expected one, zeros included.
+An injury tag's chance to sit still applies on top, to the ranges only.
 """
 from __future__ import annotations
 
@@ -81,15 +86,28 @@ def _draw_range(rng: np.random.Generator, mean: float, scale: np.ndarray, factor
     return rng.negative_binomial(r, r / (r + mu)).astype(float)
 
 
+def _entered_minutes(rng: np.random.Generator, minutes: float, variance: float, n: int) -> np.ndarray:
+    """Minutes of a player who enters: Beta on 0-48 with this mean (kept within 1-46) and variance."""
+    mu = min(max(minutes, 1.0), MAX_MINUTES - 2.0) / MAX_MINUTES
+    size = max(mu * (1.0 - mu) * MAX_MINUTES ** 2 / variance - 1.0, 0.5)
+    return MAX_MINUTES * rng.beta(mu * size, (1.0 - mu) * size, n)
+
+
 def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int, n: int = N_SIMS,
-                    play_chance: float = 1.0, ranges: Optional[dict] = None) -> dict:
+                    play_chance: float = 1.0, ranges: Optional[dict] = None, split: Optional[dict] = None) -> dict:
     """-> {mean, sd, p10, p50, p90, bonus, stat_sd {stat: sd}} for one player's stat means and projected minutes.
     play_chance < 1: that share of draws (after the playing draws, so they are unchanged) score 0; sd, p10, p50
     and p90 come from the mix, while mean, bonus and stat_sd stay as if he plays.
     ranges: {"minutes_sd": x, "stats": {stat: (factor, phi, tau)}} (nba_ranges.PlayerRanges.for_player); None = the
-    old ranges."""
+    old ranges.
+    split: {"chance", "minutes" (if he plays), "variance"} (fp.model.nba_play_chance): means and minutes are averages
+    over entering the game or not, and so are the reported mean, bonus and stat_sd; None = no such split."""
     rng = np.random.default_rng(seed)
-    if minutes is None or minutes <= 0:
+    if split is not None:
+        means = {s: v / split["chance"] for s, v in means.items()}
+        m = _entered_minutes(rng, split["minutes"], split["variance"], n)
+        scale = m / m.mean()
+    elif minutes is None or minutes <= 0:
         scale = np.ones(n)
     else:
         sd = MINUTES_SD if ranges is None else ranges["minutes_sd"]
@@ -106,12 +124,24 @@ def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int
         if s in draws:
             n_dd += (draws[s] >= 10)
     bonus = nba_markets.DK_DOUBLE_DOUBLE * (n_dd >= 2) + nba_markets.DK_TRIPLE_DOUBLE * (n_dd >= 3)
-    bonus_mean = float(bonus.mean())
-    mean = nba_markets.dk_points(means) + bonus_mean
     total = pts + bonus
-    out = summarize(total, exact_mean=mean)
+    if split is not None:
+        n_on = max(int(round(split["chance"] * n)), 1)
+        on = rng.permutation(n) < n_on
+        draws = {s: np.where(on, d, 0.0) for s, d in draws.items()}
+        bonus_mean = split["chance"] * float(bonus[on].mean())
+        mean = split["chance"] * nba_markets.dk_points(means) + bonus_mean
+        want, have = mean * n / n_on, float(total[on].mean())     # exact mean by scaling: a 0 stays exactly 0
+        total = np.where(on, total * (want / have) if want > 0 and have > 0 else total + want - have, 0.0)
+        out = dict(summarize(total), mean=mean)
+        shift = 0.0
+    else:
+        bonus_mean = float(bonus.mean())
+        mean = nba_markets.dk_points(means) + bonus_mean
+        out = summarize(total, exact_mean=mean)
+        shift = mean - float(total.mean())
     if play_chance < 1.0:
-        shifted = total + (mean - float(total.mean()))       # playing draws, centred on the exact mean
+        shifted = total + shift       # active draws, centred on the exact mean
         mixed = np.where(rng.random(n) < play_chance, shifted, 0.0)
         q10, q50, q90 = np.percentile(mixed, [10, 50, 90])
         out.update(sd=float(mixed.std()), p10=float(min(q10, mean)), p50=float(q50), p90=float(max(q90, mean)))

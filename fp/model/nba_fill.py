@@ -77,11 +77,14 @@ def game_weight(q: dict, age: np.ndarray) -> np.ndarray:
     return (1.0 + age / q["memory_games"]) ** (-q["memory_decay"])
 
 
-def baselines(q: dict, f: Dict[str, np.ndarray], starts: np.ndarray,
-              elsewhere: np.ndarray) -> Tuple[np.ndarray, Dict[str, float]]:
-    """(baseline minutes per pool player, {group: share of the team's minutes}) for one team."""
+def baselines(q: dict, f: Dict[str, np.ndarray], starts: np.ndarray, elsewhere: np.ndarray,
+              if_plays: bool = False) -> Tuple[np.ndarray, Dict[str, float]]:
+    """(baseline minutes per pool player, {group: share of the team's minutes}) for one team. if_plays: only the games
+    he entered count, none as 0 minutes (fp.model.nba_play_chance)."""
     rec = game_weight(q, f["age"])
     w = rec[:, None] * np.exp(-q["sim_all"] * f["diff"] - q["sim_same"] * f["same"]) * f["z"]
+    if if_plays:
+        w = w * (f["m"] > 0)
     k = q["prior_games"]
     b = ((w * f["m"]).sum(axis=0) + k * prior(q, starts, elsewhere)) / (w.sum(axis=0) + k)
     g = (rec * np.exp(-q["sim_all"] * f["team_diff"])) @ f["groups"]
@@ -137,11 +140,10 @@ def elsewhere_minutes(rows: List[tuple], team: str, players: Sequence[str]) -> D
     return {p: sum(v) / len(v) for p, v in acc.items()}
 
 
-def team_baselines(rows: List[tuple], team: str, pool: Sequence[str], available: set, starters: Optional[set], q: dict,
-                   positions: Dict[str, Optional[str]]) -> Tuple[Dict[str, float], Dict[str, float], set]:
-    """Today's baselines of one team from season_before() rows: ({pool player: minutes}, position mix, pool players
-    who start today without an earlier start for the team). available = everyone who can play today, prop players
-    too. starters None = no lineup posted: everyone keeps the role of his last game played. Needs at least one earlier team game; ({}, {}, set()) otherwise."""
+def team_today(rows: List[tuple], team: str, pool: Sequence[str], available: set, starters: Optional[set],
+               positions: Dict[str, Optional[str]]) -> Optional[dict]:
+    """One team's earlier games and who plays today, from season_before() rows; None without an earlier team game or a
+    pool. Arguments: see team_baselines."""
     games: Dict[str, tuple] = {}
     pos = dict(positions)
     for _s, day, gid, t, p, st, m, po in rows:
@@ -149,19 +151,36 @@ def team_baselines(rows: List[tuple], team: str, pool: Sequence[str], available:
             games.setdefault(gid, (day, gid, {}))[2][p] = (st, m)
             pos.setdefault(p, po)
     if not games or not pool:
-        return {}, {}, set()
+        return None
     pool = sorted(pool)
     h = TeamHistory(list(games.values()), pos, extra=pool)
-    present = np.array([p in available for p in h.ids])
     if starters is None:
         on = h.M > 0
         last = len(h.M) - 1 - on[::-1].argmax(axis=0)
         starts = on.any(axis=0) & h.S[last, np.arange(len(h.ids))]
     else:
         starts = np.array([p in starters for p in h.ids])
-    ix = np.array([h.ix[p] for p in pool])
     other = elsewhere_minutes(rows, team, pool)
-    b, mix = baselines(q, features(h.M, h.V, h.S, h.P, ix, present, starts, q["injured"]), starts[ix],
-                       np.array([other.get(p, np.nan) for p in pool]))
-    new = {p for p, j in zip(pool, ix) if starts[j] and not h.S[:, j].any()}
-    return dict(zip(pool, (float(x) for x in b))), mix, new
+    return {"h": h, "pool": pool, "ix": np.array([h.ix[p] for p in pool]), "starts": starts,
+            "present": np.array([p in available for p in h.ids]),
+            "elsewhere": np.array([other.get(p, np.nan) for p in pool])}
+
+
+def today_baselines(t: dict, q: dict, if_plays: bool = False) -> Tuple[np.ndarray, Dict[str, float]]:
+    """baselines() of a team_today()."""
+    h, ix = t["h"], t["ix"]
+    return baselines(q, features(h.M, h.V, h.S, h.P, ix, t["present"], t["starts"], q["injured"]), t["starts"][ix],
+                     t["elsewhere"], if_plays)
+
+
+def team_baselines(rows: List[tuple], team: str, pool: Sequence[str], available: set, starters: Optional[set], q: dict,
+                   positions: Dict[str, Optional[str]]) -> Tuple[Dict[str, float], Dict[str, float], set]:
+    """Today's baselines of one team from season_before() rows: ({pool player: minutes}, position mix, pool players
+    who start today without an earlier start for the team). available = everyone who can play today, prop players
+    too. starters None = no lineup posted: everyone keeps the role of his last game played. Needs at least one earlier team game; ({}, {}, set()) otherwise."""
+    t = team_today(rows, team, pool, available, starters, positions)
+    if t is None:
+        return {}, {}, set()
+    b, mix = today_baselines(t, q)
+    new = {p for p, j in zip(t["pool"], t["ix"]) if t["starts"][j] and not t["h"].S[:, j].any()}
+    return dict(zip(t["pool"], (float(x) for x in b))), mix, new
