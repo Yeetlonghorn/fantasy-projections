@@ -7,6 +7,7 @@ from pathlib import Path
 import requests
 
 from fp.db import connect
+from fp.ingest.sites import ONE_REQUEST
 from fp.teams import norm_team
 
 URL = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
@@ -31,17 +32,25 @@ def parse_events(data: dict, season: int, week: int) -> list[tuple]:
     return out
 
 
-def fetch_schedule(con, season: int, week: int) -> int:
-    r = requests.get(URL, params={"seasontype": 2, "week": week, "dates": season},
-                     headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+def download_schedule(season: int, week: int) -> list[tuple]:
+    with ONE_REQUEST["espn"]:
+        r = requests.get(URL, params={"seasontype": 2, "week": week, "dates": season},
+                         headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
     r.raise_for_status()
     RAW.mkdir(parents=True, exist_ok=True)
     (RAW / f"espn_scoreboard_{season}_{week}.json").write_bytes(r.content)
-    rows = parse_events(r.json(), season, week)
+    return parse_events(r.json(), season, week)
+
+
+def save_schedule(con, rows: list, season: int, week: int) -> int:
     with con:
         con.execute("DELETE FROM games WHERE season=? AND week=?", (season, week))
         con.executemany("INSERT OR REPLACE INTO games(game_id,season,week,kickoff_utc,away_team,home_team,espn_id,status,away_score,home_score) VALUES(?,?,?,?,?,?,?,?,?,?)", rows)
     return len(rows)
+
+
+def fetch_schedule(con, season: int, week: int) -> int:
+    return save_schedule(con, download_schedule(season, week), season, week)
 
 
 if __name__ == "__main__":

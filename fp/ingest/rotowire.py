@@ -18,6 +18,7 @@ from typing import Optional
 import requests
 
 from fp.db import connect
+from fp.ingest.sites import ONE_REQUEST
 from fp.teams import norm_team
 
 BASE = "https://www.rotowire.com"
@@ -47,7 +48,8 @@ def _now() -> str:
 
 
 def _get(url: str, name: str, **params) -> str:
-    r = requests.get(url, params=params or None, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    with ONE_REQUEST["rotowire"]:
+        r = requests.get(url, params=params or None, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
     r.raise_for_status()
     RAW.mkdir(parents=True, exist_ok=True)
     (RAW / name).write_bytes(r.content)
@@ -248,22 +250,36 @@ def store_game_lines(con, rows: list, totals: list, season: int, week: int,
     return n
 
 
-def fetch_props(con, season: int, week: int, now: Optional[datetime] = None) -> int:
+def download_props(season: int, week: int) -> list:
     html = _get(PROPS_URL, f"pp_w{week}.html")
-    rows = parse_props(html, season, week, _now())
-    if not rows:
-        return 0
-    return store_props(con, rows, season, week, now)
+    return parse_props(html, season, week, _now())
 
 
-def fetch_game_lines(con, season: int, week: int, now: Optional[datetime] = None) -> int:
+def save_props(con, rows: list, season: int, week: int, now: Optional[datetime] = None) -> int:
+    """store_props, except that an empty page leaves the stored props alone."""
+    return store_props(con, rows, season, week, now) if rows else 0
+
+
+def fetch_props(con, season: int, week: int, now: Optional[datetime] = None) -> int:
+    return save_props(con, download_props(season, week), season, week, now)
+
+
+def download_game_lines(season: int, week: int) -> tuple:
+    """(game_lines rows, team_totals rows)"""
     _get(GAMES_URL, f"games_w{week}.json", week=week)
     data = json.loads((RAW / f"games_w{week}.json").read_text())
     rows = parse_game_lines(data, season, week, _now())
-    if not rows:
-        return 0
-    tt = parse_team_totals(data, season, week, rows[0][2])
-    return store_game_lines(con, rows, tt, season, week, now)
+    return rows, parse_team_totals(data, season, week, rows[0][2]) if rows else []
+
+
+def save_game_lines(con, got: tuple, season: int, week: int, now: Optional[datetime] = None) -> int:
+    """store_game_lines, except that an empty table leaves the stored lines alone."""
+    rows, totals = got
+    return store_game_lines(con, rows, totals, season, week, now) if rows else 0
+
+
+def fetch_game_lines(con, season: int, week: int, now: Optional[datetime] = None) -> int:
+    return save_game_lines(con, download_game_lines(season, week), season, week, now)
 
 
 def main():

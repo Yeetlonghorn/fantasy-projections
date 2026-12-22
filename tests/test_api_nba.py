@@ -18,9 +18,14 @@ def no_nba_network(monkeypatch):
     monkeypatch.setattr(nba_espn, "fetch_box_scores", lambda con, since, pace=0.5: 0, raising=False)
     monkeypatch.setattr(nba_espn, "match_espn_players", lambda con: 0, raising=False)
     from fp.ingest import nba_rotowire
-    monkeypatch.setattr(nba_rotowire, "fetch", lambda con, game_day=None, now=None: {})
+    monkeypatch.setattr(nba_rotowire, "download", lambda asked: None)
+    monkeypatch.setattr(nba_rotowire, "save", lambda con, got, game_day=None, now=None: {})
+    from fp.ingest import nba_lineups
+    monkeypatch.setattr(nba_lineups, "download", lambda: "")
+    monkeypatch.setattr(nba_lineups, "save", lambda con, html, asked=None, now=None: {})
     from fp.ingest import nba_draftkings
-    monkeypatch.setattr(nba_draftkings, "fetch", lambda con, game_day, now=None, pace=1.0: {"slates": 0, "rows": 0})
+    monkeypatch.setattr(nba_draftkings, "download", lambda game_day, locked, pace=1.0: None)
+    monkeypatch.setattr(nba_draftkings, "save", lambda con, got, game_day, now: {"slates": 0, "rows": 0})
     from fp import pipeline
     monkeypatch.setitem(pipeline.status("nba"), "last_ok", None)  # no stale state from an earlier test
     monkeypatch.setitem(pipeline.status("nba"), "last_error", None)
@@ -573,7 +578,7 @@ def test_nba_refresh_fetches_odds_for_the_default_day_then_builds_a_market_run(d
         con.commit()
         return 1
     monkeypatch.setattr(nba_espn, "fetch_schedule", schedule)
-    monkeypatch.setattr(nba_rotowire, "fetch", lambda con, game_day=None, now=None:
+    monkeypatch.setattr(nba_rotowire, "save", lambda con, got, game_day=None, now=None:
                         calls.append(("odds", game_day)) or {"props": 0, "unmatched": 0})
     monkeypatch.setattr(nba_project, "build_market_run", lambda con, game_day:
                         calls.append(("run", game_day)) or 42)
@@ -589,9 +594,9 @@ def test_nba_refresh_still_builds_a_run_when_odds_fail(dbs, monkeypatch):
     from fp.ingest import nba_rotowire
     from fp.model import nba_project
 
-    def blocked(con, game_day=None, now=None):
+    def blocked(asked):
         raise RuntimeError("RotoWire blocked automated access (HTTP 403)")
-    monkeypatch.setattr(nba_rotowire, "fetch", blocked)
+    monkeypatch.setattr(nba_rotowire, "download", blocked)
     monkeypatch.setattr(nba_project, "build_market_run", lambda con, game_day: 5)
     monkeypatch.setattr(pipeline, "today_et", lambda: "2026-12-10")
     assert pipeline.run_nba(log=lambda *a: None) == 5  # props saved by an earlier refresh still project
@@ -691,9 +696,9 @@ def test_a_dk_block_during_refresh_is_reported_plainly(client, dbs, monkeypatch)
     from fp import pipeline
     from fp.ingest import nba_draftkings
 
-    def blocked(con, game_day, now=None, pace=1.0):
+    def blocked(game_day, locked, pace=1.0):
         raise nba_draftkings.DraftKingsBlocked(nba_draftkings.BLOCKED_MSG)
-    monkeypatch.setattr(nba_draftkings, "fetch", blocked)
+    monkeypatch.setattr(nba_draftkings, "download", blocked)
     monkeypatch.setitem(pipeline.status("nba"), "dk_blocked", None)
     monkeypatch.setitem(pipeline.status("nba"), "last_ok", None)
     pipeline.run_nba("2026-12-10", log=lambda *a: None)

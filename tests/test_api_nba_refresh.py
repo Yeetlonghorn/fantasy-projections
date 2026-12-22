@@ -147,9 +147,12 @@ def _no_nba_network(monkeypatch, build=lambda con, game_day: 7):
     monkeypatch.setattr(nba_espn, "fetch_schedule", lambda con, center, back=2, ahead=6: 0)
     monkeypatch.setattr(nba_espn, "fetch_box_scores", lambda con, since, pace=0.5: 0)
     monkeypatch.setattr(nba_espn, "match_espn_players", lambda con: 0)
-    monkeypatch.setattr(nba_draftkings, "fetch", lambda con, game_day, now=None, pace=1.0: {"slates": 0})
-    monkeypatch.setattr(nba_rotowire, "fetch", lambda con, game_day=None, now=None: {})
-    monkeypatch.setattr(nba_lineups, "fetch", lambda con, game_day=None, now=None: {})
+    monkeypatch.setattr(nba_draftkings, "download", lambda game_day, locked, pace=1.0: None)
+    monkeypatch.setattr(nba_draftkings, "save", lambda con, got, game_day, now: {"slates": 0})
+    monkeypatch.setattr(nba_rotowire, "download", lambda asked: None)
+    monkeypatch.setattr(nba_rotowire, "save", lambda con, got, game_day=None, now=None: {})
+    monkeypatch.setattr(nba_lineups, "download", lambda: "")
+    monkeypatch.setattr(nba_lineups, "save", lambda con, html, asked=None, now=None: {})
     monkeypatch.setattr(nba_project, "build_market_run", build)
 
 
@@ -181,9 +184,9 @@ def test_one_failing_nba_source_is_reported_and_the_run_still_finishes(client, m
     from fp.ingest import nba_lineups
     _no_nba_network(monkeypatch)
 
-    def broken(con, game_day=None, now=None):
+    def broken():
         raise ValueError("lineups page changed")
-    monkeypatch.setattr(nba_lineups, "fetch", broken)
+    monkeypatch.setattr(nba_lineups, "download", broken)
     monkeypatch.setattr(pipeline, "today_et", lambda: "2026-12-10")
     assert pipeline.run_nba(log=lambda *a: None) == 7
     s = nba_status(client)
@@ -206,9 +209,9 @@ def test_last_updated_moves_only_when_the_market_odds_came_in(client, monkeypatc
     from fp.ingest import nba_rotowire
     _no_nba_network(monkeypatch)
 
-    def blocked(con, game_day=None, now=None):
+    def blocked(asked):
         raise RuntimeError("RotoWire blocked automated access (HTTP 403)")
-    monkeypatch.setattr(nba_rotowire, "fetch", blocked)
+    monkeypatch.setattr(nba_rotowire, "download", blocked)
     monkeypatch.setattr(pipeline, "today_et", lambda: "2026-12-10")
     assert pipeline.run_nba(log=lambda *a: None) == 7  # old props still project
     s = nba_status(client)
