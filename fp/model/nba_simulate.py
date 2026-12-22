@@ -31,7 +31,7 @@ from typing import Dict, Optional
 import numpy as np
 
 from fp import nba_markets
-from fp.model import nba_props
+from fp.model import nba_play_chance, nba_props
 from fp.model import ranges as range_math
 from fp.model.simulate import summarize
 
@@ -88,7 +88,7 @@ def _draw_range(rng: np.random.Generator, mean: float, scale: np.ndarray, factor
 
 def _entered_minutes(rng: np.random.Generator, minutes: float, variance: float, n: int) -> np.ndarray:
     """Minutes of a player who enters: Beta on 0-48 with this mean (kept within 1-46) and variance."""
-    mu = min(max(minutes, 1.0), MAX_MINUTES - 2.0) / MAX_MINUTES
+    mu = min(max(minutes, 1.0), nba_play_chance.MAX_IF_PLAYS) / MAX_MINUTES
     size = max(mu * (1.0 - mu) * MAX_MINUTES ** 2 / variance - 1.0, 0.5)
     return MAX_MINUTES * rng.beta(mu * size, (1.0 - mu) * size, n)
 

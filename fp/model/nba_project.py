@@ -385,18 +385,19 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     for team in team_game:
         team_props = {p: (proj[p]["minutes"] or 0.0) for p in prop_ids if info[p]["team"] == team}
         prop_min = sum(team_props.values())
-        mins, _moved, flag = nba_minutes.team_fill(
-            fill_weight[team], positions, prop_min, nba_minutes.group_minutes(team_props, positions), mix[team],
-            cap_factor=cap_factor, group_weight=group_weight[team])
+        prop_groups = nba_minutes.group_minutes(team_props, positions)
+
+        def place():
+            return nba_minutes.team_fill(fill_weight[team], positions, prop_min, prop_groups, mix[team],
+                                         cap_factor=cap_factor, group_weight=group_weight[team])
+        mins, _moved, flag = place()
         if split and team in split_args and sum(mins.values()) > 0:
             avail, starters = split_args[team]
             p_play, fill_weight[team], mix[team] = nba_play_chance.team_split(
                 season, team, mins, avail, starters, split, fill_fit["injured"], positions)
             group_weight[team] = split["minutes"]["group_weight"]
             chance.update(p_play)
-            mins, _moved, flag = nba_minutes.team_fill(
-                fill_weight[team], positions, prop_min, nba_minutes.group_minutes(team_props, positions), mix[team],
-                cap_factor=cap_factor, group_weight=group_weight[team])
+            mins, _moved, flag = place()
         rsum = sum(raw_recent[team].values())
         scale = sum(mins.values()) / rsum if rsum > 0 else None
         team_info[team] = {"prop_min": prop_min, "scale": scale, "flag": flag, "fill": mins}
@@ -495,7 +496,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         play = play_chances.get((st.get(pid) or {}).get("status"), 1.0)
         p_play = if_plays = sim_split = None
         if pid in chance and d["minutes"] > 0:
-            p_play, if_plays = nba_play_chance.if_he_plays(d["minutes"], chance[pid])
+            p_play, if_plays = (float(x) for x in nba_play_chance.if_he_plays(d["minutes"], chance[pid]))
             sim_split = {"chance": p_play, "minutes": if_plays,
                          "variance": float(nba_play_chance.spread_variance(split["spread"], if_plays))}
         sim = nba_simulate.simulate_player(means, d["minutes"], nba_simulate.seed_for(game_day, pid),

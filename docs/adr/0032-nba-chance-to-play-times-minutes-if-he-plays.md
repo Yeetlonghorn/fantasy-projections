@@ -35,16 +35,31 @@ Better in all four seasons. The chance is right on average in every band: player
 ## Real days, through the site's own code
 Real props, statuses and lineups, today's ranges for both sides, numbers fitted without this season (+- = SE by game). In range allows 0.05 points, because the old Floor often sat a hair above 0.
 
-@@TABLE@@
+| | n | minutes MAE | minutes RMSE | DK MAE | in range | Median error |
+|---|---|---|---|---|---|---|
+| no props, 12-10 to 12-20 | 954 | 4.616 -> 4.287 (-0.33 +- 0.04) | 6.250 -> 6.047 | 4.725 -> 4.498 (-0.23 +- 0.03) | 82.1% -> 85.2% | 4.357 -> 4.211 |
+| ... entered | 540 | 5.773 -> 5.596 | 7.521 -> 7.290 | 6.323 -> 6.269 | 72.0% -> 74.3% | 6.774 -> 6.845 |
+| ... did not enter | 414 | 3.106 -> 2.579 | 4.029 -> 3.866 | 2.642 -> 2.189 | 95.2% -> 99.5% | 1.205 -> 0.775 |
+| no props, 12-21 (new day) | 124 | 4.823 -> 4.582 (-0.24 +- 0.08) | 6.894 -> 6.803 | 4.628 -> 4.564 (-0.06 +- 0.08) | 81.5% -> 82.3% | 4.451 -> 4.442 |
+| with props, 12-10 to 12-20 | 1,133 | 4.068 -> 4.069 | 5.682 -> 5.693 | 7.560 -> 7.561 | 79.1% -> 79.1% | 7.527 -> 7.537 |
 
-The live numbers, fitted on all seasons, give the same (minutes MAE @@SITE@@).
+Minutes were closer on all 12 days, and DK points on all 12 except 12-11, which was level. The `rerun` variant gives exactly the numbers `main` stored for all 2,649 rows of the 12 days.
+
+The live numbers, fitted on all seasons, give the same (minutes MAE 4.622 -> 4.284, DK MAE 4.730 -> 4.497).
 
 ## Weak spots
 - Players who enter still get about 3.9 minutes too few on the real days. With today's ranges (ADR 0029) players without props average 1.1 minutes too few with or without the split. That is a separate problem.
 - Minutes if he plays runs about 1 minute high on the replay.
-- On 12-21, the one untouched day, minutes were clearly better, DK points were level (MAE @@D21@@) and DK RMSE was slightly worse.
+- On 12-21, the one untouched day, minutes were clearly better, DK points were level (MAE -0.06 +- 0.08) and DK RMSE was slightly worse.
 - The real days also supplied the replay's facts (who had props, who was injured), and the simple version was picked after seeing results on them.
 - How "injured or benched" is assumed was only varied for the 20-input version. The ranges were replayed on past seasons for current players only (32,337 rows), without this split's own minutes.
 - An 80% in-range target does not fit these players. Their Floor is mostly 0 and nobody scores under it, so about 90% is expected.
+
+- The chance curve turns up again under 0.33 fill minutes (9% there, 24% at 0.05). It is a side effect of the squared term. The points at stake are tiny.
+
+## Consequences
+- The spread (`sd`) of these players includes the zeros, so it is wider. The optimizer's randomness, off by default, moves them more.
+- Ceiling is never shown below DK points (an older rule). For a player whose 90th percentile is under his average, usually one with a small chance, the two are the same number.
+- Open pull request #35 (Cash %) stores each player's draws "if he plays". It touches the same lines. When the two meet, these players' draws should keep the benched zeros, because nobody knows before lock who gets benched, and #35's wording must say so. Injury tags stay as #35 handles them.
 
 The evidence scripts are in the git history (commit eb5422f, `prototypes/`).

@@ -48,7 +48,8 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
     ("play_chance", {"label": "No-prop players: chance to play x minutes if he plays (ADR 0032)",
                      "settings": {"fill_fit": nba_db.DEFAULT_SETTINGS["fill_fit"],
                                   "play_chance": nba_db.DEFAULT_SETTINGS["play_chance"]}, "options": {}}),
-    ("ranges_before", {"label": "Floor/Median/Ceiling ranges as before Dec 21, 2026 (the same for every player)",
+    ("ranges_before", {"label": "Floor/Median/Ceiling ranges as before Dec 21, 2026 (the same for every player; a chance to "
+                                 "play stays)",
                        "settings": {"ranges": None}, "options": {}}),
 ])
 

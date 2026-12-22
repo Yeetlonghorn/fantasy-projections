@@ -41,10 +41,6 @@ def predict(d: dict, q: dict, p: np.ndarray) -> np.ndarray:
                               nba_fill_fit.team_mix(d, m), m["group_weight"], 1.0)
 
 
-def if_plays(expected: np.ndarray, p: np.ndarray) -> np.ndarray:
-    return expected / np.maximum(p, np.minimum(expected / nba_play_chance.MAX_IF_PLAYS, 1.0))
-
-
 def _unpack(x: np.ndarray) -> dict:
     return dict(nba_fill_fit._unpack(x[:-1]), chance_power=float(np.exp(np.clip(x[-1], -5.0, 5.0))))
 
@@ -60,7 +56,7 @@ def fit(d: dict, fill_fit: Optional[dict] = None, maxfun: int = 700) -> dict:
     r = optimize.minimize(lambda x: float(((predict(d, {"minutes": _unpack(x)}, p) - d["y"]) ** 2).mean()), x0,
                           method="L-BFGS-B", options={"maxfun": maxfun, "eps": 1e-3, "ftol": 1e-6})
     q = {"chance": [float(v) for v in coef], "minutes": _unpack(r.x)}
-    mu = np.clip(if_plays(predict(d, q, p), p), 0.5, 44.0)[on]     # a handful past 44 would bend the curve
+    mu = np.clip(nba_play_chance.if_he_plays(predict(d, q, p), p)[1], 0.5, 44.0)[on]     # a handful past 44 would bend the curve
     q["spread"] = [float(v) for v in np.linalg.lstsq(np.column_stack([np.ones_like(mu), mu, mu ** 2]),
                                                      (d["y"][on] - mu) ** 2, rcond=None)[0]]
     return {"fill_fit": fill, "play_chance": q}
@@ -93,7 +89,7 @@ def evaluate(d: dict, fill_fit: dict, workers: int = 5) -> dict:
         m = rs == s
         now[m], p[m], new[m] = (v[m] for v in _apply(d, f))
         out["seasons"].append(dict(f, season=s, before=err(now[m], y[m]), fitted=err(new[m], y[m])))
-    on, cond = y > 0, if_plays(new, p)
+    on, cond = y > 0, nba_play_chance.if_he_plays(new, p)[1]
     for name, m in (("all", rs > 0), ("entered", on), ("newly_out", d["newly_out"])):
         out[name] = {"before": err(now[m], y[m]), "fitted": err(new[m], y[m])}
     out["if_plays_entered"] = err(cond[on], y[on])

@@ -54,9 +54,9 @@ def team_split(rows: List[tuple], team: str, now: Dict[str, float], available: s
     return dict(zip(t["pool"], map(float, p))), dict(zip(t["pool"], map(float, weight(m, p, b)))), mix
 
 
-def if_he_plays(expected: float, p: float) -> Tuple[float, float]:
-    """(chance to play, minutes if he plays) with chance x minutes = expected."""
-    p = max(p, min(expected / MAX_IF_PLAYS, 1.0))
+def if_he_plays(expected, p):
+    """(chance to play, minutes if he plays) with chance x minutes = expected; numbers or arrays."""
+    p = np.maximum(p, np.minimum(expected / MAX_IF_PLAYS, 1.0))
     return p, expected / p
 
 
