@@ -40,7 +40,7 @@ function lockBoard(el,slots,St,elig,badge,onChange){
   el.querySelectorAll("[data-u]").forEach(b=>b.onclick=()=>{const id=+b.dataset.u;St.lock.delete(id);delete St.slot[id];onChange()});
 }
 const nflSlots=p=>["RB","WR","TE"].includes(p.position)?[p.position,"FLEX"]:[p.position];
-const col={name:p=>p.name,position:p=>p.position,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val};
+const col={name:p=>p.name,position:p=>p.position,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val,own:p=>OWN.val(p)};
 // ---- saved work (localStorage): settings for all slates; locks, excludes, max % and swap time per slate
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}return null};
 const OPK=dg=>"fp.nflOpt."+dg,SETK="fp.nflOptSettings";
@@ -85,7 +85,7 @@ const LL=window.fpSport==="nba"?null:lockedLineups({sport:"nfl",S,pre:"",startKe
   badge:p=>`<span class="pos ${p.position}">${p.position}</span>`,chips:()=>"",changed:()=>{saveOpt();render()}});
 function render(){
   swapUi();
-  const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"]];
+  const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"],["own","Own %"]];
   $("thead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}" class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th></tr>';
   document.querySelectorAll("#thead th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;
     if(S.sort===k)S.dir*=-1;else{S.sort=k;S.dir=k==="name"||k==="team"?1:-1}render()});
@@ -95,7 +95,7 @@ function render(){
   rows.sort((a,b)=>{const x=f(a),y=f(b);return (typeof x==="string"?x.localeCompare(y):x-y)*S.dir});
   $("tbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),E=early(p)&&!L,M=lowOut(p,S.lock,"no_low_mkt"),X=S.excl.has(id)||E||M;
     return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game kicks off before the swap time: left out unless locked"':M?' title="Low market share: left out by the setting unless locked"':""}><td class="l"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}${lowMkt(p)}</td>
-    <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td>
+    <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${OWN.text(p)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
     <td class="nw"><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button>${L?slotSel(id,nflSlots(p),S.slot[id]):""}</td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
   $("pinfo").textContent=`(${rows.length}/${S.pool.length})`;
@@ -128,25 +128,26 @@ $("csv").onclick=()=>{ // built from the lineups on screen, so the file always m
   const txt="QB,RB,RB,WR,WR,WR,TE,FLEX,DST\n"+S.lus.map(lu=>lu.players.map(p=>p.dk_player_id).join(",")).join("\n")+"\n";
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv"}));a.download=`dk_lineups_${S.lusDg}.csv`;a.click();
 };
-const CASH=window.fpSport==="nba"?null:cashBox({el:$("cash"),sport:"nfl",state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),redraw:()=>cards()});
+const OWN=window.fpSport==="nba"?null:ownershipBox({el:$("ownbar"),sport:"nfl",dg:()=>S.run?S.dg:null,redraw:()=>{render();if(S.lus.length)cards()}});
+const CASH=window.fpSport==="nba"?null:cashBox({el:$("cash"),sport:"nfl",state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),owned:lu=>OWN.total(lu),redraw:()=>cards()});
 function show(j){
   $("expo").innerHTML=j.exposure.map(e=>`<tr><td class="l"><span class="pos ${e.position}">${e.position}</span> ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
   S.lus=j.lineups;
   cards();CASH.run();
 }
 function cards(){
-  $("cards").innerHTML=CASH.order(S.lus.length).map(i=>[S.lus[i],i]).map(([lu,i])=>`<div class="card"><div class="h"><span style="flex:none">#${i+1} ${LL.btn(i)}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()}</span></div>${CASH.line(i)}<table>`+
+  $("cards").innerHTML=CASH.order(S.lus.length).map(i=>[S.lus[i],i]).map(([lu,i])=>`<div class="card"><div class="h"><span style="flex:none">#${i+1} ${LL.btn(i)}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()}</span></div>${CASH.line(i)}${OWN.line(lu)}<table>`+
     lu.players.map(p=>`<tr><td class="mut">${p.slot}</td><td class="l" title="${esc(p.name)}"><div class="nm"><span class="n">${esc(p.name)}</span>${lowMkt(p)}</div></td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>").join("");
   LL.marks();
 }
 async function loadPool(){
   S.lock.clear();S.excl.clear();S.exp={};S.slot={};$("cards").innerHTML="";$("expo").innerHTML="";$("csv").disabled=true;S.lus=[];CASH.clear();
-  if(!S.run||!S.dg){S.pool=[];S.kicks=[];S.swap=null;render();LL.load();$("err").textContent=S.dg?"No run for this week.":"";return}
+  if(!S.run||!S.dg){S.pool=[];S.kicks=[];S.swap=null;render();LL.load();OWN.load();$("err").textContent=S.dg?"No run for this week.":"";return}
   $("err").textContent="";
   const dg=S.dg,run=S.run;
   const pool=await (await fetch(`/api/pool?run_id=${run}&draft_group_id=${dg}`)).json();
   if(dg!==S.dg||run!==S.run)return; // a newer slate/week was chosen meanwhile
-  S.pool=pool;S.kicks=kicks(pool);S.swap=defSwap();restoreOpt();render();LL.load();
+  S.pool=pool;S.kicks=kicks(pool);S.swap=defSwap();restoreOpt();render();LL.load();OWN.load();
 }
 async function loadWeek(){
   const [s,w]=$("week").value.split("-");

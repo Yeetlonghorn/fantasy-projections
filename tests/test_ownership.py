@@ -349,7 +349,7 @@ def test_the_job_runs_once_more_when_asked_while_running(monkeypatch):
     import threading
     calls, go, done = [], threading.Event(), threading.Event()
 
-    def run(sport):
+    def run(sport, gid=None):
         calls.append(sport)
         if len(calls) == 1:
             go.wait(5)
@@ -374,3 +374,99 @@ def test_a_refresh_starts_the_job_only_when_it_made_projections(monkeypatch):
     app_mod._refresh(sport="nba")
     app_mod._refresh(odds_only=False)
     assert calls == ["nba", "nfl"]
+
+
+def test_a_slate_asked_for_waits_its_turn_and_a_failure_is_remembered(monkeypatch):
+    import threading
+    calls, go = [], threading.Event()
+
+    def run(sport, gid=None):
+        calls.append(gid)
+        go.wait(5)
+        if gid == 77 and calls.count(77) == 1:
+            raise RuntimeError("boom")
+    monkeypatch.setattr(ownership_job, "_run", run)
+    assert ownership_job.start("nba") is True
+    assert ownership_job.start("nba", 77) is False and ownership_job.start("nba", 77) is False   # asked for once
+    worker = next(t for t in threading.enumerate() if t.name == "ownership-nba")
+    assert ownership_job.pending("nba") == [None, 77] and ownership_job.pending("nfl") == []
+    go.set()
+    worker.join(5)
+    assert calls == [None, 77] and ownership_job.pending("nba") == [] and ownership_job.failed("nba", 77)
+    ownership_job.start("nba", 77)
+    for t in threading.enumerate():
+        if t.name == "ownership-nba":
+            t.join(5)
+    assert not ownership_job.failed("nba", 77)
+
+
+# --------------------------------------------------------------------------- what the optimizer pages show
+def test_the_page_gets_the_newest_numbers_and_whether_they_can_be_updated(con):
+    P = nba_players()
+    P[0]["proj"] = None
+    add_slate(con, P)
+    early = LOCK - timedelta(hours=30)          # a slate for another day can be calculated too
+    assert ownership.view(con, "nba", 77, early)["reason"] == "No projections for this slate yet."
+    add_run(con, P, early)
+    v = ownership.view(con, "nba", 77, early)
+    assert v == {"own": {}, "created_at": None, "can_update": True, "reason": None}
+    ownership.update_slate(con, "nba", 77, early, n=20)
+    v = ownership.view(con, "nba", 77, early)
+    assert not v["can_update"] and v["created_at"] == ownership._iso(early)
+    assert P[0]["dk_player_id"] not in v["own"]                      # no projection, no number
+    assert sum(v["own"].values()) == pytest.approx(800, abs=3)
+    add_run(con, P, early + timedelta(hours=1))
+    assert ownership.view(con, "nba", 77, early + timedelta(hours=2))["can_update"]
+    done = ownership.view(con, "nba", 77, LOCK + timedelta(days=1))  # over: the numbers stay, nothing to update
+    assert done["own"] == v["own"] and not done["can_update"]
+
+
+def test_the_page_says_why_a_slate_has_no_ownership(con):
+    P = nba_players()
+    add_slate(con, P)
+    add_run(con, P, LOCK - timedelta(hours=1))
+    late = ownership.view(con, "nba", 77, LOCK + timedelta(minutes=1))
+    assert not late["can_update"] and "started before" in late["reason"]
+    one = [p for p in P if p["game_id"] == P[0]["game_id"]]
+    add_slate(con, one, gid=78)
+    single = ownership.view(con, "nba", 78, LOCK - timedelta(minutes=1))
+    assert not single["can_update"] and "two or more games" in single["reason"]
+    assert ownership.view(con, "nba", 999, LOCK)["reason"] == "This slate has no start times."
+
+
+def test_ownership_endpoints(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from fp.api import app as app_mod
+    monkeypatch.setattr(nba_db, "DB_PATH", tmp_path / "nba.db")
+    soon = datetime.now(timezone.utc) + timedelta(days=2)
+    P = [dict(p, start=ownership._iso(soon)) for p in nba_players()]
+    c = nba_db.connect()
+    add_slate(c, P)
+    add_run(c, P, datetime.now(timezone.utc) - timedelta(hours=1))
+    asked = []
+    monkeypatch.setattr(ownership_job, "start", lambda sport, gid=None: asked.append((sport, gid)))
+    api, q = TestClient(app_mod.app), {"sport": "nba", "draft_group_id": 77}
+    r = api.get("/api/ownership", params=q).json()
+    assert r["can_update"] and not r["running"] and r["problem"] is None and r["own"] == {}
+    assert api.post("/api/ownership", json=q).status_code == 200 and asked == [("nba", 77)]
+    monkeypatch.setattr(ownership_job, "pending", lambda sport: [77])
+    assert api.get("/api/ownership", params=q).json()["running"]
+    monkeypatch.setattr(ownership_job, "pending", lambda sport: [None])      # the after-refresh job: today's slates only
+    assert not api.get("/api/ownership", params=q).json()["running"]
+    ownership.update_slate(c, "nba", 77, n=20)
+    c.close()
+    r = api.get("/api/ownership", params=q).json()
+    assert r["own"] and not r["can_update"]
+    assert api.post("/api/ownership", json=q).status_code == 200 and len(asked) == 1     # nothing new to work out
+    assert api.post("/api/ownership", json=dict(q, draft_group_id=5)).status_code == 422
+    assert api.get("/api/ownership", params=dict(q, sport="mlb")).status_code >= 400
+
+
+def test_one_slate_from_the_command_line(monkeypatch, con, capsys):
+    monkeypatch.setattr(ownership, "_connect", lambda sport: con)
+    asked = []
+    monkeypatch.setattr(ownership, "update_slate", lambda c, sport, gid: asked.append(gid))
+    monkeypatch.setattr(ownership, "view", lambda c, sport, gid: {"can_update": True})
+    with pytest.raises(SystemExit):
+        ownership.main(["nba", "77"])       # still not done afterwards = a failure, not a quiet success
+    assert asked == [77]

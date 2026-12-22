@@ -1,7 +1,8 @@
 """Projected double-up ownership for saved DraftKings slates (ADR 0030): run the field simulation on a slate, save
-every prediction with its time, and keep updating it after lock. Shown nowhere yet (Owner sees the accuracy first).
+every prediction with its time, and keep updating it after lock. Shown on the optimizer pages (view).
 
-python -m fp.dfs.ownership nba        update every slate of that sport that needs it now
+python -m fp.dfs.ownership nba            update every slate of that sport that needs it now
+python -m fp.dfs.ownership nba 123456     update that one slate (draft group), whatever day it locks
 """
 from __future__ import annotations
 
@@ -196,6 +197,31 @@ def update_due(con, sport: str, log=print) -> int:
     return done
 
 
+def view(con, sport: str, gid: int, now: Optional[datetime] = None) -> dict:
+    """What the optimizer page shows: {own {dk_player_id: percent}, created_at, can_update (update_slate would have
+    something new to work from), reason (why there are no numbers and there can't be; None otherwise)}."""
+    now = now or datetime.now(timezone.utc)
+    last = con.execute("SELECT run_id, created_at, own FROM ownership_runs WHERE draft_group_id=?"
+                       " ORDER BY own_id DESC LIMIT 1", (gid,)).fetchone()
+    out = {"own": _by_id(last["own"]) if last else {}, "created_at": last["created_at"] if last else None,
+           "can_update": False, "reason": None}
+    sl = slate(con, sport, gid)
+    run_id = run_at(con, sl, now) if sl else None
+    if last:
+        out["can_update"] = bool(sl and now < sl["starts"][-1] and run_id not in (None, last["run_id"]))
+    elif not sl:
+        out["reason"] = "This slate has no start times."
+    elif sl["games"] < 2:
+        out["reason"] = "Only for Classic slates of two or more games."
+    elif now >= sl["lock"]:
+        out["reason"] = "This slate started before its ownership was calculated."
+    elif run_id is None:
+        out["reason"] = "No projections for this slate yet."
+    else:
+        out["can_update"] = True
+    return out
+
+
 # --------------------------------------------------------------------------- what a finished slate predicted
 def at_lock_and_final(con, gid: int) -> Optional[dict]:
     """The saved numbers to score: {'lock': {...}, 'final': {...}}, each {'own', 'base'}. lock = the last update from
@@ -218,10 +244,16 @@ def _connect(sport: str):
 def main(argv: List[str]) -> None:
     sport = argv[0] if argv else ""
     if sport not in START:
-        raise SystemExit("usage: python -m fp.dfs.ownership nfl|nba")
+        raise SystemExit("usage: python -m fp.dfs.ownership nfl|nba [draft group]")
     con = _connect(sport)
     try:
-        n = update_due(con, sport)
+        if len(argv) > 1:
+            gid = int(argv[1])
+            n = int(update_slate(con, sport, gid) is not None)
+            if not n and view(con, sport, gid)["can_update"]:
+                raise SystemExit(f"[FAIL] {sport} ownership, draft group {gid}: no legal lineups")
+        else:
+            n = update_due(con, sport)
     finally:
         con.close()
     print(f"[ok]   {sport} ownership: {n} slate(s) updated")

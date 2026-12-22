@@ -1,6 +1,6 @@
 // Cash % panel for both optimizer pages (ADR 0029): the contest, then each built lineup's chance of cashing against
 // the simulated field. Loaded before optimizer.js; uses its $ / esc helpers at call time.
-// cashBox({el, sport, state: () => ({dg, run, lus}), redraw}) -> {run(), line(i), order(n), clear()}
+// cashBox({el, sport, state: () => ({dg, run, lus}), owned: lu => total ownership or null, redraw}) -> {run(), line(i), order(n), clear()}
 function cashBox(o){
   const KEY="fp.cashContest."+o.sport;
   const PRESET={double_up:{label:"Double-up",share:0.435,x:2},fifty_fifty:{label:"50/50",share:0.5,x:1.8}};
@@ -26,7 +26,7 @@ function cashBox(o){
     o.el.innerHTML=`<h2>Cash %</h2><div class="settings cashset"><label>Contest<select data-c="type">${opts}</select></label>`+
       num("entries","Entries",1,"How many entries the contest takes")+num("paid","Places paid",1,"How many entries get paid")+
       num("fee","Entry fee ($)",0.01,"Entry fee")+num("prize","Prize per paid place ($)",0.01,"What each paid place wins")+
-      `<label>Order cards<select data-c="sort"><option value="built"${sort==="built"?" selected":""}>As built</option><option value="cash"${sort==="cash"?" selected":""}>Cash %</option></select></label></div>`+out;
+      `<label>Order cards<select data-c="sort"><option value="built"${sort==="built"?" selected":""}>As built</option><option value="cash"${sort==="cash"?" selected":""}>Cash %</option><option value="own_hi"${sort==="own_hi"?" selected":""}>Total ownership, highest first</option><option value="own_lo"${sort==="own_lo"?" selected":""}>Total ownership, lowest first</option></select></label></div>`+out;
     o.el.querySelectorAll("[data-c]").forEach(e=>e.onchange=()=>{const k=e.dataset.c;
       if(k==="sort"){sort=e.value;o.redraw();return}
       if(k==="type"){C.type=e.value;preset()}
@@ -49,7 +49,10 @@ function cashBox(o){
       +(x.tagged.length?` <span class="tagw" title="Injury-tagged: Cash % assumes he plays">⚠ ${esc(x.tagged.join(", "))}</span>`:"");
     return `<div class="cashl"><b>Cash ${pct(x.cash)}</b> <span class="mut">break-even ${pct(R.break_even)}</span> · <span class="${x.profit>=0?"up":"down"}">${money(x.profit)}</span> <span class="mut">expected</span>${warn}</div>`}
   function order(n){const ix=[...Array(n).keys()];
-    if(sort==="cash"&&R&&R.lineups.length===n)ix.sort((a,b)=>R.lineups[b].cash-R.lineups[a].cash||a-b);return ix}
+    if(sort==="cash"&&R&&R.lineups.length===n)ix.sort((a,b)=>R.lineups[b].cash-R.lineups[a].cash||a-b);
+    if(sort==="own_hi"||sort==="own_lo"){const w=(o.state().lus||[]).map(o.owned),d=sort==="own_hi"?-1:1;
+      if(w.some(x=>x!=null))ix.sort((a,b)=>(w[a]==null)-(w[b]==null)||d*(w[a]-w[b])||a-b)}
+    return ix}
   function clear(){seq++;R=null;err="";busy=false;draw()}
   draw();
   return {run,line,order,clear};
