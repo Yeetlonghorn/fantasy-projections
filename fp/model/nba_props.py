@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+from functools import lru_cache
 from typing import Dict, Optional, Tuple
 
 from scipy import optimize, stats
@@ -37,8 +38,10 @@ def prob_over_under(market: str, mean: float, line: float) -> Tuple[float, float
     return float(d.sf(math.floor(line))), float(d.cdf(math.ceil(line) - 1))
 
 
+@lru_cache(maxsize=props.SOLVED_PRICES_KEPT)
 def solve_mean(market: str, line: Optional[float], p_over: Optional[float]) -> Optional[float]:
-    """Mean such that the (push-excluded) P(over) equals p_over."""
+    """Mean such that the (push-excluded) P(over) equals p_over. Kept in memory like fp.model.props.solve_mean,
+    separately: the two sports share market names but not ranges."""
     if line is None or p_over is None or line < 0 or market not in nba_markets.MARKETS:
         return None
     p = min(max(p_over, 0.02), 0.98)

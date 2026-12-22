@@ -113,6 +113,9 @@ class History:
         return np.where(ok, z, 0.0), ok
 
 
+solved_prices = ranges.SolvedPrices(props.SOLVED_PRICES_KEPT)      # shared by every run of this process
+
+
 class PlayerRanges:
     """The ranges of one game day: factors per player, draws' ingredients and the price solver."""
 
@@ -159,15 +162,19 @@ class PlayerRanges:
             quotes = np.array([out[pid][stat]["quotes"][book] for pid, book in keys], dtype=float)
             sd = {pid: self.minutes_sd(pid, minutes.get(pid), True) for pid, _b in keys}
             scale = np.stack([minutes_scale(minutes.get(pid), sd[pid]) for pid, _b in keys])
-            f = np.array([self.factor(pid, stat) for pid, _b in keys])[:, None]
-            line = quotes[:, 0]
+            factor = [self.factor(pid, stat) for pid, _b in keys]
 
-            def over_under(mean):
-                mu = mean[:, None] * scale
-                r = ranges.nb_size(mu, f, c["phi"], c["tau"])
-                return (1.0 - ranges.nb_cdf(np.floor(line)[:, None], mu, r).mean(1),
-                        ranges.nb_cdf(np.ceil(line)[:, None] - 1, mu, r).mean(1))
-            means = ranges.solve_means(over_under, line, quotes[:, 1])
+            def solve(rows):
+                line, f, scaled = quotes[rows, 0], np.array(factor)[rows][:, None], scale[rows]
+
+                def over_under(mean):
+                    mu = mean[:, None] * scaled
+                    r = ranges.nb_size(mu, f, c["phi"], c["tau"])
+                    return (1.0 - ranges.nb_cdf(np.floor(line)[:, None], mu, r).mean(1),
+                            ranges.nb_cdf(np.ceil(line)[:, None] - 1, mu, r).mean(1))
+                return ranges.solve_means(over_under, line, quotes[rows, 1])
+            means = solved_prices.means([(line, p, minutes.get(pid), sd[pid], f, c["phi"], c["tau"])
+                                         for (pid, _b), (line, p), f in zip(keys, quotes.tolist(), factor)], solve)
             books: Dict[str, Dict[str, float]] = {}
             for (pid, book), m in zip(keys, means):
                 books.setdefault(pid, {})[book] = float(m)
