@@ -116,3 +116,52 @@ def test_idp_and_kicker_resolution(tmp_path):
     resolve_all(c)
     got = dict(c.execute("SELECT gsis_id, player_id FROM player_week_stats").fetchall())
     assert got == {"00-0020": "20", "00-9999": "21"}   # gsis join, then name fallback for DB
+
+
+UNINDEXED = "DROP INDEX IF EXISTS ix_player_week_stats_gsis"
+
+
+def _gsis_index(con):
+    return [r["name"] for r in con.execute("PRAGMA index_list(player_week_stats)")
+            if [c["name"] for c in con.execute(f"PRAGMA index_info({r['name']})")] == ["gsis_id"]]
+
+
+def test_old_database_gets_the_gsis_index_on_connect(tmp_path):
+    path = tmp_path / "old.db"
+    c = connect(path)
+    c.execute(UNINDEXED)
+    c.execute("INSERT INTO player_week_stats(season,week,gsis_id,name) VALUES(2025,1,'00-0001','Marquise Brown')")
+    c.commit()
+    assert _gsis_index(c) == []
+    c.close()
+    for _ in range(2):   # connecting again is harmless
+        c = connect(path)
+        assert _gsis_index(c) == ["ix_player_week_stats_gsis"]
+        assert [tuple(r) for r in c.execute("SELECT gsis_id, name FROM player_week_stats")] == [("00-0001", "Marquise Brown")]
+        c.close()
+
+
+def test_resolve_all_is_the_same_with_and_without_the_gsis_index(con):
+    rows = [(2025, 1, "00-0007", "Amon-Ra St. Brown", "WR", "DET"),   # joined on gsis_id
+            (2025, 1, "00-9001", "D.J. Moore", "WR", "CHI"),          # by name, every week of his
+            (2025, 2, "00-9001", "D.J. Moore", "WR", "CHI"),
+            (2026, 1, "00-9001", "DJ Moore", "WR", "CHI"),
+            (2025, 1, "00-9002", "Mike Williams", "WR", "LAC"),       # ambiguous until he changes team
+            (2026, 1, "00-9002", "Mike Williams", "WR", "NYJ"),
+            (2025, 1, "00-9003", "Ghost Player", "WR", "CHI"),        # never matched
+            (2025, 1, "00-9004", "Josh Allen", "OL", "BUF")]          # position we do not match
+    con.executemany("INSERT INTO player_week_stats(season,week,gsis_id,name,position,team) VALUES(?,?,?,?,?,?)", rows)
+    con.commit()
+
+    def match():
+        con.execute("UPDATE player_week_stats SET player_id=NULL")
+        con.execute("DELETE FROM player_aliases")
+        con.commit()
+        report = resolve_all(con)
+        return report, [r[0] for r in con.execute("SELECT player_id FROM player_week_stats ORDER BY gsis_id, season, week")]
+
+    assert _gsis_index(con)
+    indexed = match()
+    con.execute(UNINDEXED)
+    assert match() == indexed
+    assert indexed[1] == ["7", "2", "2", "2", "10", "10", None, None]
