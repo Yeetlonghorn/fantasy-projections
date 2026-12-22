@@ -984,6 +984,41 @@ def delete_locked_lineup(lineup_id: int):
         con.close()
 
 
+# --------------------------------------------------------------------------- Cash % (ADR 0029)
+class CashRequest(BaseModel):
+    """Cash % of built lineups in a double-up / 50-50 (fp.dfs.cash). lineups = lists of dk_player_id; run_id = the
+    projection run the page showed. entries, paid (places paid), fee and prize (per paid place) describe the contest."""
+    sport: str
+    draft_group_id: int
+    run_id: int
+    lineups: List[List[int]] = Field(..., min_length=1, max_length=150)
+    entries: int = Field(..., ge=2, le=1000000)
+    paid: int = Field(..., ge=1)
+    fee: float = Field(..., gt=0)
+    prize: float = Field(..., gt=0)
+
+
+@app.post("/api/cash")
+def cash_percent(req: CashRequest):
+    """{lineups [{cash 0-1, profit, ownership (total projected %), tagged [names], out [names]}], average, break_even, nights {bad, typical, good}
+    (how many of the lineups cash, 10th / 50th / 90th percentile), field {source 'saved'|'simulated', lineups},
+    missing [names without simulated numbers]}. 422 with a plain reason when it cannot be worked out
+    (after lock, a run without saved simulated numbers, an impossible contest). Saved before lock to be scored."""
+    from fp.dfs import cash
+    if req.sport not in ("nfl", "nba"):
+        raise HTTPException(422, "sport must be nfl or nba")
+    con = nba_db.connect() if req.sport == "nba" else _con()
+    try:
+        return cash.cash_percent(con, req.sport, req.draft_group_id, req.run_id, req.lineups,
+                                 req.model_dump(include={"entries", "paid", "fee", "prize"}))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        con.close()
+
+
 # --------------------------------------------------------------------------- data refresh
 def _refresh(odds_only: bool = True, sport: str = "nfl"):
     import os

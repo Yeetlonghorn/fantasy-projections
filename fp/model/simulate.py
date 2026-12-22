@@ -26,6 +26,9 @@ from fp.model.ranges import nb_size
 from fp.model.scoring import points, points_draws
 
 N_SIMS = 5000
+# Each run also saves every player's simulated DK points "if he plays" as this many evenly spaced percentiles
+# ((k + 0.5) / QUANTILES), for the Cash % simulation (fp.dfs.cash, ADR 0029). float16: 0.03 points apart at 60.
+QUANTILES = 64
 # The fixed spreads per group (volume r, yards-per-touch gamma shape), used where a player range is missing.
 FIXED_SIZE = {"pass": 60.0, "rush": 15.0, "rec": 10.0}
 FIXED_SHAPE = {"pass": 1.2, "rush": 0.7, "rec": 1.2}
@@ -115,8 +118,18 @@ def summarize(values: np.ndarray, exact_mean: float | None = None) -> dict:
             "p50": float(q50), "p90": float(max(q90, mean))}
 
 
+def quantile_grid(values: np.ndarray, shift: float = 0.0) -> bytes:
+    """The saved form of one player's simulated DK points: QUANTILES percentiles, shifted like the reported mean."""
+    q = np.percentile(values, (np.arange(QUANTILES) + 0.5) * 100.0 / QUANTILES) + shift
+    return np.asarray(q, dtype="<f2").tobytes()
+
+
+def unpack_quantiles(blob: bytes) -> np.ndarray:
+    return np.frombuffer(blob, dtype="<f2").astype(float)
+
+
 def fantasy_distribution(means: dict, n: int = N_SIMS, seed: int | str = 0, ranges: dict | None = None) -> tuple[dict, dict]:
-    """-> ({scoring: {mean, sd, p10, p50, p90}}, {stat: sd})."""
+    """-> ({scoring: {mean, sd, p10, p50, p90}, and for dk also "q": quantile_grid}, {stat: sd})."""
     draws = simulate_stats(means, n, seed, ranges)
     out = {}
     for sc in SCORING_SYSTEMS:
@@ -125,4 +138,6 @@ def fantasy_distribution(means: dict, n: int = N_SIMS, seed: int | str = 0, rang
         if sc == "dk":  # add the simulated expected yardage bonus to the exact linear mean
             exact += float((pts - sum(w * draws[k] for k, w in SCORING["dk"].items() if k in draws)).mean())
         out[sc] = summarize(pts, exact)
+        if sc == "dk":
+            out[sc]["q"] = quantile_grid(pts, exact - float(pts.mean()))
     return out, {k: float(v.std()) for k, v in draws.items()}

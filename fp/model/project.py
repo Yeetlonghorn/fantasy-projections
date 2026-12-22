@@ -279,6 +279,7 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
 
     created = now_dt.replace(microsecond=0).isoformat()
     stat_rows, fp_rows = [], []
+    quantiles = []   # (player_id, DK points if he plays): fp.model.simulate.quantile_grid, for Cash %
     n_players = 0
     starters: dict[str, str | None] = {}  # team -> starting QB pid (allocated teams only)
     for team, roster in sorted(rosters.items()):
@@ -303,6 +304,7 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
                 notes.append(f"{p['pid']}: simulation failed")
                 continue
             n_players += 1
+            quantiles.append((p["pid"], dist["dk"]["q"]))
             for k, v in stats.items():
                 stat_rows.append((p["pid"], k, v["mean"], sds.get(k), v["source"], v["n_books"]))
             for sc in SCORING_SYSTEMS:
@@ -325,6 +327,7 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
             c["opp_qb_int"] = (by_player.get(qb) or {}).get("pass_int") if qb else None
             c["sack_market"] = sack_mkt.get(team)
             m, sds, d = dst_mod.project_dst(c)
+            quantiles.append((team, d["q"]))
             src = dst_mod.dst_sources(c)
             frac = dst_mod.market_fraction(c, m)
             for k, v in m.items():
@@ -365,6 +368,8 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
                         [(run_id, *r) for r in stat_rows])
         con.executemany("INSERT OR REPLACE INTO fp_projections (run_id,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         [(run_id, *r) for r in fp_rows])
+        con.executemany("INSERT OR REPLACE INTO dk_quantiles (run_id, player_id, q) VALUES (?,?,?)",
+                        [(run_id, *r) for r in quantiles])
         for gid, src in frozen.items():
             con.execute("""INSERT OR REPLACE INTO fp_projections
                            (run_id,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share,frozen_run_id)

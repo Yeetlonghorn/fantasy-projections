@@ -1,0 +1,187 @@
+"""Cash % (fp.dfs.cash, ADR 0029): lineups against the simulated field in the same simulated games."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+from datetime import timedelta
+
+import numpy as np
+import pytest
+
+from fp.dfs import cash, ownership
+from fp.model import nba_project
+from fp.model.simulate import QUANTILES, quantile_grid, unpack_quantiles
+from tests.fixtures_quant import make_fixture_db
+from tests.test_nba_project import DAY, con as nba_con, prop  # noqa: F401 - the fixture
+from tests.test_ownership import LOCK, add_run, add_slate, con, nba_players  # noqa: F401 - the fixture
+
+RNG = lambda: np.random.default_rng(5)  # noqa: E731
+DU = {"entries": 100, "paid": 44, "fee": 3.0, "prize": 6.0}
+
+
+def flat(v):
+    return np.full(QUANTILES, float(v))
+
+
+def test_saved_percentiles_round_trip_and_draws_follow_them():
+    vals = np.random.default_rng(1).gamma(2.0, 8.0, 20000)
+    q = unpack_quantiles(quantile_grid(vals, shift=1.0))
+    assert len(q) == QUANTILES and np.allclose(q, np.percentile(vals, (np.arange(QUANTILES) + .5) * 100 / QUANTILES) + 1, atol=.05)
+    d = cash.player_draws(np.vstack([q, flat(7)]), 40000, RNG())
+    assert np.median(d[0]) == pytest.approx(np.median(vals) + 1, abs=.4) and (d[1] == 7).all()
+
+
+def test_ties_at_the_line_get_their_share_of_the_prize():
+    field = np.full((1, 1), 10.0)
+    won = lambda me, entries, paid: cash.payouts(np.array([[me]]), field, entries, paid, RNG())[0, 0]  # noqa: E731
+    assert won(10.5, 5, 2) == 1 and won(9.5, 5, 2) == 0
+    assert won(10.0, 3, 1) == pytest.approx(1 / 3) and won(10.0, 10, 4) == pytest.approx(0.4)
+
+
+def test_the_line_comes_from_the_opponents_drawn():
+    field = np.arange(100, dtype=float)[:, None] * np.ones((1, 3000))     # opponents 0..99, all equally likely
+    won = cash.payouts(np.full((1, 3000), 49.5), field, 1000, 500, RNG())
+    assert won.mean() == pytest.approx(0.5, abs=0.05)
+    assert cash.payouts(np.full((1, 3000), 70.5), field, 1000, 500, RNG()).mean() == 1.0
+
+
+def players(n=12, games=3):
+    return [{"dk_player_id": i, "game_id": "g%d" % (i % games), "team": "T%d" % (i % (2 * games)), "position": "PG",
+             "proj": 10.0 + i, "q": flat(10 + i), "out": False} for i in range(n)]
+
+
+def test_your_lineup_against_a_field_of_copies_cashes_the_paid_share():
+    P = players()
+    lu = [[0, 1, 2, 3, 4, 5, 6, 7]]
+    res = cash.simulate("nba", P, lu, lu * 5, {"entries": 10, "paid": 4, "fee": 1, "prize": 2}, n=200)
+    assert res["lineups"][0]["cash"] == pytest.approx(0.4) and res["break_even"] == 0.5
+    assert res["lineups"][0]["profit"] == pytest.approx(2 * 0.4 - 1)
+
+
+def test_better_lineups_cash_more_and_out_players_score_zero():
+    P = players()
+    for p in P:
+        p["q"] = np.linspace(0, 2 * p["proj"], QUANTILES)
+    field = [[0, 1, 2, 3, 4, 5, 6, 7], [1, 2, 3, 4, 5, 6, 7, 8]]
+    best = [4, 5, 6, 7, 8, 9, 10, 11]
+    res = cash.simulate("nba", P, [best, field[0]], field, DU, n=3000)
+    assert res["lineups"][0]["cash"] > 0.8 > res["lineups"][1]["cash"]
+    for i in (9, 10, 11):
+        P[i]["out"] = True
+    assert cash.simulate("nba", P, [best], field, DU, n=3000)["lineups"][0]["cash"] < res["lineups"][0]["cash"] - .3
+    nights = res["nights"]
+    assert 0 <= nights["bad"] <= nights["typical"] <= nights["good"] <= 2
+
+
+def test_same_slate_and_run_same_numbers():
+    P = players()
+    for p in P:
+        p["q"] = np.linspace(0, 2 * p["proj"], QUANTILES)
+    f = [[0, 1, 2, 3, 4, 5, 6, 7], [1, 2, 3, 4, 5, 6, 7, 8]]
+    a, b = [cash.simulate("nba", P, [[4, 5, 6, 7, 8, 9, 10, 11]], f, DU, seed=(1, 2), n=500) for _ in range(2)]
+    assert a == b
+    assert cash.simulate("nba", P, [[4, 5, 6, 7, 8, 9, 10, 11]], f, DU, seed=(-35, 2), n=50)   # an imported slate
+
+
+@pytest.mark.parametrize("bad", [dict(entries=1), dict(paid=0), dict(paid=100), dict(prize=3.0)])
+def test_a_contest_that_cannot_be_played_is_refused(bad):
+    with pytest.raises(ValueError):
+        cash.check_contest(dict(DU, **bad))
+
+
+# --------------------------------------------------------------------------- with a database
+def add_quantiles(con, rid, P):
+    con.executemany("INSERT INTO dk_quantiles (run_id, player_id, q) VALUES (?,?,?)",
+                    [(rid, str(p["dk_player_id"]), quantile_grid(np.random.default_rng(i).normal(p["proj"], 8, 4000)))
+                     for i, p in enumerate(P) if p["proj"] is not None])
+    con.commit()
+
+
+def test_cash_percent_from_the_database_is_saved_and_refused_after_lock(con):  # noqa: F811
+    P = nba_players()
+    P[3]["out"] = True
+    add_slate(con, P)
+    rid = add_run(con, P, LOCK - timedelta(hours=3))
+    before = LOCK - timedelta(hours=1)
+    with pytest.raises(ValueError, match="no simulated numbers"):
+        cash.cash_percent(con, "nba", 77, rid, [], DU, now=before)
+    add_quantiles(con, rid, P)
+    field = ownership.predict(ownership.slate(con, "nba", 77), ownership.load_players(con, "nba", 77, rid), before,
+                              ownership.settings_for("nba", 4), 0.3, n=60)["lineups"]
+    lus = [field[0], field[1][:7] + [P[3]["dk_player_id"]]]
+    res = cash.cash_percent(con, "nba", 77, rid, lus, DU, now=before)
+    assert res["field"] == {"source": "simulated", "lineups": 500} and "proven" not in res
+    assert res["lineups"][1]["out"] == [P[3]["name"]] and 0 < res["lineups"][0]["cash"] < 1
+    saved = con.execute("SELECT run_id, contest, lineups, cash FROM cash_predictions").fetchall()
+    assert len(saved) == 1 and saved[0]["run_id"] == rid and json.loads(saved[0]["lineups"]) == lus
+    assert json.loads(saved[0]["cash"]) == [round(r["cash"], 4) for r in res["lineups"]]
+    with pytest.raises(ValueError, match="before lock"):
+        cash.cash_percent(con, "nba", 77, rid, lus, DU, now=LOCK)
+
+
+def test_a_saved_field_from_the_same_run_is_used(con):  # noqa: F811
+    P = nba_players()
+    add_slate(con, P)
+    rid = add_run(con, P, LOCK - timedelta(hours=3))
+    add_quantiles(con, rid, P)
+    before = LOCK - timedelta(hours=1)
+    own_id = ownership.update_slate(con, "nba", 77, now=before, n=40)
+    field = ownership.latest(con, 77)["lineups"]
+    res = cash.cash_percent(con, "nba", 77, rid, [field[0]], DU, now=before, save=False)
+    share = {d: sum(d in lu for lu in field) / len(field) for d in field[0]}
+    assert res["lineups"][0]["ownership"] == pytest.approx(100 * sum(share.values()), abs=0.05)  # total, in %
+    res = cash.cash_percent(con, "nba", 77, rid, [[p["dk_player_id"] for p in P[:8]]], DU, now=before, save=False)
+    assert res["field"] == {"source": "saved", "own_id": own_id, "run_id": rid, "lineups": 40}
+    assert con.execute("SELECT COUNT(*) FROM cash_predictions").fetchone()[0] == 0
+    newer = add_run(con, P, LOCK - timedelta(hours=2))           # nothing changed for the field: the saved one is used
+    add_quantiles(con, newer, P)
+    lu = [[p["dk_player_id"] for p in P[:8]]]
+    assert cash.cash_percent(con, "nba", 77, newer, lu, DU, now=before, save=False)["field"]["own_id"] == own_id
+    field = ownership.latest(con, 77)["lineups"]
+    P[[p["dk_player_id"] for p in P].index(field[0][0])]["out"] = True     # one of its players is OUT now
+    newest = add_run(con, P, LOCK - timedelta(minutes=90))
+    add_quantiles(con, newest, P)
+    assert cash.cash_percent(con, "nba", 77, newest, lu, DU, now=before, save=False)["field"]["source"] == "simulated"
+
+
+# --------------------------------------------------------------------------- the runs save the simulated numbers
+def test_nfl_runs_save_every_dk_players_simulated_numbers(tmp_path):
+    from fp.model import project
+    c = make_fixture_db(tmp_path / "fp.db")
+    rid = project.run_projections(c, 2026, 13)
+    rows = {r[0]: (r[1], unpack_quantiles(r[2])) for r in c.execute(
+        "SELECT p.player_id, p.mean, q.q FROM fp_projections p JOIN dk_quantiles q USING (run_id, player_id)"
+        " WHERE p.run_id=? AND p.scoring='dk'", (rid,))}
+    pos = dict(c.execute("SELECT player_id, position FROM fp_projections WHERE run_id=? AND scoring='dk'", (rid,)).fetchall())
+    offense = {p for p, x in pos.items() if x in ("QB", "RB", "WR", "TE", "DST")}
+    assert offense and offense <= set(rows)
+    for pid in offense:
+        mean, q = rows[pid]
+        assert q.mean() == pytest.approx(mean, abs=0.6 + 0.04 * mean) and (np.diff(q) >= 0).all()
+
+
+def test_nba_runs_save_the_simulated_numbers_if_he_plays(nba_con):  # noqa: F811
+    prop(nba_con, "B", "pts")
+    rid = nba_project.build_market_run(nba_con, DAY, now=dt.datetime(2026, 12, 10, 12, tzinfo=dt.timezone.utc))
+    got = nba_con.execute("SELECT p.mean, q.q FROM fp_projections p JOIN dk_quantiles q USING (run_id, player_id)"
+                          " WHERE p.run_id=? AND p.player_id='B'", (rid,)).fetchone()
+    assert unpack_quantiles(got["q"]).mean() == pytest.approx(got["mean"], rel=0.05)
+
+
+def test_the_page_gets_a_plain_reason_when_cash_cannot_be_worked_out(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from fp import db, nba_db
+    from fp.api.app import app
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "fp.db")
+    monkeypatch.setattr(nba_db, "DB_PATH", tmp_path / "nba.db")
+    c = nba_db.connect()
+    P = nba_players()
+    add_slate(c, P)
+    rid = add_run(c, P, LOCK - timedelta(hours=3))
+    c.close()
+    body = {"sport": "nba", "draft_group_id": 77, "run_id": rid, "lineups": [[p["dk_player_id"] for p in P[:8]]],
+            "entries": 100, "paid": 44, "fee": 3, "prize": 6}
+    r = TestClient(app).post("/api/cash", json=body)   # the slate in the fixture locked in 2026
+    assert r.status_code == 422 and ("before lock" in r.json()["detail"] or "simulated numbers" in r.json()["detail"])
+    assert TestClient(app).post("/api/cash", json=dict(body, sport="nhl")).status_code == 422

@@ -138,3 +138,7 @@ html.mobile .bcards{grid-template-columns:minmax(0,1fr)}
 html.mobile .explain{max-width:none}
 html.mobile .bar label{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%}
 html.mobile .bar label select{min-width:0;flex:1;max-width:100%}
+/* Cash % (cash.js) */
+.cashp{margin-top:12px}.cashset{grid-template-columns:repeat(6,minmax(0,1fr))}.cashsum{margin:4px 0}
+.card .cashl{font-size:12px;margin:0 0 4px}.cashl .up{color:var(--good)}.cashl .down{color:var(--bad)}.cashl .tagw{color:var(--warn)}
+html.mobile .cashset{grid-template-columns:1fr 1fr}

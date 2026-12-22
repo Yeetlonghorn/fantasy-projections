@@ -292,13 +292,38 @@ CREATE TABLE IF NOT EXISTS ownership_lineups (
 """
 
 
+# Cash % (ADR 0029), the same two tables in both databases. dk_quantiles: every player's simulated DK points "if he
+# plays" per projection run (fp.model.simulate.quantile_grid; written by the projection runs, read by fp.dfs.cash).
+# cash_predictions: every Cash % shown before lock, kept so it can be scored once the contest's results are uploaded.
+CASH_SCHEMA = """
+CREATE TABLE IF NOT EXISTS dk_quantiles (
+    run_id           INTEGER NOT NULL,
+    player_id        TEXT NOT NULL,
+    q                BLOB NOT NULL,
+    PRIMARY KEY (run_id, player_id)
+);
+CREATE TABLE IF NOT EXISTS cash_predictions (
+    cash_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_group_id   INTEGER NOT NULL,
+    run_id           INTEGER NOT NULL,      -- projection run the player numbers came from
+    created_at       TEXT NOT NULL,
+    lock_utc         TEXT NOT NULL,
+    contest          TEXT NOT NULL,         -- JSON: entries, paid, fee, prize
+    field            TEXT NOT NULL,         -- JSON: where the opponents came from (saved ownership update or simulated)
+    lineups          TEXT NOT NULL,         -- JSON: lists of dk_player_id
+    cash             TEXT NOT NULL          -- JSON: Cash % per lineup, 0-1
+);
+CREATE INDEX IF NOT EXISTS ix_cash_predictions ON cash_predictions(draft_group_id, cash_id);
+"""
+
+
 def connect(path: Path | str | None = None) -> sqlite3.Connection:
     p = Path(path or DB_PATH)
     p.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(p)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
-    con.executescript(SCHEMA + OWNERSHIP_SCHEMA)
+    con.executescript(SCHEMA + OWNERSHIP_SCHEMA + CASH_SCHEMA)
     _migrate(con)
     return con
 

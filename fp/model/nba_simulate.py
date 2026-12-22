@@ -28,7 +28,7 @@ import numpy as np
 from fp import nba_markets
 from fp.model import nba_props
 from fp.model import ranges as range_math
-from fp.model.simulate import summarize
+from fp.model.simulate import quantile_grid, summarize
 
 N_SIMS = 5000
 MINUTES_SD = 6.0
@@ -83,7 +83,7 @@ def _draw_range(rng: np.random.Generator, mean: float, scale: np.ndarray, factor
 
 def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int, n: int = N_SIMS,
                     play_chance: float = 1.0, ranges: Optional[dict] = None) -> dict:
-    """-> {mean, sd, p10, p50, p90, bonus, stat_sd {stat: sd}} for one player's stat means and projected minutes.
+    """-> {mean, sd, p10, p50, p90, bonus, stat_sd {stat: sd}, q (his DK points if he plays, simulate.quantile_grid)} for one player's stat means and projected minutes.
     play_chance < 1: that share of draws (after the playing draws, so they are unchanged) score 0; sd, p10, p50
     and p90 come from the mix, while mean, bonus and stat_sd stay as if he plays.
     ranges: {"minutes_sd": x, "stats": {stat: (factor, phi, tau)}} (nba_ranges.PlayerRanges.for_player); None = the
@@ -110,6 +110,7 @@ def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int
     mean = nba_markets.dk_points(means) + bonus_mean
     total = pts + bonus
     out = summarize(total, exact_mean=mean)
+    out["q"] = quantile_grid(total, mean - float(total.mean()))
     if play_chance < 1.0:
         shifted = total + (mean - float(total.mean()))       # playing draws, centred on the exact mean
         mixed = np.where(rng.random(n) < play_chance, shifted, 0.0)

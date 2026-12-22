@@ -25,7 +25,7 @@ import numpy as np
 
 from fp.model.dst_fit import PARAMS_PATH, pa_pmf, stat_mean
 from fp.model.scoring import DST_WEIGHTS, dst_points_allowed
-from fp.model.simulate import N_SIMS, summarize
+from fp.model.simulate import N_SIMS, quantile_grid, summarize
 
 
 @lru_cache(maxsize=1)
@@ -89,11 +89,16 @@ def market_fraction(ctx: dict, means: dict) -> dict:
 
 
 def project_dst(ctx: dict, n: int = N_SIMS) -> tuple[dict, dict, dict]:
-    """-> (stat means, stat sds, DK summary {mean, sd, p10, p50, p90})."""
-    p = params()
+    """-> (stat means, stat sds, DK summary {mean, sd, p10, p50, p90, q: simulate.quantile_grid})."""
     m = dst_means(ctx)
-    opp_imp = float(ctx["opp_implied"])
-    rng = np.random.default_rng(zlib.crc32(("DST" + ctx["team"]).encode()))
+    pts, sds = dst_draws(m, float(ctx["opp_implied"]), ctx["team"], n)
+    return m, sds, dict(summarize(pts), q=quantile_grid(pts))
+
+
+def dst_draws(m: dict, opp_imp: float, team: str, n: int = N_SIMS) -> tuple[np.ndarray, dict]:
+    """(simulated DK points, stat sds) of one DST from its stat means and the opponent's implied points."""
+    p = params()
+    rng = np.random.default_rng(zlib.crc32(("DST" + team).encode()))
     pmf = _pmf(round(opp_imp, 2))
     pa = rng.choice(len(pmf), size=n, p=pmf).astype(float)
     draws = {"pts_allowed": pa}
@@ -107,4 +112,4 @@ def project_dst(ctx: dict, n: int = N_SIMS) -> tuple[dict, dict, dict]:
     for k in ("safety", "blocked_kick"):
         draws[k] = rng.poisson(m[k], n).astype(float)
     pts = sum(w * draws[k] for k, w in DST_WEIGHTS.items()) + dst_points_allowed(pa)
-    return m, {k: float(v.std()) for k, v in draws.items()}, summarize(pts)
+    return pts, {k: float(v.std()) for k, v in draws.items()}
