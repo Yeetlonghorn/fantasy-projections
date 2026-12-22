@@ -19,6 +19,8 @@ def setup(tmp_path, monkeypatch):
         for k, v in (("started", None), ("finished", None), ("last_ok", None), ("last_error", None), ("running", False)):
             monkeypatch.setitem(pipeline.status(sp), k, v)
         monkeypatch.setitem(pipeline._started_at, sp, None)
+    monkeypatch.setitem(pipeline._full_started_at, "nba", None)
+    monkeypatch.setattr(pipeline, "_nba_failed", [])
 
 
 @pytest.fixture()
@@ -55,7 +57,7 @@ def test_nba_and_nfl_refreshes_never_wait_on_each_other(client, monkeypatch):
         assert client.get("/api/status", params={"sport": "nba"}).json()["running"] is False
     pipeline.status("nfl")["running"] = False
     calls = []
-    monkeypatch.setattr(app_mod, "_refresh", lambda odds_only=True, sport="nfl": calls.append(sport))
+    monkeypatch.setattr(app_mod, "_refresh", lambda odds_only=True, sport="nfl", **k: calls.append(sport))
     with pipeline.lock("nba"):  # an NBA refresh is running: the NFL button and schedule still start
         pipeline.status("nba")["running"] = True
         assert client.post("/api/refresh", params={"sport": "nfl"}).json()["started"] is True

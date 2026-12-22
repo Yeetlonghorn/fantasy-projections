@@ -1064,12 +1064,12 @@ def calculate_ownership(req: OwnershipRequest):
 
 
 # --------------------------------------------------------------------------- data refresh
-def _refresh(odds_only: bool = True, sport: str = "nfl"):
+def _refresh(odds_only: bool = True, sport: str = "nfl", short: bool = False):
     import os
     from fp import pipeline
     from fp.dfs import ownership_job
     if sport == "nba":
-        if pipeline.run(sport="nba"):
+        if pipeline.run(sport="nba", short=short):
             ownership_job.start("nba")
         return
     season = int(os.environ["FP_SEASON"]) if os.environ.get("FP_SEASON") else None
@@ -1131,7 +1131,7 @@ def _schedule_tick(sport: str) -> bool:
     if not pipeline.refresh_due(sport, now):
         return False
     try:
-        _refresh(sport=sport)
+        _refresh(sport=sport, short=pipeline.short_refresh_due(sport, now))
     except Exception:  # it may have failed before the pipeline started: wait for the next mark, not the next tick
         pipeline.note_refresh_start(sport, now)
         raise
