@@ -109,15 +109,49 @@ FACTS = {"injured": np.array([-4.0, 0.25]), "prop": np.array([-6.9, 0.37, 2.4]),
          "prop_error": np.array([-5.0, 0.0, 5.0]), "rows": 0}
 
 
+def _facts(hist, by_game=None, **more):
+    """FACTS plus the margin fit; every game decided by 5 unless told otherwise."""
+    by_game = by_game or {(g, t): (5, 0) for _s, t, h in hist for g in h.game_ids}
+    return dict(FACTS, margin=X.fit_margin(hist, by_game, FACTS["prop"]), **more)
+
+
+def test_the_replay_does_not_know_the_result_of_the_game_it_predicts():
+    # Every third game is a 30-point blowout in which everyone plays a quarter less (8 minutes for a starter). The
+    # minutes left by the prop players must not tell a blowout from any other game.
+    rows = []
+    for r in _fake_history(n_games=60):
+        blowout = int(r[2].split("-")[2]) % 3 == 0
+        rows.append(r[:6] + (r[6] * (0.75 if blowout else 1.0),) + r[7:])
+    hist = X.histories(rows)
+    by_game = {(g, t): (30 if int(g.split("-")[2]) % 3 == 0 else 5, 0) for _s, t, h in hist for g in h.game_ids}
+    facts = _facts(hist, by_game, prop_error=np.zeros(1))
+    e = X.margin_effect(facts["margin"], "2026-0-3", "T0", np.array([32.0]))
+    calm = X.margin_effect(facts["margin"], "2026-0-4", "T0", np.array([32.0]))
+    assert (e - calm)[0] == pytest.approx(-8, abs=1.5)
+    off = dict(facts, margin=dict(facts["margin"], beta=facts["margin"]["beta"] * 0))
+
+    def gap(f):
+        seen, orig = [], F.features
+        try:
+            F.features = lambda *a: seen.append(len(a[0])) or orig(*a)
+            d = X.build(hist, f)
+        finally:
+            F.features = orig
+        big = np.array(seen) % 3 == 0
+        return d["left"][big].mean() - d["left"][~big].mean()
+    assert gap(off) > 15          # the leak: starters who sat leave more minutes to split
+    assert abs(gap(facts)) < 5
+
+
 def test_the_fit_and_the_site_compute_the_same_minutes():
     # predict() works on flat arrays; the site runs team_baselines + _place. Same numbers (no one near 48).
     hist = X.histories(_fake_history())
-    d = X.build(hist, FACTS)
+    d = X.build(hist, _facts(hist))
     q = dict(nba_db.DEFAULT_SETTINGS["fill_fit"])
     seen, orig = [], F.features
     try:
         F.features = lambda *a: seen.append(a) or orig(*a)
-        X.build(hist, FACTS)
+        X.build(hist, _facts(hist))
     finally:
         F.features = orig
     pred = X.predict(d, q)
@@ -133,7 +167,8 @@ def test_the_fit_and_the_site_compute_the_same_minutes():
 
 
 def test_the_fit_beats_its_start_and_scores_each_season_on_the_other():
-    d = X.build(X.histories(_fake_history(2, 15)), FACTS)
+    hist = X.histories(_fake_history(2, 15))
+    d = X.build(hist, _facts(hist))
     res = X.evaluate(d, workers=1)
     assert set(res["fitted"]) == set(F.PARAMS) and [s["season"] for s in res["seasons"]] == [2026, 2027]
     mse = lambda q: ((X.predict(d, q) - d["y"]) ** 2).mean()
