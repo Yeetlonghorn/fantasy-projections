@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import sqlite3
 import sys
 import threading
 import time
@@ -18,6 +19,7 @@ import requests
 from fp import db, nba_db, pipeline
 from fp.ingest import (draftkings, espn, nba_draftkings, nba_espn, nba_lineups, nba_rotowire, nba_sleeper, nflverse,
                        rotowire, sleeper)
+from fp.ingest.sites import ONE_REQUEST
 from fp.model import nba_backtest, nba_implied_weights, nba_project, nba_tuning, project  # noqa: F401 (clock patches all)
 
 FIX = Path(__file__).parent / "fixtures"
@@ -76,6 +78,7 @@ class Web:
     def get(self, url, params=None, headers=None, timeout=None, **kw):
         assert timeout == 30 and headers["User-Agent"] == "Mozilla/5.0"
         site = HOSTS[urlparse(url).netloc]
+        assert site == "nflverse" or ONE_REQUEST[site].locked(), url + " was requested outside its site's lock"
         with self.lock:
             self.calls.append((site, url, params))
             self.open[site] += 1
@@ -378,6 +381,41 @@ def test_an_nba_dk_block_midway_is_reported_keeps_the_slate_before_it_and_is_not
     assert len(csvs) == 2 and count(nba_db, "SELECT COUNT(*) FROM dk_slates") == 1
     for table in ("box_scores", "props", "lineups"):
         assert count(nba_db, "SELECT COUNT(*) FROM " + table), table
+
+
+def test_a_database_error_in_the_dk_step_leaves_the_other_nba_sources_stored(web, clock, sleeps, monkeypatch):
+    def broken(con, now):
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(nba_draftkings, "locked_slates", broken)
+    assert pipeline.run_nba(log=quiet)
+    assert pipeline.status("nba")["last_error"] == "failed: dk nba salaries (see console)"
+    for table in ("box_scores", "props", "lineups"):
+        assert count(nba_db, "SELECT COUNT(*) FROM " + table), table
+
+
+def test_dk_is_downloaded_again_when_the_box_score_step_moves_the_default_game_day(web, clock, sleeps, monkeypatch):
+    asked = []
+    real = nba_draftkings.download
+    monkeypatch.setattr(nba_draftkings, "download", lambda day, locked: asked.append(day) or real(day, locked))
+
+    def box_scores(con, since):  # stands in for its refetch of a day whose games were left live
+        con.execute("UPDATE games SET status='final' WHERE game_day='2026-12-09'")
+        con.commit()
+        return 0
+    monkeypatch.setattr(nba_espn, "fetch_box_scores", box_scores)
+    con = nba_db.connect()
+    con.execute("INSERT INTO games (game_id, game_day, away_team, home_team, status) VALUES "
+                "('2026-12-09_BOS_NYK', '2026-12-09', 'BOS', 'NYK', 'in_progress')")
+    con.commit()
+    con.close()
+    web.broken = lambda s, u, p: 403 if s == "espn" and p.get("dates") == "20261209" else None
+    con = nba_db.connect()  # today's games are stored already: the schedule step stops at the 9th
+    nba_espn.store_games(con, "2026-12-10", nba_espn.parse_scoreboard(
+        json.loads((FIX / "nba" / "espn_scoreboard_20261210.json").read_text(encoding="utf-8"))))
+    con.close()
+    pipeline.run_nba(log=quiet)
+    assert asked == ["2026-12-09", "2026-12-10"] and pipeline.status("nba")["game_day"] == "2026-12-10"
+    assert count(nba_db, "SELECT COUNT(*) FROM dk_slates WHERE game_day='2026-12-10'") == 4
 
 
 # ---- prices keep the time they were downloaded ---------------------------------------------------

@@ -1,7 +1,8 @@
 """Downloading from different sites at the same time, never twice at once from one site.
 
-ONE_REQUEST holds one lock per site. Every request to a site is made inside its lock, so the steps of a refresh, and
-an NFL and an NBA refresh running together, still send that site one request at a time.
+ONE_REQUEST holds one lock per site. Every request to one of these sites is made inside its lock, so the steps of a
+refresh, and an NFL and an NBA refresh running together, still send that site one request at a time. (nflverse has no
+lock: only the NFL refresh uses it, one file after another.)
 
 Download runs one download on another thread. It never touches a database: the refresh stores what came back on its
 own thread, one source after another.

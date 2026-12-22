@@ -207,6 +207,21 @@ def _nba_minutes_weights(con, today: str) -> str:
     return "fitted on %d days, %d rows" % (r["days"], r["rows"])
 
 
+def _nba_dk_download(con, game_day: str, now: datetime) -> Download:
+    """The DraftKings download of a game day, not started. A failure to read the stored slates is raised by its
+    get(), so it counts as a failed DraftKings step and the other sources go on."""
+    from fp.ingest import nba_draftkings
+    try:
+        locked = nba_draftkings.locked_slates(con, now)
+    except Exception as e:
+        err = e
+
+        def failed():
+            raise err
+        return Download(failed)
+    return Download(nba_draftkings.download, game_day, locked)
+
+
 def run_nba(game_day: str | None = None, *, log=print) -> int | None:
     """NBA pipeline: Sleeper players, ESPN schedule around the game day, box scores of recent final games,
     RotoWire props/lines/team totals, then a market-only projection run (#4) for the game day.
@@ -255,12 +270,19 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
             step("espn nba schedule", nba_espn.fetch_schedule, con, asked or today_et())
             game_day = asked or nba_db.default_game_day(con) or today_et()
             st.update(game_day=game_day)
-            dk_now = datetime.now(timezone.utc)
-            dk = Download(nba_draftkings.download, game_day, nba_draftkings.locked_slates(con, dk_now))
+            dk_now = datetime.now(timezone.utc)  # decides which slates have locked, for the download and the storing
+            dk = _nba_dk_download(con, game_day, dk_now)
             prices, lineups = Download(nba_rotowire.download, game_day), Download(nba_lineups.download)
             threads += [in_background(dk), in_background(prices, lineups)]
             step("espn nba box scores", _nba_box_scores, con, today_et())
             step("nba backtest", nba_backtest.score_recent, con, today_et())
+            settled = asked or nba_db.default_game_day(con) or today_et()
+            if settled != game_day:  # the box score step can refetch a day's games, which can move the default day
+                game_day = settled
+                st.update(game_day=game_day)
+                dk.wait()
+                dk = _nba_dk_download(con, game_day, dk_now)
+                threads.append(in_background(dk))
             step("dk nba salaries", lambda: nba_draftkings.save(con, dk.get(), game_day, dk_now), dl=dk)
             odds = step("rotowire nba odds",
                         lambda: nba_rotowire.save(con, prices.get(), game_day, prices.at), dl=prices)
