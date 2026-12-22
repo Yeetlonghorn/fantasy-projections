@@ -34,7 +34,6 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 - NFL: Median column next to Floor/Ceiling.
 
 ## Known issues
-- Seen once (2026-12-21, Python 3.12, tests only): `test_api.py::test_optimize_csv` hung at full CPU while Python was starting a thread; 24 repeats of the file (12 on `main`) were clean. Cause unknown.
 - RotoWire has no FG-made / XP-made props, so kickers lean on the team-points model.
 - The Owner's Mac database lacks pre-kickoff week-13 Sunday data (app wasn't running then).
 - `wip` branch can't be deleted (GitHub refuses).
