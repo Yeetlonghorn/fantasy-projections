@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS games (
     away_team    TEXT NOT NULL,
     home_team    TEXT NOT NULL,
     espn_id      TEXT,
-    status       TEXT,                      -- scheduled / in_progress / final
+    status       TEXT,                      -- scheduled / in_progress / final / postponed / canceled
     away_score   INTEGER,
     home_score   INTEGER
 );
@@ -144,6 +144,8 @@ CREATE TABLE IF NOT EXISTS player_week_stats (
     def_sacks REAL,
     PRIMARY KEY (season, week, gsis_id)
 );
+-- ID matching (fp.ids.resolve_all) updates by gsis_id alone; without this every update scans the table.
+CREATE INDEX IF NOT EXISTS ix_player_week_stats_gsis ON player_week_stats(gsis_id);
 
 -- Team-level weekly totals (for usage shares + DST model).
 CREATE TABLE IF NOT EXISTS team_week_stats (
@@ -154,6 +156,19 @@ CREATE TABLE IF NOT EXISTS team_week_stats (
     fg_att REAL, fg_made REAL, xp_att REAL, xp_made REAL,
     def_tackles REAL,                       -- team defensive tackles (solo + assists)
     PRIMARY KEY (season, week, team)
+);
+
+-- What the nflverse rows above were built from, so unchanged files are not loaded again (fp.ingest.nflverse).
+-- Saved only with the rows they describe; one row per file each part of a season was built from.
+CREATE TABLE IF NOT EXISTS nflverse_loads (
+    part         TEXT NOT NULL,             -- 'player' / 'snaps' (player_week_stats), 'team' (team_week_stats)
+    season       INTEGER NOT NULL,
+    file         TEXT NOT NULL,
+    etag         TEXT,                      -- the site's version tag, sent back as If-None-Match
+    sha256       TEXT,                      -- of the file's content; NULL if the site did not have the file
+    code         TEXT NOT NULL,             -- version of the code that built the rows
+    loaded_at    TEXT NOT NULL,
+    PRIMARY KEY (part, season, file)
 );
 
 -- Projection output. One run = one execution of the projection engine.
@@ -292,13 +307,39 @@ CREATE TABLE IF NOT EXISTS ownership_lineups (
 """
 
 
+# Cash % (ADR 0029), the same two tables in both databases. dk_quantiles: every player's simulated DK points "if he
+# is active" per projection run (an injury tag is left out; an NBA player without props keeps the 0 of the games he
+# never enters, ADR 0032) (fp.model.simulate.quantile_grid; written by the projection runs, read by fp.dfs.cash).
+# cash_predictions: every Cash % shown before lock, kept so it can be scored once the contest's results are uploaded.
+CASH_SCHEMA = """
+CREATE TABLE IF NOT EXISTS dk_quantiles (
+    run_id           INTEGER NOT NULL,
+    player_id        TEXT NOT NULL,
+    q                BLOB NOT NULL,
+    PRIMARY KEY (run_id, player_id)
+);
+CREATE TABLE IF NOT EXISTS cash_predictions (
+    cash_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_group_id   INTEGER NOT NULL,
+    run_id           INTEGER NOT NULL,      -- projection run the player numbers came from
+    created_at       TEXT NOT NULL,
+    lock_utc         TEXT NOT NULL,
+    contest          TEXT NOT NULL,         -- JSON: entries, paid, fee, prize
+    field            TEXT NOT NULL,         -- JSON: where the opponents came from (saved ownership update or simulated)
+    lineups          TEXT NOT NULL,         -- JSON: lists of dk_player_id
+    cash             TEXT NOT NULL          -- JSON: Cash % per lineup, 0-1
+);
+CREATE INDEX IF NOT EXISTS ix_cash_predictions ON cash_predictions(draft_group_id, cash_id);
+"""
+
+
 def connect(path: Path | str | None = None) -> sqlite3.Connection:
     p = Path(path or DB_PATH)
     p.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(p)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
-    con.executescript(SCHEMA + OWNERSHIP_SCHEMA)
+    con.executescript(SCHEMA + OWNERSHIP_SCHEMA + CASH_SCHEMA)
     _migrate(con)
     return con
 

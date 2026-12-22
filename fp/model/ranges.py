@@ -12,7 +12,8 @@ k and the position factors are fitted (fp.model.nba_ranges_fit, fp.model.nfl_ran
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Sequence
+import threading
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import numpy as np
 from scipy import special
@@ -95,6 +96,41 @@ def by_game_number(player):
     number[order] = np.arange(len(p)) - np.repeat(start, counts)
     idx = np.argsort(number, kind="stable")
     return np.split(idx, np.flatnonzero(np.diff(number[idx])) + 1)
+
+
+class SolvedPrices:
+    """Means already solved, kept in memory so the next refresh solves only the prices whose inputs moved. A key must
+    hold every input of its price, unrounded. The least recently used are dropped past `limit`; safe across threads."""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self.solved = 0          # how many prices were solved, not reused
+        self._means: Dict[tuple, float] = {}
+        self._lock = threading.Lock()
+
+    def __len__(self) -> int:
+        return len(self._means)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._means.clear()
+            self.solved = 0
+
+    def means(self, keys: Sequence[tuple], solve: Callable[[np.ndarray], Sequence[float]]) -> List[float]:
+        """The mean of every key. solve(row numbers) -> the means of those rows, asked once per key not known yet."""
+        with self._lock:
+            out = {k: self._means[k] for k in keys if k in self._means}
+        new = {k: i for i, k in enumerate(keys) if k not in out}
+        if new:
+            out.update(zip(new, (float(m) for m in solve(np.array(list(new.values()))))))
+        with self._lock:
+            self.solved += len(new)
+            for k in keys:
+                self._means.pop(k, None)
+                self._means[k] = out[k]                  # last = most recently used
+            while len(self._means) > self.limit:
+                del self._means[next(iter(self._means))]
+        return [out[k] for k in keys]
 
 
 def solve_means(prob_over_under, line, p_over):

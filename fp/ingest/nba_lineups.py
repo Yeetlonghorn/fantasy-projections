@@ -22,6 +22,7 @@ from bs4 import BeautifulSoup
 
 from fp import nba_db
 from fp.ingest import nba_rotowire as rw
+from fp.ingest.sites import ONE_REQUEST
 from fp.names import search_name
 from fp.nba_status import today_et
 from fp.nba_teams import norm_team
@@ -184,7 +185,8 @@ def out_players(con, game_day: str) -> List[dict]:
         " ORDER BY game_id, team, rowid", (game_day,))]
 
 
-def _ingest(con, html: str, asked: Optional[str], now: Optional[datetime]) -> dict:
+def save(con, html: str, asked: Optional[str] = None, now: Optional[datetime] = None) -> dict:
+    """Parse and store one lineups page."""
     day, rows = parse_lineups(html)
     if not day:  # never guess the day: nothing is stored
         return {"day": None, "rows": 0, "matched": 0, "unmatched": [], "out": 0,
@@ -202,9 +204,10 @@ def _page_day(html: str) -> Optional[str]:
     return _day(BeautifulSoup(html, "html.parser").get_text(" ", strip=True))
 
 
-def fetch(con, game_day: Optional[str] = None, now: Optional[datetime] = None) -> dict:
+def download() -> str:
     """GET today's lineups page (the only page requested; tomorrow's is subscriber-only)."""
-    r = requests.get(URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    with ONE_REQUEST["rotowire"]:
+        r = requests.get(URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
     code = getattr(r, "status_code", 200)
     if code in (403, 429):
         raise RuntimeError(
@@ -214,11 +217,15 @@ def fetch(con, game_day: Optional[str] = None, now: Optional[datetime] = None) -
     html = r.text
     rw._save_raw("lineups_%s.html.gz" % (_page_day(html) or today_et()),
                  html)
-    return _ingest(con, html, game_day, now)
+    return html
+
+
+def fetch(con, game_day: Optional[str] = None, now: Optional[datetime] = None) -> dict:
+    return save(con, download(), game_day, now)
 
 
 def import_file(con, path, now: Optional[datetime] = None) -> dict:
-    return _ingest(con, rw._read(path), None, now)
+    return save(con, rw._read(path), None, now)
 
 
 def main() -> None:

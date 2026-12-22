@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from fp.db import connect
+from fp.ingest.sites import ONE_REQUEST
 from fp.teams import norm_team
 
 LOBBY = "https://www.draftkings.com/lobby/getcontests?sport=NFL"
@@ -25,7 +26,8 @@ _INFO = re.compile(r"(\w+)@(\w+)\s+(\d\d/\d\d/\d{4})\s+(\d\d:\d\d[AP]M)")
 
 
 def _get(url, name, **params):
-    r = requests.get(url, params=params or None, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    with ONE_REQUEST["draftkings"]:
+        r = requests.get(url, params=params or None, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
     r.raise_for_status()
     RAW.mkdir(parents=True, exist_ok=True)
     (RAW / name).write_bytes(r.content)
@@ -186,8 +188,8 @@ def _get_csv(gid: int) -> str:
     return text
 
 
-def _store(con, gid: int, rows: list) -> int:
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+def _store(con, gid: int, rows: list, now: Optional[datetime] = None) -> int:
+    now = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
     with con:
         con.execute("DELETE FROM dk_salaries WHERE draft_group_id=?", (gid,))
         con.executemany(
@@ -216,47 +218,75 @@ def _week_rows(text: str, season: int, week: int) -> list:
     return parse_csv(buf.getvalue(), week, season)
 
 
-def fetch_week_slates(con, season: int, week: int) -> dict:
-    """Load salaries for every classic draft group whose games are in this NFL week (Tue-Mon).
-    Returns {draft_group_id: rows}. Empty CSVs and other-week groups are skipped; groups no longer in
-    the lobby keep their existing rows."""
+def download_week_slates(season: int, week: int) -> dict:
+    """Salaries of every classic draft group whose games are in this NFL week (Tue-Mon); empty CSVs and other-week
+    groups are skipped. {"slates": [(draft_group_id, rows)], "blocked": bool, "error": exception or None}: when it
+    stops partway, the slates it already has are returned so they can still be stored."""
     lo, hi = _week_window(season, week)
-    res = {}
+    got = {"slates": [], "blocked": False, "error": None}
     try:
         groups = _classic_groups()
     except Exception as e:  # 403 or any other failure: respect the block, do not retry or evade
         print(BLOCKED_MSG + f" ({type(e).__name__}: {e})" if not _is_403(e) else BLOCKED_MSG)
-        return {}
-    for g in groups:
-        gid = g["DraftGroupId"]
-        start = (g.get("StartDateEst") or "")[:10]
-        if start and not (lo.isoformat() <= start <= hi.isoformat()):
-            print(f"[dk] skip {gid}: starts {start}, outside week {week}")
-            continue
-        try:
-            text = _get_csv(gid)
-        except Exception as e:
-            print(BLOCKED_MSG + f" ({type(e).__name__}: {e})" if not _is_403(e) else BLOCKED_MSG)
-            return {}
-        rows = _week_rows(text, season, week)
-        if not rows:
-            print(f"[dk] skip {gid} ({_label_for(g)}): no games in week {week} (empty CSV or other week)")
-            continue
-        res[gid] = _store(con, gid, rows)
-    return res
+        got["blocked"] = True
+        return got
+    try:
+        for g in groups:
+            gid = g["DraftGroupId"]
+            start = (g.get("StartDateEst") or "")[:10]
+            if start and not (lo.isoformat() <= start <= hi.isoformat()):
+                print(f"[dk] skip {gid}: starts {start}, outside week {week}")
+                continue
+            try:
+                text = _get_csv(gid)
+            except Exception as e:
+                print(BLOCKED_MSG + f" ({type(e).__name__}: {e})" if not _is_403(e) else BLOCKED_MSG)
+                got["blocked"] = True
+                break
+            rows = _week_rows(text, season, week)
+            if not rows:
+                print(f"[dk] skip {gid} ({_label_for(g)}): no games in week {week} (empty CSV or other week)")
+                continue
+            got["slates"].append((gid, rows))
+    except Exception as e:  # raised by save_week_slates, after the slates before it are stored
+        got["error"] = e
+    return got
 
 
-def fetch_salaries(con, draft_group_id: Optional[int] = None) -> int:
-    """One explicit draft group (or the main slate); the week is taken from its first game."""
+def save_week_slates(con, got: dict, now: Optional[datetime] = None) -> dict:
+    """Store download_week_slates' result. Returns {draft_group_id: rows}, or {} after a block. Groups no longer
+    in the lobby keep their existing rows."""
+    res = {gid: _store(con, gid, rows, now) for gid, rows in got["slates"]}
+    if got["error"] is not None:
+        raise got["error"]
+    return {} if got["blocked"] else res
+
+
+def fetch_week_slates(con, season: int, week: int) -> dict:
+    return save_week_slates(con, download_week_slates(season, week))
+
+
+def download_salaries(draft_group_id: Optional[int] = None) -> tuple:
+    """(draft_group_id, rows) of one explicit draft group (or the main slate); the week is taken from its first
+    game. rows is None for an empty CSV."""
     gid = draft_group_id or find_main_slate()
     text = _get_csv(gid)
     first = next(csv.DictReader(io.StringIO(text)), None)
     if not first:
         print(f"[dk] draft group {gid}: empty salary CSV, skipped")
-        return 0
+        return gid, None
     _, _, _, ko = parse_game_info(first["Game Info"], norm_team(first["TeamAbbrev"]))
     season, week = _nfl_week(ko)
-    return _store(con, gid, parse_csv(text, week, season))
+    return gid, parse_csv(text, week, season)
+
+
+def save_salaries(con, got: tuple, now: Optional[datetime] = None) -> int:
+    gid, rows = got
+    return 0 if rows is None else _store(con, gid, rows, now)
+
+
+def fetch_salaries(con, draft_group_id: Optional[int] = None) -> int:
+    return save_salaries(con, download_salaries(draft_group_id))
 
 
 def _parse_export(csv_text: str) -> list:

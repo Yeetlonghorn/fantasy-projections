@@ -266,7 +266,9 @@ def test_different_settings_change_the_numbers_and_compare_pairs_only_shared_pla
     _setup_before(nba)
     _, rer = _rows(client, "rerun")
     _, flat = _rows(client, "rates_before")
-    assert flat["S1"]["proj_dk"] != rer["S1"]["proj_dk"] and flat["S1"]["proj_minutes"] != rer["S1"]["proj_minutes"]
+    assert flat["S1"]["proj_dk"] != rer["S1"]["proj_dk"]
+    # minutes of a fill player: S1 is at the 48-minute limit in both
+    assert abs(flat["N2"]["proj_minutes"] - rer["N2"]["proj_minutes"]) > 0.001
     assert flat["B1"]["proj_dk"] != rer["B1"]["proj_dk"]
     # break the pairing by hand: N6 has no rates_before row, M2 is unresolved in that run
     _edit(nba, "DELETE FROM backtest_rows WHERE variant='rates_before' AND player_id='N6'")
@@ -284,7 +286,7 @@ def test_different_settings_change_the_numbers_and_compare_pairs_only_shared_pla
     c = _compare(client)
     v = {x["variant"]: x for x in c["variants"]}["rates_before"]
     assert [x["variant"] for x in c["variants"]] == ["points_only", "rates_before", "points_fit",
-                                                              "fill_fit", "fill_old", "ranges_before"]
+                                                              "fill_fit", "fill_old", "play_chance", "ranges_before"]
     assert v["label"].startswith("Rates as before Dec 11, 2026")
     assert v["settings_override"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]} and v["options"] == {}
     p = v["paired"]
@@ -315,7 +317,7 @@ def test_compare_is_unproven_with_one_day_and_has_no_band(client, nba):
 def test_variants_include_the_rates_before_adr_0016():
     from fp.model import nba_backtest
     assert list(nba_backtest.VARIANTS) == ["live", "rerun", "points_only", "rates_before", "points_fit", "fill_fit",
-                                           "fill_old", "ranges_before"]
+                                           "fill_old", "play_chance", "ranges_before"]
     assert nba_backtest.VARIANTS["rates_before"]["settings"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]}
 
 

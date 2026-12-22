@@ -399,7 +399,7 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
     """DK points per player for one game day (players with props plus the 240-minute fill players, #4/#6).
     Each row: fp_projections columns (mean = DK points of the minutes-first simulation (#8) INCLUDING the expected DD/TD bonus, bonus = that expected bonus, sd/p10/p50/p90 = simulated DK points spread and Floor/Median/Ceiling (all 0 for OUT rows), frozen_run_id = None live or the pre-tip run a tipped game's rows were copied from (freeze), market_share 0-1 (0 = fill player),
     minutes = projected minutes, implied_minutes (from props, None for fill players), recent_minutes,
-    combo_minutes (check), minutes_source 'props'|'props-thin'|'props-position'|'recent'|'fill'|'out' (status OUT: 0 minutes, mean 0, no stats, market_share None; his position's fill players take his minutes); recent_minutes of a prop player = this season only) plus status ('OUT'|'DOUBT'|'QUES'|'PROB'|'GTD'|'DTD'|None, as of the run), status_source ('rotowire'|'sleeper'|None), starter ('expected'|'confirmed'|None = RotoWire starter), props_pulled_at (when his props disappeared, None = still posted; a warning only), minutes_flag (ADR 0023: plain words on his minutes, parts joined by "; ": 'Spot starter: ...' and/or '... (flag above 1.5x)'; None = none; a warning only), tip_utc, injury_status (Sleeper's players.status, not the #7 status), one key per nba_db.STATS stat (mean or None = no number), sources
+    combo_minutes (check), minutes_source 'props'|'props-thin'|'props-position'|'recent'|'fill'|'out' (status OUT: 0 minutes, mean 0, no stats, market_share None; his position's fill players take his minutes); recent_minutes of a prop player = this season only) plus status ('OUT'|'DOUBT'|'QUES'|'PROB'|'GTD'|'DTD'|None, as of the run), status_source ('rotowire'|'sleeper'|None), starter ('expected'|'confirmed'|None = RotoWire starter), props_pulled_at (when his props disappeared, None = still posted; a warning only), minutes_flag (ADR 0023: plain words on his minutes, parts joined by "; ": 'Spot starter: ...' and/or '... (flag above 1.5x)'; None = none; a warning only), play_chance and minutes_if_plays (ADR 0032: a player without props: his chance 0-1 to enter the game if he is active, and his minutes if he does; minutes = the product; None = props, OUT, or a run before it), tip_utc, injury_status (Sleeper's players.status, not the #7 status), one key per nba_db.STATS stat (mean or None = no number), sources
     {stat: 'market'|'fill'} and n_books {stat: n}. unmatched = prop names not matched to a player:
     [{name, team, rows}], most rows first. teams = the run's team_minutes rows [{team, game_id, target_minutes,
     minutes_sum, market_minutes, fill_scale, points_scale, implied_points, flag, out_minutes (team-recent minutes of the team's OUT players)}] ([] when no run); fill_scale = fill minutes / the fill
@@ -984,13 +984,92 @@ def delete_locked_lineup(lineup_id: int):
         con.close()
 
 
+# --------------------------------------------------------------------------- Cash % (ADR 0029)
+class CashRequest(BaseModel):
+    """Cash % of built lineups in a double-up / 50-50 (fp.dfs.cash). lineups = lists of dk_player_id; run_id = the
+    projection run the page showed. entries, paid (places paid), fee and prize (per paid place) describe the contest."""
+    sport: str
+    draft_group_id: int
+    run_id: int
+    lineups: List[List[int]] = Field(..., min_length=1, max_length=150)
+    entries: int = Field(..., ge=2, le=1000000)
+    paid: int = Field(..., ge=1)
+    fee: float = Field(..., gt=0)
+    prize: float = Field(..., gt=0)
+
+
+@app.post("/api/cash")
+def cash_percent(req: CashRequest):
+    """{lineups [{cash 0-1, profit, ownership (total projected %), tagged [names], out [names]}], average, break_even, nights {bad, typical, good}
+    (how many of the lineups cash, 10th / 50th / 90th percentile), field {source 'saved'|'simulated', lineups},
+    missing [names without simulated numbers]}. 422 with a plain reason when it cannot be worked out
+    (after lock, a run without saved simulated numbers, an impossible contest). Saved before lock to be scored."""
+    from fp.dfs import cash
+    if req.sport not in ("nfl", "nba"):
+        raise HTTPException(422, "sport must be nfl or nba")
+    con = nba_db.connect() if req.sport == "nba" else _con()
+    try:
+        return cash.cash_percent(con, req.sport, req.draft_group_id, req.run_id, req.lineups,
+                                 req.model_dump(include={"entries", "paid", "fee", "prize"}))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        con.close()
+
+
+# --------------------------------------------------------------------------- projected ownership (ADR 0030)
+class OwnershipRequest(BaseModel):
+    sport: str
+    draft_group_id: int
+
+
+def _ownership_view(sport: str, gid: int) -> dict:
+    from fp.dfs import ownership, ownership_job
+    con = nba_db.connect() if sport == "nba" else _con()
+    try:
+        v = ownership.view(con, sport, gid)
+        jobs = ownership_job.pending(sport)
+        v["running"] = v["can_update"] and (gid in jobs or (None in jobs and gid in ownership.due(con, sport)))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        con.close()
+    v["problem"] = "The calculation failed." if ownership_job.failed(sport, gid) else None
+    return v
+
+
+@app.get("/api/ownership")
+def projected_ownership(sport: str, draft_group_id: int):
+    """Projected double-up ownership of one DK Classic slate: {own {dk_player_id: percent}, created_at, can_update
+    (newer projections than the numbers, or none yet), running, reason (why there can be none), problem (the last
+    calculation asked for failed)}. A player with no projection has no number."""
+    return _ownership_view(_sport(sport), draft_group_id)
+
+
+@app.post("/api/ownership")
+def calculate_ownership(req: OwnershipRequest):
+    """Calculate one slate's ownership in the background, whatever day it locks; same shape as the GET, which the
+    page asks until running is false. 422 = this slate can't have any."""
+    from fp.dfs import ownership_job
+    sport = _sport(req.sport)
+    v = _ownership_view(sport, req.draft_group_id)
+    if v["reason"]:
+        raise HTTPException(422, v["reason"])
+    if v["can_update"]:
+        ownership_job.start(sport, req.draft_group_id)
+        v = _ownership_view(sport, req.draft_group_id)
+    return v
+
+
 # --------------------------------------------------------------------------- data refresh
-def _refresh(odds_only: bool = True, sport: str = "nfl"):
+def _refresh(odds_only: bool = True, sport: str = "nfl", short: bool = False):
     import os
     from fp import pipeline
     from fp.dfs import ownership_job
     if sport == "nba":
-        if pipeline.run(sport="nba"):
+        if pipeline.run(sport="nba", short=short):
             ownership_job.start("nba")
         return
     season = int(os.environ["FP_SEASON"]) if os.environ.get("FP_SEASON") else None
@@ -1030,7 +1109,7 @@ def status(sport: str = "nfl"):
     try:
         sched = pipeline.refresh_schedule(sport)
     except Exception:  # a busy database must not turn the status line into "Server offline"
-        sched = {"refresh_minutes": pipeline.normal_refresh_minutes(), "next_refresh": None, "pre_tip": False}
+        sched = {"next_refresh": None}
     return {**st, "version": pipeline.VERSION, **sched}
 
 
@@ -1048,9 +1127,14 @@ def refresh(sport: str = "nfl"):
 def _schedule_tick(sport: str) -> bool:
     """Run this sport's refresh if its schedule says it is due (pipeline.refresh_schedule). True when one ran."""
     from fp import pipeline
-    if not pipeline.refresh_due(sport):
+    now = pipeline.utc_now()
+    if not pipeline.refresh_due(sport, now):
         return False
-    _refresh(sport=sport)
+    try:
+        _refresh(sport=sport, short=pipeline.short_refresh_due(sport, now))
+    except Exception:  # it may have failed before the pipeline started: wait for the next mark, not the next tick
+        pipeline.note_refresh_start(sport, now)
+        raise
     return True
 
 
@@ -1189,12 +1273,12 @@ def snapshot(request: Request, sport: str = "nfl"):
 @app.on_event("startup")
 def _auto_refresh():
     """One schedule thread per sport, so a long refresh of one sport never delays the other's (#10).
-    FP_REFRESH_MIN = the normal schedule for both sports (0 = auto-refresh off)."""
+    The times are in fp.pipeline ("refresh schedule"); FP_REFRESH_MIN=0 turns auto-refresh off."""
     import threading
     import time
     from fp import pipeline
     from fp.dfs import ownership_job
-    if pipeline.normal_refresh_minutes() <= 0:
+    if not pipeline.auto_refresh_on():
         return
 
     def loop(sport):

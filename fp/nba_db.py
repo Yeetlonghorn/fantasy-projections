@@ -20,7 +20,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from fp.db import OWNERSHIP_SCHEMA
+from fp.db import CASH_SCHEMA, OWNERSHIP_SCHEMA
 
 DB_PATH = Path(os.environ.get("FP_NBA_DB", Path(__file__).resolve().parent.parent / "data" / "nba.db"))
 
@@ -58,6 +58,12 @@ CREATE TABLE IF NOT EXISTS games (
     home_score   INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_games_day ON games(game_day);
+
+-- Last time ESPN's schedule for a game day was read successfully (a day without games leaves no games rows).
+CREATE TABLE IF NOT EXISTS schedule_checks (
+    game_day     TEXT PRIMARY KEY,          -- ET date
+    checked_at   TEXT NOT NULL
+);
 
 -- Projection output. One run = one execution of the projection engine for one game day.
 CREATE TABLE IF NOT EXISTS projection_runs (
@@ -349,7 +355,7 @@ def connect(path: Optional[Path] = None) -> sqlite3.Connection:
                 con = sqlite3.connect(p, timeout=30)
                 try:
                     con.execute("PRAGMA journal_mode=WAL")
-                    con.executescript(SCHEMA + OWNERSHIP_SCHEMA)
+                    con.executescript(SCHEMA + OWNERSHIP_SCHEMA + CASH_SCHEMA)
                     _migrate(con)
                 finally:
                     con.close()
@@ -372,7 +378,10 @@ _ADDED_COLUMNS: Dict[str, List[Tuple[str, str]]] = {
                        # #8: expected DD/TD bonus inside mean.
                        ("bonus", "REAL"),
                        # ADR 0023: flags on this player's minutes (spot starter, past 1.5x his baseline); NULL = none.
-                       ("minutes_flag", "TEXT")],
+                       ("minutes_flag", "TEXT"),
+                       # ADR 0032: a no-prop player's chance to enter the game (if he is active) and his minutes if he
+                       # does; minutes = the product. NULL: props, OUT, runs before it.
+                       ("play_chance", "REAL"), ("minutes_if_plays", "REAL")],
     "players": [("injury_status", "TEXT")],
     # #13: JSON of the NBA settings a run was built with, and code_version = fp.pipeline.VERSION (the API
     # version: it is not bumped by model-only changes, so it does not identify the projection code exactly).
@@ -496,11 +505,20 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "starter_minutes": 27.0,
     "fill_flag_factor": 1.5,
     # Fitted fill (ADR 0031, Owner decision 2026-12-21): the baseline minutes of players without props and how the
-    # fill is split, all fitted on 2023-24 to 2026-27 box scores by fp.model.nba_fill_fit (meaning of each number:
-    # fp.model.nba_fill). None, or a run's settings without this key: the rules above (starter_minutes, strict groups).
-    "fill_fit": {"memory_games": 2.11, "memory_decay": 1.85, "sim_all": 0.907, "sim_same": 0.442,
-                 "prior_games": 0.24, "prior_starter": 18.1, "prior_bench": 5.23, "traded_share": 0.239,
-                 "power": 0.804, "group_weight": 0.194, "injured": [-4.08, 0.245]},
+    # fill is split, all fitted on 2023-24 to 2026-27 box scores by fp.model.nba_fill_fit (refitted 2026-12-22 with
+    # the predicted game's own result taken out of the inputs; meaning of each number: fp.model.nba_fill). None, or a
+    # run's settings without this key: the rules above (starter_minutes, strict groups).
+    "fill_fit": {"memory_games": 2.53, "memory_decay": 2.02, "sim_all": 1.02, "sim_same": 0.437,
+                 "prior_games": 0.208, "prior_starter": 17.8, "prior_bench": 5.91, "traded_share": 0.223,
+                 "power": 0.872, "group_weight": 0.193, "injured": [-4.08, 0.245]},
+    # Chance to play x minutes if he plays (ADR 0032, Owner decision 2026-12-21), for players without props; needs
+    # fill_fit and is fitted on top of its numbers by fp.model.nba_play_chance_fit (meaning of each number:
+    # fp.model.nba_play_chance). None, or a run's settings without this key: fill_fit alone.
+    "play_chance": {"chance": [-1.881, 0.7042, 0.315, 3.43],
+                    "minutes": {"memory_games": 1.8, "memory_decay": 2.17, "sim_all": 0.284, "sim_same": 0.182,
+                                "prior_games": 3.32, "prior_starter": 13.3, "prior_bench": 8.34,
+                                "traded_share": 0.00569, "power": 0.827, "group_weight": 0.036, "chance_power": 1.86},
+                    "spread": [30.7, -0.06031, 0.04363]},
     # Player ranges (ADR 0029). A run's settings without this key (runs before 2026-12-21) keep the old fixed ranges.
     "ranges": DEFAULT_RANGES,
 }

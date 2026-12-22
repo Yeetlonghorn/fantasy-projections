@@ -18,6 +18,7 @@ except ImportError:  # pragma: no cover
     ZoneInfo = None  # type: ignore
 
 from fp import nba_db
+from fp.ingest.sites import ONE_REQUEST
 from fp.names import search_name
 from fp.nba_teams import norm_team
 
@@ -27,6 +28,11 @@ RAW = Path(__file__).resolve().parents[2] / "data" / "raw"
 _STATE = {"pre": "scheduled", "in": "in_progress", "post": "final"}
 _NAME = {"STATUS_POSTPONED": "postponed", "STATUS_CANCELED": "canceled", "STATUS_SUSPENDED": "suspended"}
 _SETTLED = ("final", "postponed", "canceled")
+FAR_DAYS_EVERY_H = 20  # schedule days after tomorrow are requested at most once a day
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _parse_tip(s):
@@ -51,7 +57,8 @@ def http_get(url: str, params: Optional[dict] = None):
     """GET with the project's timeout/User-Agent; retries 429/5xx/timeouts twice (5s, 30s); 403 raises Blocked."""
     for attempt in range(len(_BACKOFF) + 1):
         try:
-            r = requests.get(url, params=params, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+            with ONE_REQUEST["espn"]:
+                r = requests.get(url, params=params, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
             code = getattr(r, "status_code", 200)
             if code == 403:
                 raise Blocked("HTTP 403 from {} (blocked: stopping, see ADR 0006)".format(url))
@@ -103,11 +110,25 @@ def fetch_day(con, game_day: str) -> int:
     r = http_get(URL, {"dates": ymd})
     RAW.mkdir(parents=True, exist_ok=True)
     (RAW / "nba_espn_scoreboard_{}.json".format(ymd)).write_bytes(r.content)
-    return store_games(con, game_day, parse_scoreboard(r.json()))
+    data = r.json()
+    n = store_games(con, game_day, parse_scoreboard(data))
+    if isinstance(data.get("events"), list):  # an answer without the list is not a check: ask again next refresh
+        with con:
+            con.execute("INSERT OR REPLACE INTO schedule_checks(game_day, checked_at) VALUES(?,?)",
+                        (game_day, _utcnow().isoformat(timespec="seconds")))
+    return n
 
 
 def fetch_schedule(con, center: str, back: int = 2, ahead: int = 6) -> int:
+    """Fetch the days around `center` (the requested game day) plus older unsettled ones. `center` is always
+    requested. Of the others, past days are skipped once settled, and days after tomorrow (real ET date) are
+    skipped when their last successful check is under FAR_DAYS_EVERY_H hours old."""
     c = date.fromisoformat(center)
+    now = _utcnow()
+    today = now.astimezone(ZoneInfo("America/New_York")).date()
+    tomorrow = (today + timedelta(days=1)).isoformat()
+    fresh = {x[0] for x in con.execute("SELECT game_day, checked_at FROM schedule_checks WHERE game_day > ?", (tomorrow,))
+             if now - datetime.fromisoformat(x[1]) < timedelta(hours=FAR_DAYS_EVERY_H)}
     total, first = 0, True
     start = (c - timedelta(days=back)).isoformat()
     marks = ",".join("?" * len(_SETTLED))
@@ -117,7 +138,9 @@ def fetch_schedule(con, center: str, back: int = 2, ahead: int = 6) -> int:
         (start, (c - timedelta(days=30)).isoformat()) + _SETTLED)]
     days = stale + [(c + timedelta(days=i)).isoformat() for i in range(-back, ahead + 1)]
     for day in days:
-        if day < center:
+        if day != center and day in fresh:
+            continue
+        if day != center and day < today.isoformat():
             sts = [x[0] for x in con.execute("SELECT status FROM games WHERE game_day=?", (day,))]
             if sts and all(s in _SETTLED for s in sts):
                 continue

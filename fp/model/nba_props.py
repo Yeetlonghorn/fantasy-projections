@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import math
 import sqlite3
+from functools import lru_cache
 from typing import Dict, Optional, Tuple
 
-from scipy import optimize, stats
+from scipy import optimize
 
 from fp import nba_markets
 from fp.model import props
@@ -24,21 +25,18 @@ NB_SIZE: Dict[str, float] = {"pts": 20.0, "reb": 25.0, "ast": 20.0, "fg3m": 40.0
 POISSON = {"stl", "blk", "tov", "stl_blk"}
 
 
-def _dist(market: str, mean: float):
-    if market in POISSON:
-        return stats.poisson(mean)
-    r = NB_SIZE[market]
-    return stats.nbinom(r, r / (r + mean))
-
-
 def prob_over_under(market: str, mean: float, line: float) -> Tuple[float, float]:
     """(P(X > line), P(X < line)) under the market's distribution with the given mean."""
-    d = _dist(market, max(mean, 1e-9))
-    return float(d.sf(math.floor(line))), float(d.cdf(math.ceil(line) - 1))
+    mean = max(mean, 1e-9)
+    if market in POISSON:
+        return props.poisson_over_under(mean, line)
+    return props.nbinom_over_under(NB_SIZE[market], mean, line)
 
 
+@lru_cache(maxsize=props.SOLVED_PRICES_KEPT)
 def solve_mean(market: str, line: Optional[float], p_over: Optional[float]) -> Optional[float]:
-    """Mean such that the (push-excluded) P(over) equals p_over."""
+    """Mean such that the (push-excluded) P(over) equals p_over. Kept in memory like fp.model.props.solve_mean,
+    separately: the two sports share market names but not ranges."""
     if line is None or p_over is None or line < 0 or market not in nba_markets.MARKETS:
         return None
     p = min(max(p_over, 0.02), 0.98)

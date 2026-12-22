@@ -34,8 +34,10 @@ from __future__ import annotations
 import math
 import sqlite3
 from collections import defaultdict
+from functools import lru_cache
 
-from scipy import optimize, stats
+import numpy as np
+from scipy import optimize, special
 
 from fp.markets import MARKETS
 from fp.model.devig import novig_over
@@ -46,6 +48,7 @@ NB_SIZE = {"rec": 12.0, "rush_att": 20.0, "pass_att": 60.0, "pass_cmp": 100.0, "
 KICK_PTS_FG_SHARE = 0.68   # share of kicking points from FGs (league ~1.65 FG made, ~2.35 XP made)
 IDP_EXTRA_MARKETS = ("tackles_solo", "tackle_assists", "def_sacks")
 BOOK_WEIGHTS = {"pinnacle": 3.0, "circa": 3.0, "circasports": 3.0, "bookmaker": 2.0, "betcris": 2.0, "betonline": 1.5}
+SOLVED_PRICES_KEPT = 50_000   # per sport; a full NFL week or NBA day is about 6,000 different prices
 
 
 def yards_cv(market: str, line: float | None = None) -> float:
@@ -59,18 +62,34 @@ def yards_cv(market: str, line: float | None = None) -> float:
     return {"pass_yds": 0.28, "pass_rush_yds": 0.27, "rush_rec_yds": 0.45}.get(market, 0.5)
 
 
-def is_count(market: str) -> bool:
-    return market in POISSON or market in NB_SIZE or market == "kicking_pts"
+# The solver calls these thousands of times per refresh, so they use scipy.special directly: building a
+# scipy.stats distribution object on every step was most of the projection time. Same numbers.
+def poisson_over_under(mean: float, line: float) -> tuple[float, float]:
+    """(P(X > line), P(X < line)) for a Poisson count."""
+    k_over, k_under = math.floor(line), math.ceil(line) - 1
+    return (float(special.pdtrc(k_over, mean)) if k_over >= 0 else 1.0,
+            float(special.pdtr(k_under, mean)) if k_under >= 0 else 0.0)
+
+
+def nbinom_over_under(size: float, mean: float, line: float) -> tuple[float, float]:
+    """(P(X > line), P(X < line)) for a negative binomial count (variance mean + mean^2 / size)."""
+    k_over, k_under = math.floor(line), math.ceil(line) - 1
+    # P(X > k) = 1 - I_p(size, k+1) = I_(1-p)(k+1, size): exact in the tail and works on every scipy
+    return (float(special.betainc(k_over + 1, size, mean / (size + mean))) if k_over >= 0 else 1.0,
+            float(special.betainc(size, k_under + 1, size / (size + mean))) if k_under >= 0 else 0.0)
+
+
+def _poisson_pmf(mean: float, k):
+    return np.exp(special.xlogy(k, mean) - special.gammaln(k + 1) - mean)
 
 
 def kicking_pts_pmf(mean: float, fg_share: float = KICK_PTS_FG_SHARE, nmax: int | None = None):
     """pmf of 3*Poisson(fg) + Poisson(xp) with 3*fg + xp = mean (array indexed by points)."""
-    import numpy as np
     fg = max(mean, 1e-9) * fg_share / 3.0
     xp = max(mean, 1e-9) * (1.0 - fg_share)
     nmax = nmax or int(3 * (fg + 8 * math.sqrt(fg) + 6) + xp + 8 * math.sqrt(xp) + 6)
-    pf = stats.poisson(fg).pmf(np.arange(nmax // 3 + 1))
-    px = stats.poisson(xp).pmf(np.arange(nmax + 1))
+    pf = _poisson_pmf(fg, np.arange(nmax // 3 + 1))
+    px = _poisson_pmf(xp, np.arange(nmax + 1))
     out = np.zeros(nmax + 1)
     for f, w in enumerate(pf):
         out[3 * f:] += w * px[: nmax + 1 - 3 * f]
@@ -85,23 +104,20 @@ def prob_over_under(market: str, mean: float, line: float) -> tuple[float, float
         under = float(pmf[: max(math.ceil(line), 0)].sum())
         over = float(pmf[math.floor(line) + 1:].sum())
         return over, under
-    if is_count(market):
-        if market in POISSON:
-            d = stats.poisson(mean)
-        else:
-            r = NB_SIZE[market]
-            d = stats.nbinom(r, r / (r + mean))
-        over = float(d.sf(math.floor(line)))           # P(X >= floor(line)+1)
-        under = float(d.cdf(math.ceil(line) - 1))       # P(X <= ceil(line)-1)
-        return over, under
+    if market in POISSON:
+        return poisson_over_under(mean, line)
+    if market in NB_SIZE:
+        return nbinom_over_under(NB_SIZE[market], mean, line)
     cv = yards_cv(market, line)
     k = 1.0 / cv ** 2
-    over = float(stats.gamma.sf(line, k, scale=mean / k))
+    over = float(special.gammaincc(k, max(line, 0.0) * k / mean))
     return over, 1.0 - over
 
 
+@lru_cache(maxsize=SOLVED_PRICES_KEPT)
 def solve_mean(market: str, line: float, p_over: float) -> float | None:
-    """Mean such that the (push-excluded) P(over) equals p_over."""
+    """Mean such that the (push-excluded) P(over) equals p_over. Depends on nothing but its arguments, so solved
+    prices are kept in memory and the next refresh solves only the ones that moved."""
     if line is None or p_over is None or line < 0:
         return None
     p = min(max(p_over, 0.02), 0.98)

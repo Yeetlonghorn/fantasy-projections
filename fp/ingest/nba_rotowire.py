@@ -22,6 +22,7 @@ from typing import Dict, List, Optional, Set
 import requests
 
 from fp import nba_db
+from fp.ingest.sites import ONE_REQUEST
 from fp.names import search_name
 from fp.nba_teams import norm_team
 
@@ -58,7 +59,8 @@ def _price(v):
 # ---- network / files -------------------------------------------------------------------------
 
 def _get(url: str) -> str:
-    r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    with ONE_REQUEST["rotowire"]:
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
     code = getattr(r, "status_code", 200)
     if code in (403, 429):
         raise RuntimeError(
@@ -391,15 +393,25 @@ def _game_day(rows: List[dict], asked: str) -> str:
     return asked
 
 
-def fetch(con, game_day: Optional[str] = None, now: Optional[datetime] = None) -> dict:
-    asked = game_day or (nba_db.default_game_day(con) or datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+def download(asked: str) -> tuple:
+    """(props page, games rows, slate day); asked = the day to use when the games carry no date."""
     games_text = _get(GAMES_URL)
     rows = json.loads(games_text)
     day = _game_day(rows, asked)  # slate date: names the raw files only
     props_html = _get(PROPS_URL)
     _save_raw("games_%s.json.gz" % day, games_text)
     _save_raw("props_%s.html.gz" % day, props_html)
+    return props_html, rows, day
+
+
+def save(con, got: tuple, game_day: Optional[str] = None, now: Optional[datetime] = None) -> dict:
+    props_html, rows, day = got
     return _ingest(con, props_html, rows, game_day or day, now)
+
+
+def fetch(con, game_day: Optional[str] = None, now: Optional[datetime] = None) -> dict:
+    asked = game_day or (nba_db.default_game_day(con) or datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    return save(con, download(asked), game_day, now)
 
 
 def import_files(con, props_path, games_path, now: Optional[datetime] = None) -> dict:

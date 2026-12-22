@@ -7,6 +7,7 @@ from pathlib import Path
 import requests
 
 from fp.db import connect
+from fp.ingest.sites import ONE_REQUEST
 from fp.names import search_name
 from fp.teams import norm_team
 
@@ -40,7 +41,8 @@ def map_position(p: dict) -> str | None:
 
 
 def _get(url: str, name: str):
-    r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    with ONE_REQUEST["sleeper"]:
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
     r.raise_for_status()
     RAW.mkdir(parents=True, exist_ok=True)
     (RAW / name).write_bytes(r.content)
@@ -87,8 +89,12 @@ def load_players(con, data: dict) -> int:
     return len(rows)
 
 
+def download_players() -> dict:
+    return _get(URL, "sleeper_players.json")
+
+
 def fetch_players(con) -> int:
-    return load_players(con, _get(URL, "sleeper_players.json"))
+    return load_players(con, download_players())
 
 
 if __name__ == "__main__":

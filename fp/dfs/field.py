@@ -13,9 +13,9 @@ from collections import defaultdict
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
-from scipy.optimize import linprog
 
 from fp.optimizer import dk, nba
+from fp.solver import linprog
 
 CAP = dk.CAP     # the same $50,000 for both sports
 SLOTS = {"nfl": tuple(dk.SLOTS), "nba": tuple(nba.SLOTS)}

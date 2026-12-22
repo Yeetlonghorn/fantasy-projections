@@ -104,7 +104,8 @@ class Walk:
 
 
 class NflRanges:
-    """Factors and yards per touch of every player for one week, from player_week_stats before it."""
+    """Factors and yards per touch of every player for one week, from player_week_stats before it. Kept between runs
+    (fp.model.reuse): built once, never changed after."""
 
     def __init__(self, con, season: int, week: int, gsis_map: Dict[str, str], cfg: Optional[Dict[str, Any]] = None):
         self.cfg = params() if cfg is None else cfg
@@ -172,6 +173,9 @@ class NflRanges:
         return self._per_touch[grp].get(pid) or self._prior(grp, self._position.get(pid, position))
 
 
+solved_prices = ranges.SolvedPrices(props.SOLVED_PRICES_KEPT)      # shared by every run of this process
+
+
 def resolve_market(market: Dict[tuple, dict], player_ranges: NflRanges, positions: Dict[str, Optional[str]]) -> Dict[tuple, dict]:
     """The prop consensus {(player_id, market): {...}} with every volume and yards price solved again under the
     player's range: counts first, because a yards price needs the count it is built from (his own count prop's mean
@@ -192,25 +196,31 @@ def resolve_market(market: Dict[tuple, dict], player_ranges: NflRanges, position
             continue
         quotes = np.array([market[(pid, mkt)]["quotes"][book] for pid, book in keys], dtype=float)
         volume = [drawn[pid][grp]["volume"] for pid, _b in keys]
-        if volume[0] is None:
-            def size(mean):
-                return np.full(np.shape(mean), OLD_SIZE[grp])
-        else:
+        # inputs: per quote, everything its answer depends on besides the market (the key it is kept under)
+        inputs = [quotes[:, 0].tolist(), quotes[:, 1].tolist(), volume]
+        if volume[0] is not None:
             factor, phi, tau = np.array([v[0] for v in volume]), volume[0][1], volume[0][2]
             # completions are a share of attempts, so they keep the size of their attempts
             touch = TOUCH_STAT[grp] if is_yards else mkt
             share = np.array([_completion_rate(out, pid) if (grp, touch) == ("pass", "pass_cmp") else 1.0
                               for pid, _b in keys])
-
-            def size(mean):
-                return ranges.nb_size(mean / share, factor, phi, tau)
+            inputs.append(share.tolist())
         if is_yards:
             shape = np.array([drawn[pid][grp]["shape"] or OLD_SHAPE[grp] for pid, _b in keys])
             touches = np.array([(out.get((pid, TOUCH_STAT[grp])) or {}).get("mean") or np.nan for pid, _b in keys])
             per = np.array([player_ranges.yards_per_touch(grp, pid, positions.get(pid)) for pid, _b in keys])
-            means = solve_yards(quotes[:, 0], quotes[:, 1], size, shape, touches, per)
-        else:
-            means = solve_count(quotes[:, 0], quotes[:, 1], size)
+            inputs += [shape.tolist(), [t if t == t else None for t in touches.tolist()], per.tolist()]
+
+        def solve(rows):
+            def size(mean):
+                if volume[0] is None:
+                    return np.full(np.shape(mean), OLD_SIZE[grp])
+                return ranges.nb_size(mean / share[rows], factor[rows], phi, tau)
+            line, p_over = quotes[rows, 0], quotes[rows, 1]
+            if is_yards:
+                return solve_yards(line, p_over, size, shape[rows], touches[rows], per[rows])
+            return solve_count(line, p_over, size)
+        means = solved_prices.means([(mkt,) + row for row in zip(*inputs)], solve)
         books: Dict[str, Dict[str, float]] = defaultdict(dict)
         for (pid, book), m in zip(keys, means):
             books[pid][book] = float(m)

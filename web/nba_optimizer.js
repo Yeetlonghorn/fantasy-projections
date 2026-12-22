@@ -12,7 +12,7 @@ const rp=p=>Array.isArray(p.roster_positions)?p.roster_positions:String(p.roster
 const nbaSlots=p=>NSLOTS.filter(s=>rp(p).includes(s));
 const p1=p=>String(p.position||"").split("/")[0];
 const f1=v=>v==null?"–":Number(v).toFixed(1);
-const col={name:p=>p.name,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val,p90:p=>p.p90==null?-1:p.p90};
+const col={name:p=>p.name,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val,p90:p=>p.p90==null?-1:p.p90,own:p=>OWN.val(p)};
 const posBadge=pos=>`<span class="pos ${esc(String(pos||"").split("/")[0])}">${esc(pos)}</span>`;
 const notice=t=>{const n=$("nnotice");n.textContent=t||"";n.hidden=!t};
 const errText=async r=>{try{const j=await r.json(),d=j.detail;
@@ -69,7 +69,7 @@ const startChip=p=>{if(LTpool!==S.pool){LTpool=S.pool;LT=new Set(S.pool.filter(x
   return p.starter?`<span class="st${p.starter==="confirmed"?" on":""}" title="${p.starter==="confirmed"?"Confirmed starter":"Expected starter"} (RotoWire lineups)">S</span>`
     :p.status!=="OUT"&&lt.has(p.team)?`<span class="st no" title="Not in the starting five (RotoWire lineups)">S</span>`:""};
 function render(){
-  const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"],["p90","Ceiling"]];
+  const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"],["p90","Ceiling"],["own","Own %"]];
   $("nthead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}" class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th></tr>';
   document.querySelectorAll("#nthead th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;
     if(S.sort===k)S.dir*=-1;else{S.sort=k;S.dir=k==="name"||k==="team"?1:-1}render()});
@@ -82,7 +82,7 @@ function render(){
     const st=injChip(p),sc=startChip(p);
     const fz=p.frozen?`<span class="tipd" title="Tipped off: projection frozen, numbers will not change">🔒</span>`:"";
     return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game tips before the swap time: left out unless locked"':M?' title="Low market share: left out by the setting unless locked"':""}><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}${sc}${lowMkt(p)}</td>
-    <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${f1(p.p90)}</td>
+    <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${f1(p.p90)}</td><td>${OWN.text(p)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
     <td class="nw"><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button>${L?slotSel(id,nbaSlots(p),S.slot[id]):""}</td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
   $("npinfo").textContent=`(${rows.length}/${S.pool.length})`;
@@ -121,22 +121,24 @@ $("ncsv").onclick=()=>{ // built from the lineups on screen, so the file always 
   const txt="PG,SG,SF,PF,C,G,F,UTIL\n"+S.lus.map(lu=>lu.players.map(p=>p.dk_player_id).join(",")).join("\n")+"\n";
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv"}));a.download=`dk_nba_lineups_${S.lusDg}.csv`;a.click();
 };
+const OWN=ownershipBox({el:$("nownbar"),sport:"nba",dg:()=>S.run?S.dg:null,redraw:()=>{render();if(S.lus.length)cards()}});
+const CASH=cashBox({el:$("ncash"),sport:"nba",state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),owned:i=>OWN.total(S.lus[i],CASH.own(i)),redraw:()=>cards()});
 function show(j){
   $("nexpo").innerHTML=j.exposure.map(e=>`<tr><td class="l">${posBadge(e.position)} ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
   S.lus=j.lineups;
-  cards();
+  cards();CASH.run();
 }
 function cards(){
-  $("ncards").innerHTML=S.lus.map((lu,i)=>`<div class="card"><div class="h"><span style="flex:none">#${i+1} ${LL.btn(i)}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()}</span></div><table>`+
+  $("ncards").innerHTML=CASH.order(S.lus.length).map(i=>[S.lus[i],i]).map(([lu,i])=>`<div class="card"><div class="h"><span style="flex:none">#${i+1} ${LL.btn(i)}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()}</span></div>${CASH.line(i)}${OWN.line(lu,CASH.own(i))}<table>`+
     lu.players.map(p=>`<tr><td class="mut">${esc(p.slot)}</td><td class="l" title="${esc(p.name)}"><div class="nm"><span class="n">${esc(p.name)}</span>${injChip(p)}${startChip(p)}${lowMkt(p)}</div></td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>").join("");
   LL.marks();
 }
-function clearResults(){S.lus=[];$("ncards").innerHTML="";$("nexpo").innerHTML="";$("ncsv").disabled=true;$("nstatus").textContent=""}
+function clearResults(){S.lus=[];CASH.clear();$("ncards").innerHTML="";$("nexpo").innerHTML="";$("ncsv").disabled=true;$("nstatus").textContent=""}
 
 // ---- loading
 async function loadPool(){
   clearResults();$("nerr").textContent="";
-  S.pool=[];S.left=[];S.run=null;S.tips=[];S.swap=null;
+  S.pool=[];S.left=[];S.run=null;S.tips=[];S.swap=null;OWN.load();
   if(!S.dg){render();leftUi();LL.load();return}
   const dg=S.dg,gd=S.gd;
   const r=await fetch(`/api/nba/pool?game_day=${encodeURIComponent(gd)}&draft_group_id=${dg}`);
@@ -145,7 +147,7 @@ async function loadPool(){
   const j=await r.json();
   S.run=j.run_id;S.pool=j.rows||[];S.left=j.left_out||[];S.tips=j.tips||[];S.swap=defSwap();
   notice([S.slate&&S.slate.locked?"This slate has started: DraftKings no longer takes new lineups for it. Lineups built here are for reference only.":"",S.blocked||""].filter(Boolean).join(" "));
-  restoreOpt();leftUi();render();LL.load();
+  restoreOpt();leftUi();render();LL.load();OWN.load();
 }
 const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
 let SLATES=[];
