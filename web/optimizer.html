@@ -16,6 +16,7 @@
   <div class="bar"><div class="pills" id="pills"></div><input id="q" placeholder="Search" size="16">
    <button id="clear">Clear locks / excludes</button></div>
   <div class="bar"><label class="mut" title="Late swap: players in games that kick off before this time are left out unless you lock them. Lock the ones already in your lineup.">Swap time <select id="swaptime"></select></label></div>
+  <div class="ownbar" id="ownbar"></div>
   <div class="mut" id="swapinfo" style="margin:4px 0" hidden></div>
   <div class="scroll"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
  </div>
@@ -46,6 +47,7 @@
   <div class="bar"><div class="pills" id="npills"></div><input id="nq" placeholder="Search" size="16">
    <button id="nclear">Clear locks / excludes</button></div>
   <div class="bar"><label class="mut" title="Late swap: players in games that tip before this time are left out unless you lock them. Lock the ones already in your lineup.">Swap time <select id="nswaptime"></select></label></div>
+  <div class="ownbar" id="nownbar"></div>
   <div class="mut" id="nswapinfo" style="margin:4px 0" hidden></div>
   <div class="mut" id="nleft" style="margin:4px 0" hidden></div>
   <div class="scroll"><table><thead id="nthead"></thead><tbody id="ntbody"></tbody></table></div>
@@ -70,5 +72,5 @@
 </div>
 <div class="panel cashp" id="ncash"></div>
 <div class="cards" id="ncards"></div></main>
-<script src="sport.js"></script><script src="locked_lineups.js"></script><script src="cash.js"></script><script src="optimizer.js"></script><script src="nba_optimizer.js"></script><script src="refresh.js"></script><script src="align.js"></script>
+<script src="sport.js"></script><script src="locked_lineups.js"></script><script src="cash.js"></script><script src="ownership.js"></script><script src="optimizer.js"></script><script src="nba_optimizer.js"></script><script src="refresh.js"></script><script src="align.js"></script>
 </body></html>

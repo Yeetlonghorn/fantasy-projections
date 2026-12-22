@@ -1019,6 +1019,50 @@ def cash_percent(req: CashRequest):
         con.close()
 
 
+# --------------------------------------------------------------------------- projected ownership (ADR 0030)
+class OwnershipRequest(BaseModel):
+    sport: str
+    draft_group_id: int
+
+
+def _ownership_view(sport: str, gid: int) -> dict:
+    from fp.dfs import ownership, ownership_job
+    con = nba_db.connect() if sport == "nba" else _con()
+    try:
+        v = ownership.view(con, sport, gid)
+        jobs = ownership_job.pending(sport)
+        v["running"] = v["can_update"] and (gid in jobs or (None in jobs and gid in ownership.due(con, sport)))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        con.close()
+    v["problem"] = "The calculation failed." if ownership_job.failed(sport, gid) else None
+    return v
+
+
+@app.get("/api/ownership")
+def projected_ownership(sport: str, draft_group_id: int):
+    """Projected double-up ownership of one DK Classic slate: {own {dk_player_id: percent}, created_at, can_update
+    (newer projections than the numbers, or none yet), running, reason (why there can be none), problem (the last
+    calculation asked for failed)}. A player with no projection has no number."""
+    return _ownership_view(_sport(sport), draft_group_id)
+
+
+@app.post("/api/ownership")
+def calculate_ownership(req: OwnershipRequest):
+    """Calculate one slate's ownership in the background, whatever day it locks; same shape as the GET, which the
+    page asks until running is false. 422 = this slate can't have any."""
+    from fp.dfs import ownership_job
+    sport = _sport(req.sport)
+    v = _ownership_view(sport, req.draft_group_id)
+    if v["reason"]:
+        raise HTTPException(422, v["reason"])
+    if v["can_update"]:
+        ownership_job.start(sport, req.draft_group_id)
+        v = _ownership_view(sport, req.draft_group_id)
+    return v
+
+
 # --------------------------------------------------------------------------- data refresh
 def _refresh(odds_only: bool = True, sport: str = "nfl"):
     import os
