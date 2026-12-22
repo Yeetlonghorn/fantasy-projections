@@ -308,7 +308,8 @@ CREATE TABLE IF NOT EXISTS ownership_lineups (
 
 
 # Cash % (ADR 0029), the same two tables in both databases. dk_quantiles: every player's simulated DK points "if he
-# plays" per projection run (fp.model.simulate.quantile_grid; written by the projection runs, read by fp.dfs.cash).
+# is active" per projection run (an injury tag is left out; an NBA player without props keeps the 0 of the games he
+# never enters, ADR 0032) (fp.model.simulate.quantile_grid; written by the projection runs, read by fp.dfs.cash).
 # cash_predictions: every Cash % shown before lock, kept so it can be scored once the contest's results are uploaded.
 CASH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS dk_quantiles (

@@ -87,7 +87,7 @@ async function initNba(){
   const dk=$("nbadk"),ss=$("nbaslate"),LSK=d=>"fp.nbaSlate."+d;
   const errT=async r=>{try{const j=await r.json();return j.detail||r.status}catch(e){return r.status}};
   const STATS=["pts","reb","ast","fg3m","stl","blk","tov"];
-  const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["status","Status","l"],["minutes","Minutes","r"],["pts","PTS","r"],["reb","REB","r"],["ast","AST","r"],["fg3m","3PM","r"],["stl","STL","r"],["blk","BLK","r"],["tov","TOV","r"],["mean","DK points","r"],["p10","Floor","r"],["p50","Median","r"],["p90","Ceiling","r"],["salary","Salary","r"],["value","Value","r"],["market_share","Market","r"]];
+  const COLS=[["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["tip_utc","Tip","l"],["status","Status","l"],["minutes","Minutes","r"],["play_chance","Play %","r"],["minutes_if_plays","If plays","r"],["pts","PTS","r"],["reb","REB","r"],["ast","AST","r"],["fg3m","3PM","r"],["stl","STL","r"],["blk","BLK","r"],["tov","TOV","r"],["mean","DK points","r"],["p10","Floor","r"],["p50","Median","r"],["p90","Ceiling","r"],["salary","Salary","r"],["value","Value","r"],["market_share","Market","r"]];
   const STL={OUT:"OUT",DOUBT:"Doubtful",QUES:"Questionable",PROB:"Probable"};
   const isOut=r=>r.minutes_source==="out"||r.status==="OUT";
   // red S: the team's RotoWire lineup is posted (some teammate has a starter tag) and this player is not in it; not shown for OUT
@@ -108,7 +108,7 @@ async function initNba(){
   const minFlags=r=>!r.minutes_flag||isOut(r)?[]:r.minutes_flag.split("; ").map(t=>/^Spot starter/.test(t)?r.name+": "+t:"Minutes check: "+r.name+" at "+t);
   const f1=v=>v==null?"–":Number(v).toFixed(1);
   const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
-  const PTIP={p10:"10th percentile of simulated DK points (a bad night). For a player tagged Questionable, GTD, DTD or Probable, Floor, Median and Ceiling include his chance of sitting; DK points do not",p50:"50th percentile (a typical night)",p90:"90th percentile (a great night)"};
+  const PTIP={p10:"10th percentile of simulated DK points (a bad night). For a player tagged Questionable, GTD, DTD or Probable, Floor, Median and Ceiling include his chance of sitting; DK points do not. For a player without props they also include the chance he never enters the game (Play %), so under 50% his Median is 0",p50:"50th percentile (a typical night)",p90:"90th percentile (a great night)"};
   const dkTip=r=>DKT+(r.bonus>0.05?" · includes +"+r.bonus.toFixed(1)+" expected DD/TD bonus":"");
   const DKT="DraftKings Classic points: average of 5,000 simulated games (minutes first, then stats), including the expected double-double/triple-double bonus";
   const drawPl=()=>{
@@ -119,7 +119,9 @@ async function initNba(){
       if(nul(x)||nul(y)){if(nul(x)&&nul(y)){if(k==="mean"){const mx=a[0].minutes,my=b[0].minutes;if(!nul(mx)&&!nul(my)&&mx!==my)return my-mx;if(nul(mx)!==nul(my))return nul(mx)?1:-1}return a[1]-b[1]}return nul(x)?1:-1}
       return (typeof x==="number"?x-y:String(x).localeCompare(String(y)))*pdir||a[1]-b[1]}).map(a=>a[0]);
     if(!pl.length){$("nbaptable").innerHTML="";return}
-    const tipMin="Projected minutes. Players with props: the minutes their props imply. Others: the minutes the prop players leave of 240 (plus expected overtime), split by what each usually plays with the same teammates available: recent games and games with the same players out count most, position a little. Hover a cell for details. OUT players get 0.";
+    const tipMin="Projected minutes. Players with props: the minutes their props imply. Others: the minutes the prop players leave of 240 (plus expected overtime), split by what each usually plays with the same teammates available: recent games and games with the same players out count most, position a little. Without props, Minutes = chance to play × minutes if he plays. Hover a cell for details. OUT players get 0.";
+    const tipChance="Chance that a player without props enters the game at all, if he is active. Players with props show –.",tipIf="Minutes of a player without props if he enters the game. Players with props show –: their Minutes already are that.";
+    const chanceTip=r=>r.play_chance==null?"":`${Math.round(r.play_chance*100)}% chance to enter the game × ${f1(r.minutes_if_plays)} min if he does = ${f1(r.minutes)} projected minutes`+(r.status?" · his "+(STL[r.status]||r.status)+" tag is not in this chance; Floor, Median and Ceiling include both":"");
     const minTip=r=>{const s=r.minutes_source;
       if(isOut(r))return "OUT: 0 minutes; his teammates without props share them";
       if(!s)return r.minutes==null?"No games played yet":"Average of the last "+r.minutes_games+" games played";
@@ -127,7 +129,7 @@ async function initNba(){
       if(s==="props"||s==="props-position"||s==="props-thin")return `Projected ${X} min: implied by props ${f1(r.implied_minutes)} min`+(r.combo_minutes==null?"":` (combos: ${f1(r.combo_minutes)} min)`)+(r.recent_minutes==null?"":` · recent minutes ${R} (not blended in)`)+(s==="props-position"?" · implied from position-average rates (no box-score history): rough":"")+(s==="props-thin"?" · few box-score minutes behind the rates, so they lean on the position average: rough":"");
       if(s==="recent")return `Projected ${X} min: recent minutes (props did not imply minutes)`;
       const t=tm[r.team]||{};
-      return `No props: recent minutes ${R} (games he played of the team's last 10, divided by at least 5). Gets a share of the ${f1(t.target_minutes!=null&&t.market_minutes!=null?Math.max(0,t.target_minutes-t.market_minutes):null)} minutes the prop players leave, by what he usually plays with today's players available`+(t.out_minutes>0?` (the team has ${f1(t.out_minutes)} OUT minutes)`:"")};
+      return `No props: recent minutes ${R} (games he played of the team's last 10, divided by at least 5). Gets a share of the ${f1(t.target_minutes!=null&&t.market_minutes!=null?Math.max(0,t.target_minutes-t.market_minutes):null)} minutes the prop players leave, by what he usually plays with today's players available`+(t.out_minutes>0?` (the team has ${f1(t.out_minutes)} OUT minutes)`:"")+(r.play_chance==null?"":". "+chanceTip(r))};
     // One yellow "!" after the team: the team's flags (on every row of the team), except a "<name> fitted to N min
     // (warning above W)" part, which shows on that player's row only; plus this player's own minutes flags.
     const FIT=/^(.*) fitted to [\d.]+ min \(warning above /;
@@ -138,8 +140,8 @@ async function initNba(){
       if(src==="fill")return `<td class="mut" title="No prop: per-minute rate × projected minutes">${f1(v)}</td>`;
       if(src==="market"){const n=(r.n_books||{})[s];return `<td title="Prop consensus, ${n==null?"?":n} book${n===1?"":"s"}">${f1(v)}</td>`}
       return `<td>${f1(v)}</td>`};
-    $("nbaptable").innerHTML=`<table><thead><tr>`+COLS.map(c=>`<th class="${c[2]==="l"?"l":""}${psort===c[0]?" on":""}" data-k="${c[0]}"${!sal&&(c[0]==="salary"||c[0]==="value")?` title="Pick a slate to see salaries"`:c[0]==="minutes"?` title="${esc(tipMin)}"`:c[0]==="mean"?` title="${esc(DKT)}"`:PTIP[c[0]]?` title="${esc(PTIP[c[0]])}"`:""}>${c[1]}${psort===c[0]?(pdir>0?" ▲":" ▼"):""}</th>`).join("")+`</tr></thead><tbody>`+
-      (rows.length?rows.map(r=>`<tr${isOut(r)?' class="mut"':""}><td class="l">${esc(r.name)}${sal&&r.dkpos?` <span class="mut sm" title="DK roster slots: ${esc(r.dkslots)}">${esc(r.dkpos)}</span>`:r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}${injChip(r)}${pulledChip(r)}</td><td class="l">${teamCell(r)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tipFmt(r.tip_utc))}</td>${stCell(r)}<td title="${esc(minTip(r))}">${f1(isOut(r)?0:r.minutes)}</td>`+STATS.map(s=>cell(r,s)).join("")+`<td title="${esc(dkTip(r))}">${f1(r.mean)}${r.frozen_run_id!=null?` <span class="lock" title="Frozen at tip-off (numbers from run ${esc(r.frozen_run_id)})">🔒</span>`:""}</td><td>${f1(r.p10)}</td><td>${f1(r.p50)}</td><td>${f1(r.p90)}</td><td>${sal&&r.salary!=null?"$"+r.salary.toLocaleString("en-US"):"–"}</td><td>${sal&&r.value!=null?r.value.toFixed(2):"–"}</td><td>${r.market_share==null?"–":Math.round(r.market_share*100)+"%"}</td></tr>`).join(""):`<tr><td class="l mut" colspan="${COLS.length}">No match.</td></tr>`)+"</tbody></table>";
+    $("nbaptable").innerHTML=`<table><thead><tr>`+COLS.map(c=>`<th class="${c[2]==="l"?"l":""}${psort===c[0]?" on":""}" data-k="${c[0]}"${!sal&&(c[0]==="salary"||c[0]==="value")?` title="Pick a slate to see salaries"`:c[0]==="minutes"?` title="${esc(tipMin)}"`:c[0]==="play_chance"?` title="${esc(tipChance)}"`:c[0]==="minutes_if_plays"?` title="${esc(tipIf)}"`:c[0]==="mean"?` title="${esc(DKT)}"`:PTIP[c[0]]?` title="${esc(PTIP[c[0]])}"`:""}>${c[1]}${psort===c[0]?(pdir>0?" ▲":" ▼"):""}</th>`).join("")+`</tr></thead><tbody>`+
+      (rows.length?rows.map(r=>`<tr${isOut(r)?' class="mut"':""}><td class="l">${esc(r.name)}${sal&&r.dkpos?` <span class="mut sm" title="DK roster slots: ${esc(r.dkslots)}">${esc(r.dkpos)}</span>`:r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}${injChip(r)}${pulledChip(r)}</td><td class="l">${teamCell(r)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tipFmt(r.tip_utc))}</td>${stCell(r)}<td title="${esc(minTip(r))}">${f1(isOut(r)?0:r.minutes)}</td>${r.play_chance==null?"<td class=\"mut\">–</td><td class=\"mut\">–</td>":`<td title="${esc(chanceTip(r))}">${Math.round(r.play_chance*100)}%</td><td title="${esc(chanceTip(r))}">${f1(r.minutes_if_plays)}</td>`}`+STATS.map(s=>cell(r,s)).join("")+`<td title="${esc(dkTip(r))}">${f1(r.mean)}${r.frozen_run_id!=null?` <span class="lock" title="Frozen at tip-off (numbers from run ${esc(r.frozen_run_id)})">🔒</span>`:""}</td><td>${f1(r.p10)}</td><td>${f1(r.p50)}</td><td>${f1(r.p90)}</td><td>${sal&&r.salary!=null?"$"+r.salary.toLocaleString("en-US"):"–"}</td><td>${sal&&r.value!=null?r.value.toFixed(2):"–"}</td><td>${r.market_share==null?"–":Math.round(r.market_share*100)+"%"}</td></tr>`).join(""):`<tr><td class="l mut" colspan="${COLS.length}">No match.</td></tr>`)+"</tbody></table>";
     $("nbaptable").querySelectorAll("th").forEach(h=>h.onclick=()=>{const k=h.dataset.k;if(psort===k)pdir=-pdir;else{psort=k;pdir=COLS.find(c=>c[0]===k)[2]==="r"?-1:1}drawPl()});
   };
   $("nbaq").oninput=drawPl;
@@ -218,7 +220,7 @@ async function initNba(){
       const by={};(j.rows||[]).forEach(p=>{by[p.player_id]=p});
       pl=(pj.rows||[]).map(r=>{const p=by[r.player_id];
         if(!p)return r;
-        const o=Object.assign({},r);STATS.concat(["mean","market_share","sources","n_books","minutes","implied_minutes","recent_minutes","combo_minutes","minutes_source","status","status_source","starter","props_pulled_at","minutes_flag","p10","p50","p90","sd","bonus","frozen_run_id"]).forEach(k=>{o[k]=p[k]});o._run=true;return o});
+        const o=Object.assign({},r);STATS.concat(["mean","market_share","sources","n_books","minutes","implied_minutes","recent_minutes","combo_minutes","minutes_source","status","status_source","starter","props_pulled_at","minutes_flag","play_chance","minutes_if_plays","p10","p50","p90","sd","bonus","frozen_run_id"]).forEach(k=>{o[k]=p[k]});o._run=true;return o});
       plSet=pj.settings||{};tm={};(j.teams||[]).forEach(t=>{tm[t.team]=t});
       $("nbaq").hidden=!pl.length;
       await loadSlates(gd);

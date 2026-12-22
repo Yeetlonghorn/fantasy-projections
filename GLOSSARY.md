@@ -45,11 +45,18 @@ _Avoid_: injury status (that's Sleeper's own field, one of the two sources)
 An Out from last week's game with no news since the new week started. Shown as Questionable and projected as if he plays (ADR 0028).
 
 **Team fill** (NBA):
-The minutes a team's prop players leave of 240 + expected overtime (241.5), given to its players without props in proportion to their fill baseline, a small fitted share of it by position group (G, F, C) (ADR 0031). No cap but 48; a fill player past 1.5x his baseline is flagged. A team goes over 241.5 only when its prop players' minutes do, and is flagged.
+The minutes a team's prop players leave of 240 + expected overtime (241.5), given to its players without props by their chance to play and what they play if they do, a small fitted share of it by position group (G, F, C) (ADR 0031, 0032). No cap but 48; a fill player past 1.5x his baseline is flagged. A team goes over 241.5 only when its prop players' minutes do, and is flagged.
 
 **Fill baseline** (NBA):
 The minutes a player without props is expected to play with today's teammates available: his minutes in the team's earlier games this season, recent games and games with the same players out counting most, only in today's role (starter or bench), benched games as 0. Every number in it is fitted on box scores.
 _Avoid_: team-recent minutes (the plain last-10-games average, still shown, and the baseline of runs before 2026-12-21)
+
+**Chance to play** (NBA, "Play %" on the page):
+The chance that a player without props enters the game at all, given that he is active (ADR 0032). It comes from his fill minutes and whether he starts. An injury tag's chance that he sits is a separate number and applies on top, to Floor, Median and Ceiling only.
+_Avoid_: play probability (RotoWire's injury class)
+
+**Minutes if he plays** (NBA, "If plays" on the page):
+The minutes a player without props averages in the games he enters. Chance to play x minutes if he plays = his projected minutes, the number behind DK points and the optimizer.
 
 **Points fit** (NBA):
 Fill players' minutes moved up or down so the team's projected points equal its implied points (ADR 0019): the minutes a position group's fill players lose go to that group's prop players and the other way round, never past 48; prop players' market stats stay. A player fitted over the minutes warning (setting, default 40) is flagged by name; a team the limits stop short is flagged with the gap in points.
@@ -81,7 +88,7 @@ NFL or NBA, picked with the header toggle (remembered in the browser). Each spor
 Once a game starts (NFL kickoff, NBA tip-off), its players' projections stop changing; later runs copy them from the last run before the start (the *frozen run*).
 
 **Floor / Median / Ceiling**:
-The 10th, 50th and 90th percentile of a player's simulated DK points: a bad night, a typical night, a great night. NBA: from the minutes-first simulation.
+The 10th, 50th and 90th percentile of a player's simulated DK points: a bad night, a typical night, a great night. NBA: from the minutes-first simulation; for a player without props they include the games he never enters, so under a 50% chance to play his Median is 0.
 _Avoid_: p10/p50/p90 on the page
 
 **Player range**:

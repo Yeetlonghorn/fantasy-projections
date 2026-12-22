@@ -2,14 +2,14 @@
 simulated field (fp.dfs.field, ADR 0030) in the same simulated games.
 
 One simulated game = every player's DK points drawn from his own simulated numbers (the percentiles each projection
-run saves, fp.model.simulate.quantile_grid: "if he plays"), with players of one real game moving together
+run saves, fp.model.simulate.quantile_grid: "if he is active", see fp.db.CASH_SCHEMA), with players of one real game moving together
 (fp.model.together). In it, the contest's other entries - 1 entrants are drawn from the field's lineups, and the
 lineup cashes when fewer than `paid` of them beat it. A tie at the line counts as the share of the prize it pays: with
 g entrants ahead, e tied and k places paid, it gets (k - g) / (e + 1) of a prize, between 0 and 1.
 
 Cash % = the average of that over the simulated games. Expected profit = prize x Cash % - fee; break-even = fee /
 prize. Each lineup is judged on its own: your other lineups in the same contest are not among its opponents.
-Every player is assumed to play; one ruled OUT scores 0. Before lock only. It never changes which lineups are built.
+Every player is assumed active; one ruled OUT scores 0. Before lock only. It never changes which lineups are built.
 """
 from __future__ import annotations
 
