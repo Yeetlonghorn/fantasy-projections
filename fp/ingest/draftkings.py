@@ -166,21 +166,23 @@ def parse_csv(text: str, week: int, season: Optional[int] = None) -> list:
     return rows
 
 
+SUPER_BOWL_WEEK = 22  # playoff weeks go on from the regular season: 19 = wild card
+
+
 def _nfl_week(kickoff_utc: str) -> tuple:
-    """Season/week from a kickoff, using 2026 week 1 = Thu Sep 10 2026 (NFL weeks run Tue-Mon)."""
+    """Season/week from a kickoff, using 2026 week 1 = Thu Sep 10 2026 (NFL weeks run Tue-Mon). The week off before
+    the Super Bowl has no number of its own: both weeks are SUPER_BOWL_WEEK."""
     d = datetime.fromisoformat(kickoff_utc).astimezone(ET).date()
-    start = date(2026, 9, 8)  # Tuesday before week 1
-    if d >= start:
-        return 2026, (d - start).days // 7 + 1
-    start = date(2025, 9, 2)
-    return 2025, (d - start).days // 7 + 1
+    season, start = (2026, date(2026, 9, 8)) if d >= date(2026, 9, 8) else (2025, date(2025, 9, 2))  # Tuesday before week 1
+    week = (d - start).days // 7 + 1
+    return season, SUPER_BOWL_WEEK if week == SUPER_BOWL_WEEK + 1 else week
 
 
 def _week_window(season: int, week: int) -> tuple:
     """(Tuesday, Monday) dates of an NFL week, mirroring _nfl_week."""
     base = date(2026, 9, 8) if season >= 2026 else date(2025, 9, 2)
     start = base + timedelta(days=7 * (week - 1))
-    return start, start + timedelta(days=6)
+    return start, start + timedelta(days=13 if week == SUPER_BOWL_WEEK else 6)
 
 
 def _get_csv(gid: int) -> str:
