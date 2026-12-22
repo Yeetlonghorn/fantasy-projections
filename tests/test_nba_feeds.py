@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -139,6 +140,103 @@ def test_fetch_schedule_refetches_stale_day_before_window(con, fake_get):
     nba_espn.fetch_schedule(con, "2026-12-14", back=1, ahead=0)
     days = [c[1]["dates"] for c in fake_get]
     assert days == ["20261210", "20261213", "20261214"]
+
+
+# Days 2+ ahead are requested once a day. DAYS = the default window around Thu 2026-12-10.
+DAYS = ["202612{:02d}".format(d) for d in range(8, 17)]
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A clock the test moves: clock["now"] is UTC. Starts 2026-12-10 noon ET."""
+    c = {"now": datetime(2026, 12, 10, 17, tzinfo=timezone.utc)}
+    monkeypatch.setattr(nba_espn, "_utcnow", lambda: c["now"])
+    return c
+
+
+def _asked(con, calls, center="2026-12-10", **kw):
+    calls.clear()
+    nba_espn.fetch_schedule(con, center, **kw)
+    return [c[1]["dates"] for c in calls]
+
+
+def test_far_schedule_days_are_requested_again_only_after_20_hours(con, fake_get, clock):
+    assert _asked(con, fake_get) == DAYS  # new database: the whole window
+    clock["now"] += timedelta(minutes=30)
+    # 12-08 is settled; 12-09 has no games in the fixtures, so it is not known to be settled
+    assert _asked(con, fake_get) == ["20261209", "20261210", "20261211"]
+    clock["now"] = datetime(2026, 12, 11, 12, 59, tzinfo=timezone.utc)  # 19h59 later, 7:59 ET on the 11th
+    assert _asked(con, fake_get, "2026-12-11") == ["20261209", "20261210", "20261211", "20261212", "20261217"]
+    clock["now"] += timedelta(minutes=1)
+    # 20 h after the first check: 12-13..12-16 again; 12-17 was checked a minute ago
+    assert _asked(con, fake_get, "2026-12-11") == [
+        "20261209", "20261210", "20261211", "20261212", "20261213", "20261214", "20261215", "20261216"]
+
+
+def test_far_schedule_days_follow_the_real_eastern_date_not_the_requested_day(con, fake_get, clock):
+    clock["now"] = datetime(2026, 12, 11, 4, 30, tzinfo=timezone.utc)  # still 12-10 in New York
+    _asked(con, fake_get)
+    assert _asked(con, fake_get, "2026-12-14", back=2, ahead=2) == ["20261210", "20261214"]
+    clock["now"] += timedelta(hours=1)  # 12-11 in New York: 12-12 is now tomorrow
+    assert _asked(con, fake_get, "2026-12-14", back=2, ahead=2) == ["20261210", "20261212", "20261214"]
+
+
+def test_settled_days_after_a_requested_past_day_are_not_requested(con, fake_get, clock):
+    _asked(con, fake_get)
+    assert _asked(con, fake_get, "2026-12-07", back=0, ahead=3) == ["20261207", "20261209", "20261210"]
+    assert _asked(con, fake_get, "2026-12-08", back=0, ahead=0) == ["20261208"]  # requested itself: always
+
+
+def test_a_failed_or_malformed_answer_is_not_a_schedule_check(con, fake_get, clock, monkeypatch):
+    good = nba_espn.requests.get
+
+    def bad(url, params=None, **kw):
+        if params["dates"] == "20261213":
+            r = _Resp(b"{}")
+        elif params["dates"] == "20261214":
+            r = _Resp(b"")
+            r.status_code = 403
+        else:
+            return good(url, params=params, **kw)
+        fake_get.append((url, params, None, None))
+        return r
+
+    monkeypatch.setattr(nba_espn.requests, "get", bad)
+    with pytest.raises(nba_espn.Blocked):
+        nba_espn.fetch_schedule(con, "2026-12-10")
+    monkeypatch.setattr(nba_espn.requests, "get", good)
+    assert _asked(con, fake_get) == ["20261209", "20261210", "20261211", "20261213", "20261214", "20261215", "20261216"]
+
+
+def test_skipped_far_days_keep_the_default_game_day_through_a_break(con, fake_get, clock, monkeypatch):
+    clock["now"] = datetime(2026, 12, 6, 17, tzinfo=timezone.utc)  # a break: the next games are on 12-10
+    board = _load("espn_scoreboard_20261210.json")
+    monkeypatch.setattr(nba_espn.requests, "get", lambda url, params=None, **kw: fake_get.append((url, params)) or _Resp(
+        json.dumps(board if params["dates"] == "20261210" else {"events": []}).encode()))
+    _asked(con, fake_get, "2026-12-06")
+    assert nba_db.default_game_day(con) == "2026-12-10"
+    assert "20261210" not in _asked(con, fake_get, "2026-12-06")
+    assert nba_db.default_game_day(con) == "2026-12-10"
+    assert con.execute("SELECT COUNT(*) FROM games WHERE game_day='2026-12-10' AND tip_utc IS NOT NULL").fetchone()[0] == 13
+
+
+def test_schedule_pause_only_between_requests_made(con, fake_get, clock, monkeypatch):
+    _asked(con, fake_get)
+    naps = []
+    monkeypatch.setattr(nba_espn.time, "sleep", naps.append)
+    assert len(_asked(con, fake_get)) == 3 and naps == [0.5, 0.5]
+
+
+def test_old_database_without_schedule_checks_loads_the_window(tmp_path, fake_get, clock):
+    p = tmp_path / "old.db"
+    c = nba_db.connect(p)
+    c.execute("DROP TABLE schedule_checks")
+    c.commit()
+    c.close()
+    nba_db._ready.discard(str(p.resolve()))
+    c = nba_db.connect(p)
+    assert _asked(c, fake_get) == DAYS
+    c.close()
 
 
 def test_sleeper_empty_payload_raises(con):
