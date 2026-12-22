@@ -59,6 +59,12 @@ CREATE TABLE IF NOT EXISTS games (
 );
 CREATE INDEX IF NOT EXISTS ix_games_day ON games(game_day);
 
+-- Last time ESPN's schedule for a game day was read successfully (a day without games leaves no games rows).
+CREATE TABLE IF NOT EXISTS schedule_checks (
+    game_day     TEXT PRIMARY KEY,          -- ET date
+    checked_at   TEXT NOT NULL
+);
+
 -- Projection output. One run = one execution of the projection engine for one game day.
 CREATE TABLE IF NOT EXISTS projection_runs (
     run_id       INTEGER PRIMARY KEY AUTOINCREMENT,
