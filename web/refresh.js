@@ -1,6 +1,6 @@
 // Header widget: last-updated time, Refresh button with % progress, and an out-of-date server warning.
 (function () {
-  const PAGE_VERSION = 31; // must match fp/pipeline.py VERSION
+  const PAGE_VERSION = 34; // must match fp/pipeline.py VERSION
   const SPORT = window.fpSport || "nfl";
   const sp = document.querySelector("header .sp");
   if (!sp) return;
@@ -39,8 +39,10 @@
       $("prog").hidden = true; $("refresh").disabled = false;
       let line = "Last updated " + fmt(s.last_ok);
       if (s.next_refresh) {
-        const nt = new Date(s.next_refresh).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-        line += " \u00b7 next " + nt + (s.pre_tip ? " (every " + s.refresh_minutes + " min before tip-off)" : "");
+        const nd = new Date(s.next_refresh), days = (nd - Date.now()) / 864e5;
+        const day = nd.toDateString() === new Date().toDateString() ? {}
+          : days < 6 ? { weekday: "short" } : { weekday: "short", month: "short", day: "numeric" };
+        line += " \u00b7 next " + nd.toLocaleString([], { ...day, hour: "numeric", minute: "2-digit" });
       }
       const u = $("upd"); u.textContent = line; u.title = "";
       if (s.last_error) {

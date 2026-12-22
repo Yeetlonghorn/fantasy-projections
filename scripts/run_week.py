@@ -3,7 +3,7 @@
     python scripts/run_week.py                      # current week (auto-detected), full refresh
     python scripts/run_week.py --odds-only          # fast: odds, injuries, salaries, re-project
     python scripts/run_week.py --serve              # refresh, then serve on http://localhost:8000
-                                                    #   and auto-refresh odds every 30 minutes
+                                                    #   and auto-refresh both sports (times: fp/pipeline.py)
     python scripts/run_week.py --season 2026 --week 13   # a specific week
     python scripts/run_week.py --sport nba          # NBA: Sleeper players + ESPN schedule; game day = next not yet final
     python scripts/run_week.py --serve --host 0.0.0.0    # the PC server: reachable from the home network
@@ -68,7 +68,9 @@ def main():
     ap.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to allow other devices on your network")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--refresh-minutes", type=int, default=30,
-                    help="auto-refresh both sports every N min (NBA also every 10 min before tip-off; 0 = off)")
+                    help="0 = auto-refresh off; any other number = on. NFL: 6 AM; on a game day also every hour, every "
+                         "30 min from 90 min before the first kickoff and 5 min before each kickoff. NBA: game days only, every hour from noon and "
+                         "15, 10 and 5 min before each tip-off")
     ap.add_argument("--from-pc", nargs="?", const="", default=None, metavar="ADDRESS",
                     help="load the PC server's databases and serve them without refreshing "
                          "(address saved to data/server.txt; used on every later start)")
@@ -115,7 +117,7 @@ def main():
 
     if a.serve:
         import uvicorn
-        # Auto-refresh for both sports, each on its own schedule (NBA: every 10 min before the first tip).
+        # Auto-refresh for both sports, each on its own schedule (fp/pipeline.py, "refresh schedule").
         os.environ["FP_REFRESH_MIN"] = str(a.refresh_minutes)
         if a.season and a.week:
             os.environ["FP_SEASON"], os.environ["FP_WEEK"] = str(a.season), str(a.week)

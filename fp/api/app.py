@@ -1030,7 +1030,7 @@ def status(sport: str = "nfl"):
     try:
         sched = pipeline.refresh_schedule(sport)
     except Exception:  # a busy database must not turn the status line into "Server offline"
-        sched = {"refresh_minutes": pipeline.normal_refresh_minutes(), "next_refresh": None, "pre_tip": False}
+        sched = {"next_refresh": None}
     return {**st, "version": pipeline.VERSION, **sched}
 
 
@@ -1048,9 +1048,14 @@ def refresh(sport: str = "nfl"):
 def _schedule_tick(sport: str) -> bool:
     """Run this sport's refresh if its schedule says it is due (pipeline.refresh_schedule). True when one ran."""
     from fp import pipeline
-    if not pipeline.refresh_due(sport):
+    now = pipeline.utc_now()
+    if not pipeline.refresh_due(sport, now):
         return False
-    _refresh(sport=sport)
+    try:
+        _refresh(sport=sport)
+    except Exception:  # it may have failed before the pipeline started: wait for the next mark, not the next tick
+        pipeline.note_refresh_start(sport, now)
+        raise
     return True
 
 
@@ -1189,12 +1194,12 @@ def snapshot(request: Request, sport: str = "nfl"):
 @app.on_event("startup")
 def _auto_refresh():
     """One schedule thread per sport, so a long refresh of one sport never delays the other's (#10).
-    FP_REFRESH_MIN = the normal schedule for both sports (0 = auto-refresh off)."""
+    The times are in fp.pipeline ("refresh schedule"); FP_REFRESH_MIN=0 turns auto-refresh off."""
     import threading
     import time
     from fp import pipeline
     from fp.dfs import ownership_job
-    if pipeline.normal_refresh_minutes() <= 0:
+    if not pipeline.auto_refresh_on():
         return
 
     def loop(sport):

@@ -12,6 +12,7 @@ from fp.teams import norm_team
 URL = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard"
 RAW = Path(__file__).resolve().parents[2] / "data" / "raw"
 _STATUS = {"pre": "scheduled", "in": "in_progress", "post": "final"}
+_NAME = {"STATUS_POSTPONED": "postponed", "STATUS_CANCELED": "canceled"}  # ESPN gives these state "post"
 
 
 def parse_events(data: dict, season: int, week: int) -> list[tuple]:
@@ -22,10 +23,10 @@ def parse_events(data: dict, season: int, week: int) -> list[tuple]:
         away, home = norm_team(t["away"]["team"]["abbreviation"]), norm_team(t["home"]["team"]["abbreviation"])
         if not away or not home:
             continue
-        state = ev["status"]["type"].get("state")
-        status = _STATUS.get(state, "scheduled")
+        typ = ev["status"]["type"]
+        status = _NAME.get(typ.get("name")) or _STATUS.get(typ.get("state"), "scheduled")
         ko = datetime.strptime(ev["date"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc).isoformat(timespec="seconds")
-        sc = (lambda c: int(c["score"]) if status != "scheduled" and c.get("score") not in (None, "") else None)
+        sc = (lambda c: int(c["score"]) if status in ("in_progress", "final") and c.get("score") not in (None, "") else None)
         out.append((f"{season}_{week:02d}_{away}_{home}", season, week, ko, away, home, ev["id"], status,
                     sc(t["away"]), sc(t["home"])))
     return out

@@ -59,7 +59,7 @@ def week_games(con: sqlite3.Connection, season: int, week: int) -> dict[str, dic
     final = set()
     for r in con.execute("SELECT game_id, away_team, home_team, kickoff_utc, status FROM games WHERE season=? AND week=?",
                          (season, week)):
-        if (r["status"] or "").lower() == "final":  # already played (e.g. Thursday): nothing to project
+        if (r["status"] or "").lower() in ("final", "postponed", "canceled"):  # played (e.g. Thursday) or off: nothing to project
             final.add(f"{season}_{week:02d}_{norm_team(r['away_team'])}_{norm_team(r['home_team'])}")
             continue
         add(r["game_id"], r["away_team"], r["home_team"], r["kickoff_utc"])

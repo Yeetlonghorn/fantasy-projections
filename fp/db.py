@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS games (
     away_team    TEXT NOT NULL,
     home_team    TEXT NOT NULL,
     espn_id      TEXT,
-    status       TEXT,                      -- scheduled / in_progress / final
+    status       TEXT,                      -- scheduled / in_progress / final / postponed / canceled
     away_score   INTEGER,
     home_score   INTEGER
 );
