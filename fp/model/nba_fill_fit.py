@@ -4,7 +4,9 @@ Evidence only: prints and stores the result (backtest_tuning, kind 'fill_fit'), 
 Every team-game since 2023-24 is replayed from the games before it. The box scores have no props, so the saved days
 (backtest_rows, variant 'live') supply what is missing, measured, not assumed:
   * who has props: logistic in typical minutes and starting, drawn per player;
-  * how far prop-implied minutes are from the truth: each prop player's real minutes plus a drawn real error;
+  * how far prop-implied minutes are from the truth: each prop player's real minutes plus a drawn real error, both
+    without what the final margin and overtime of that very game did to them (margin_effect): props are set before
+    the game and cannot know that a starter will sit out the end of a blowout;
   * whether a player who did not play was injured (dropped, he would be OUT) or not used: drawn from P(injured).
 The minutes the prop players leave are split as the site splits them (the 48-minute limit and the points fit aside),
 and the parameters minimize the squared minutes error of the players without props. Each season is scored with
@@ -56,9 +58,52 @@ def histories(rows: List[tuple]) -> List[Tuple[int, str, nba_fill.TeamHistory]]:
     return [(s, t, nba_fill.TeamHistory(list(g.values()), pos)) for (s, t), g in by.items()]
 
 
+def margins(con) -> Dict[Tuple[str, str], Tuple[int, int]]:
+    """{(game_id, team): (final margin, + = won; overtime periods)}."""
+    return {(r[0], r[1]): (r[2] - r[3], r[4] - 4) for r in con.execute(
+        "SELECT a.game_id, a.team, a.pts, b.pts, a.periods FROM team_box_scores a JOIN team_box_scores b "
+        "ON b.game_id = a.game_id AND b.team = a.opp")}
+
+
+def _margin_basis(typ, margin, ot) -> np.ndarray:
+    a, t = np.abs(np.asarray(margin, dtype=float)) / 10.0, np.asarray(typ, dtype=float) / 10.0
+    f = [a, a ** 2, a ** 3, np.asarray(margin, dtype=float) / 10.0, np.asarray(ot, dtype=float)]
+    return np.column_stack([v for g in f for v in (g, g * t)])
+
+
+def fit_margin(hist, by_game: dict, prop: np.ndarray) -> dict:
+    """What a game's final margin and overtime do to the minutes of players with props: least squares of real minus
+    typical minutes, every player weighted by his chance of having props. Only used to take the result of the game
+    being replayed out of its inputs; the site never sees it."""
+    typ, y, w, m, ot = [], [], [], [], []
+    for _s, t, h in hist:
+        for i in range(5, len(h.days)):     # typical minutes from at least 5 team games
+            k = nba_fill.typical(h.M[:i])
+            on = (h.M[i] > 0) & (k > 0)
+            margin, periods = by_game[(h.game_ids[i], t)]
+            typ.append(k[on])
+            y.append(h.M[i][on] - k[on])
+            w.append(1 / (1 + np.exp(-(prop[0] + prop[1] * k[on] + prop[2] * h.S[i][on]))))
+            m.append(np.full(int(on.sum()), margin))
+            ot.append(np.full(int(on.sum()), periods))
+    typ, y, w = np.concatenate(typ), np.concatenate(y), np.concatenate(w)
+    X = _margin_basis(typ, np.concatenate(m), np.concatenate(ot))
+    mean = w @ X / w.sum()
+    A = np.column_stack([np.ones(len(X)), X - mean]) * np.sqrt(w)[:, None]
+    return {"games": by_game, "mean": mean, "beta": np.linalg.lstsq(A, y * np.sqrt(w), rcond=None)[0][1:]}
+
+
+def margin_effect(fitted: dict, game_id: str, team: str, typ: np.ndarray) -> np.ndarray:
+    """Minutes that this game's margin and overtime added to players with these typical minutes, against an average
+    game."""
+    margin, ot = fitted["games"][(game_id, team)]
+    n = len(typ)
+    return (_margin_basis(typ, np.full(n, margin), np.full(n, ot)) - fitted["mean"]) @ fitted["beta"]
+
+
 def saved_day_facts(con, hist) -> dict:
     """injured = P(injured | did not play) logistic; prop = P(has props | typical minutes, starts) logistic;
-    prop_error = implied minus real minutes of the prop players."""
+    margin = fit_margin; prop_error = implied minus real minutes of the prop players, without margin_effect."""
     loc = {(gid, t): (h, i) for _s, t, h in hist for i, gid in enumerate(h.game_ids)}
     inj, prop, err = [], [], []
     for r in con.execute(
@@ -76,11 +121,14 @@ def saved_day_facts(con, hist) -> dict:
         if r[3] != "out":
             prop.append((typ, h.S[i, j], is_prop))
         if is_prop and r[6] is not None:
-            err.append(r[6] - r[5])
+            err.append((r[6] - r[5], r[0], r[1], typ))
     if len(err) < 100 or len({x[1] for x in inj}) < 2:
         raise ValueError("not enough scored game days with props to fit on")
     a, b = np.array(inj, dtype=float), np.array(prop, dtype=float)
-    return {"injured": _logit(a[:, :1], a[:, 1]), "prop": _logit(b[:, :2], b[:, 2]), "prop_error": np.array(err),
+    prop_fit = _logit(b[:, :2], b[:, 2])
+    margin = fit_margin(hist, margins(con), prop_fit)
+    clean = [e + float(margin_effect(margin, g, t, np.array([k]))[0]) for e, g, t, k in err]
+    return {"injured": _logit(a[:, :1], a[:, 1]), "prop": prop_fit, "margin": margin, "prop_error": np.array(clean),
             "rows": len(b)}
 
 
@@ -113,7 +161,8 @@ def build(hist, facts: dict, seed: int = SEED) -> dict:
                 if v:
                     other[j] = sum(v) / len(v)
             pool = np.nonzero(avail & ~has & ((typ > 0) | h.S[i] | ~np.isnan(other)))[0]
-            pm = np.clip(h.M[i][has] + rng.choice(facts["prop_error"], int(has.sum())), 0, nba_minutes.MAX_MINUTES)
+            real = h.M[i][has] - margin_effect(facts["margin"], h.game_ids[i], t, typ[has])
+            pm = np.clip(real + rng.choice(facts["prop_error"], int(has.sum())), 0, nba_minutes.MAX_MINUTES)
             left = TARGET - pm.sum()
             if len(pool) < 2 or left <= 0:
                 continue
