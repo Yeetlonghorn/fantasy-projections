@@ -80,10 +80,11 @@ def today_et() -> str:
 
 
 def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl", game_day: str | None = None,
-        odds_only: bool = False, draft_group: int | None = None, log=print) -> int | None:
-    """Run one sport's pipeline. Returns the new projection run_id. One run at a time per sport."""
+        odds_only: bool = False, draft_group: int | None = None, short: bool = False, log=print) -> int | None:
+    """Run one sport's pipeline. Returns the new projection run_id. One run at a time per sport.
+    short: NBA only, see run_nba."""
     if sport == "nba":
-        return run_nba(game_day, log=log)
+        return run_nba(game_day, short=short, log=log)
     if sport != "nfl":
         raise ValueError(f"sport must be one of {SPORTS}")
     if not _lock.acquire(blocking=False):
@@ -141,6 +142,9 @@ _NBA_WEIGHTS = {"sleeper nba players": 3, "espn nba schedule": 7, "espn nba box 
                 "dk nba salaries": 4, "rotowire nba odds": 6, "rotowire nba lineups": 2,
                 "nba projections": 4, "nba backtest": 2, "nba re-runs": 3, "nba tuning": 2,
                 "nba minutes weights": 3}
+# A short refresh (just before a tip-off) runs only what can change that late.
+_NBA_SHORT_STEPS = ("sleeper nba players", "rotowire nba odds", "rotowire nba lineups", "nba projections")
+_nba_failed: list[str] = []  # steps whose latest try failed: a short refresh keeps reporting those it skips
 
 # Daily box-score ingest looks this many days back for final games without a box score; older history
 # comes from the backfill (python -m fp.ingest.nba_backfill).
@@ -184,9 +188,10 @@ def _nba_minutes_weights(con, today: str) -> str:
     return "fitted on %d days, %d rows" % (r["days"], r["rows"])
 
 
-def run_nba(game_day: str | None = None, *, log=print) -> int | None:
+def run_nba(game_day: str | None = None, *, short: bool = False, log=print) -> int | None:
     """NBA pipeline: Sleeper players, ESPN schedule around the game day, box scores of recent final games,
     RotoWire props/lines/team totals, then a market-only projection run (#4) for the game day.
+    short = only _NBA_SHORT_STEPS; the projections are made the same way, from what is stored for the other steps.
     game_day None = today's ET date for the schedule window, then the default game day once the schedule is in.
     Returns the new run_id, or None when nothing could be projected."""
     from fp.ingest.nba_draftkings import DraftKingsBlocked
@@ -196,14 +201,17 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
     if not lk.acquire(blocking=False):
         log("[skip] an NBA refresh is already running")
         return None
-    note_refresh_start("nba")
-    st.update(running=True, started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-              progress=0, step="starting", last_error=None, dk_blocked=None)
+    note_refresh_start("nba", full=not short)
+    plan = _NBA_SHORT_STEPS if short else tuple(_NBA_WEIGHTS)
     done: list[str] = []
-    failed: list[str] = []
-    blocked: list[str] = []
+    failed: list[str] = [n for n in _nba_failed if n not in plan]
+    blocked: list[str] = [st["dk_blocked"]] if short and st["dk_blocked"] else []
+    st.update(running=True, started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              progress=0, step="starting", last_error=None, dk_blocked=blocked[0] if blocked else None)
 
     def step(name, fn, *a):
+        if name not in plan:
+            return None
         st["step"] = name
         t = time.time()
         try:
@@ -220,7 +228,7 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
             return None
         finally:
             done.append(name)
-            st["progress"] = min(99, round(100 * sum(_NBA_WEIGHTS[n] for n in done) / sum(_NBA_WEIGHTS.values())))
+            st["progress"] = min(99, round(100 * sum(_NBA_WEIGHTS[n] for n in done) / sum(_NBA_WEIGHTS[n] for n in plan)))
 
     try:
         asked = date.fromisoformat(game_day).isoformat() if game_day else None
@@ -245,8 +253,9 @@ def run_nba(game_day: str | None = None, *, log=print) -> int | None:
             step("nba minutes weights", _nba_minutes_weights, con, today_et())
         finally:
             con.close()
-        log(f"NBA game day {game_day}: " + (f"run {run_id}" if run_id else "no players with props yet"))
+        log(f"NBA {'short refresh, ' if short else ''}game day {game_day}: " + (f"run {run_id}" if run_id else "no players with props yet"))
         st["dk_blocked"] = blocked[0] if blocked else None
+        _nba_failed[:] = failed
         if blocked or failed:
             msg = [blocked[0]] if blocked else []
             if failed:
@@ -282,9 +291,11 @@ FIRST_HOUR = {"nfl": 6, "nba": 12}  # the first hourly refresh of a game day, th
 BEFORE_START = {"nfl": (5,), "nba": (15, 10, 5)}  # minutes before every kickoff / tip-off
 NFL_NEAR = 90
 NFL_NEAR_EVERY = 30
+FULL_MAX_AGE = timedelta(hours=2)  # no short NBA refresh when the last full one started longer ago than this
 LAST_START_GRACE = timedelta(minutes=2)  # the mark at a day's last kickoff/tip still gets its 30-second tick
 
 _started_at: dict = {sp: None for sp in SPORTS}  # when this process last started (or tried to start) a refresh
+_full_started_at: dict = {"nba": None}  # the same, full NBA refreshes only
 
 
 def utc_now() -> datetime:
@@ -314,10 +325,12 @@ def auto_refresh_on() -> bool:
         return False
 
 
-def note_refresh_start(sport: str, at: datetime | None = None) -> None:
+def note_refresh_start(sport: str, at: datetime | None = None, *, full: bool = False) -> None:
     """Marks up to this moment are done, whether or not the refresh works out (so a failing one isn't retried
     on every tick)."""
     _started_at[sport] = at or utc_now()
+    if full and sport in _full_started_at:
+        _full_started_at[sport] = _started_at[sport]
 
 
 def _at_hour(day: date, hour: int, tz) -> datetime:
@@ -420,6 +433,19 @@ def refresh_due(sport: str, now: datetime | None = None, tz=None) -> bool:
         return False
     nxt = _utc(refresh_schedule(sport, now, tz)["next_refresh"])
     return bool(nxt) and nxt <= now
+
+
+def short_refresh_due(sport: str, now: datetime | None = None, tz=None) -> bool:
+    """Whether the refresh that is due now can be a short one: NBA, due 15, 10 or 5 minutes before a tip-off that has
+    not happened yet (also when an hourly one is due at the same time), and a full one started in the last 2 hours."""
+    now = now or utc_now()
+    full = _full_started_at.get(sport)
+    if full is None or now - full > FULL_MAX_AGE:
+        return False
+    games = _game_starts(sport, now, tz)
+    due = next_mark(sport, games, _last_refresh(sport), now, tz)
+    before = {timedelta(minutes=m) for m in BEFORE_START[sport]}
+    return due is not None and due <= now and any(s > now and s - due in before for g in games.values() for s in g)
 
 
 def has_history(con) -> bool:
