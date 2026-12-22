@@ -208,6 +208,10 @@ def test_nothing_is_caught_up_after_the_last_game_started():
     refreshed("nba", "2026-12-21 18:00")
     refreshed("nfl", "2026-12-12 12:00")
     assert nxt("nba", "2026-12-22 20:00") == "2026-12-23 12:00"
+    nba_games("2026-12-21", "2026-12-21 18:10")
+    refreshed("nba", "2026-12-20 18:00")
+    assert nxt("nba", "2026-12-21 18:09") == "2026-12-21 18:05"
+    assert nxt("nba", "2026-12-21 18:11") == "2026-12-22 12:00"
     assert nxt("nfl", "2026-12-13 15:00") == "2026-12-14 06:00"
 
 

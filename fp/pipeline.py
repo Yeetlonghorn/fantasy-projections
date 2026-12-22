@@ -343,12 +343,11 @@ def refresh_marks(sport: str, games: dict[date, list[datetime]], day: date, tz=N
             return []
         return [(_at_hour(day, FIRST_HOUR[sport], tz), _at_hour(day + timedelta(days=1), 0, tz))]
     last = starts[-1]
-    over = last + LAST_START_GRACE
     regular = _every(_at_hour(day, FIRST_HOUR[sport], tz), last, 60)
     if sport == "nfl":
         near = starts[0] - timedelta(minutes=NFL_NEAR)
         regular = [t for t in regular if t < near] + _every(near, last, NFL_NEAR_EVERY)
-    return sorted([(t, over) for t in regular] +
+    return sorted([(t, last if t < last else last + LAST_START_GRACE) for t in regular] +
                   [(s - timedelta(minutes=m), s) for s in set(starts) for m in BEFORE_START[sport]])
 
 
