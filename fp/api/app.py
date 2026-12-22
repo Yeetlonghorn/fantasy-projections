@@ -1000,9 +1000,9 @@ class CashRequest(BaseModel):
 
 @app.post("/api/cash")
 def cash_percent(req: CashRequest):
-    """{lineups [{cash 0-1, profit, tagged [names], out [names]}], average, break_even, nights {bad, typical, good}
+    """{lineups [{cash 0-1, profit, ownership (total projected %), tagged [names], out [names]}], average, break_even, nights {bad, typical, good}
     (how many of the lineups cash, 10th / 50th / 90th percentile), field {source 'saved'|'simulated', lineups},
-    missing [names without simulated numbers], proven False}. 422 with a plain reason when it cannot be worked out
+    missing [names without simulated numbers]}. 422 with a plain reason when it cannot be worked out
     (after lock, a run without saved simulated numbers, an impossible contest). Saved before lock to be scored."""
     from fp.dfs import cash
     if req.sport not in ("nfl", "nba"):

@@ -19,14 +19,13 @@ function cashBox(o){
     else if(err)out=`<div class="err">${esc(err)}</div>`;
     else if(R){const n=R.lineups.length;
       out=`<div class="cashsum"><b>Cash % average ${pct(R.average)}</b> <span class="mut">(break-even ${pct(R.break_even)})</span> · `+
-        `cashing of your ${n}: bad night <b>${R.nights.bad}</b>, typical <b>${R.nights.typical}</b>, good <b>${R.nights.good}</b>`+
-        ` <span class="np" title="Cash % has not yet been checked on 10 slates predicted before lock (ADR 0029). On 10 past contests it was checked after the fact: see docs/status/dfs.md.">Not proven yet</span></div>`+
+        `cashing of your ${n}: bad night <b>${R.nights.bad}</b>, typical <b>${R.nights.typical}</b>, good <b>${R.nights.good}</b></div>`+
         `<div class="mut">Against ${R.field.lineups} simulated field lineups${R.field.source==="saved"?" (the saved ownership simulation)":""}, in the same simulated games. Every player is assumed to play; OUT scores 0.`+
         `${R.missing&&R.missing.length?` No simulated numbers for: ${esc(R.missing.join(", "))} (they score 0).`:""}</div>`}
     o.el.innerHTML=`<h2>Cash %</h2><div class="settings cashset"><label>Contest<select data-c="type">${opts}</select></label>`+
       num("entries","Entries",1,"How many entries the contest takes")+num("paid","Places paid",1,"How many entries get paid")+
       num("fee","Entry fee ($)",0.01,"Entry fee")+num("prize","Prize per paid place ($)",0.01,"What each paid place wins")+
-      `<label>Order cards<select data-c="sort"><option value="built"${sort==="built"?" selected":""}>As built</option><option value="cash"${sort==="cash"?" selected":""}>Cash %</option></select></label></div>`+out;
+      `<label>Order cards<select data-c="sort"><option value="built"${sort==="built"?" selected":""}>As built</option><option value="cash"${sort==="cash"?" selected":""}>Cash %</option><option value="own"${sort==="own"?" selected":""}>Total ownership</option></select></label></div>`+out;
     o.el.querySelectorAll("[data-c]").forEach(e=>e.onchange=()=>{const k=e.dataset.c;
       if(k==="sort"){sort=e.value;o.redraw();return}
       if(k==="type"){C.type=e.value;preset()}
@@ -47,9 +46,10 @@ function cashBox(o){
   function line(i){const x=R&&R.lineups[i];if(!x)return "";
     const warn=(x.out.length?` <span class="err" title="Ruled OUT: scores 0">OUT: ${esc(x.out.join(", "))}</span>`:"")
       +(x.tagged.length?` <span class="tagw" title="Injury-tagged: Cash % assumes he plays">⚠ ${esc(x.tagged.join(", "))}</span>`:"");
-    return `<div class="cashl"><b>Cash ${pct(x.cash)}</b> <span class="mut">break-even ${pct(R.break_even)}</span> · <span class="${x.profit>=0?"up":"down"}">${money(x.profit)}</span> <span class="mut">expected</span>${warn}</div>`}
+    return `<div class="cashl"><b>Cash ${pct(x.cash)}</b> <span class="mut">break-even ${pct(R.break_even)}</span> · <span class="${x.profit>=0?"up":"down"}">${money(x.profit)}</span> <span class="mut">expected</span> · <span class="mut" title="Sum of its players' projected ownership in the simulated field">own ${Math.round(x.ownership)}%</span>${warn}</div>`}
   function order(n){const ix=[...Array(n).keys()];
-    if(sort==="cash"&&R&&R.lineups.length===n)ix.sort((a,b)=>R.lineups[b].cash-R.lineups[a].cash||a-b);return ix}
+    const k=sort==="cash"?"cash":sort==="own"?"ownership":null;
+    if(k&&R&&R.lineups.length===n)ix.sort((a,b)=>R.lineups[b][k]-R.lineups[a][k]||a-b);return ix}
   function clear(){seq++;R=null;err="";busy=false;draw()}
   draw();
   return {run,line,order,clear};
