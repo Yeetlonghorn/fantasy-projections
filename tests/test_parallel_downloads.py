@@ -131,6 +131,7 @@ class Web:
 def web(monkeypatch):
     w = Web()
     monkeypatch.setattr(requests, "get", w.get)
+    monkeypatch.setattr(requests.Session, "get", lambda self, url, **k: w.get(url, **k))  # nflverse
     return w
 
 

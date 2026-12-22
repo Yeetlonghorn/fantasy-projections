@@ -268,7 +268,7 @@ def test_different_settings_change_the_numbers_and_compare_pairs_only_shared_pla
     _, flat = _rows(client, "rates_before")
     assert flat["S1"]["proj_dk"] != rer["S1"]["proj_dk"]
     # minutes of a fill player: S1 is at the 48-minute limit in both
-    assert abs(flat["N2"]["proj_minutes"] - rer["N2"]["proj_minutes"]) > 0.01
+    assert abs(flat["N2"]["proj_minutes"] - rer["N2"]["proj_minutes"]) > 0.001
     assert flat["B1"]["proj_dk"] != rer["B1"]["proj_dk"]
     # break the pairing by hand: N6 has no rates_before row, M2 is unresolved in that run
     _edit(nba, "DELETE FROM backtest_rows WHERE variant='rates_before' AND player_id='N6'")

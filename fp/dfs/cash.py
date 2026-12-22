@@ -20,6 +20,7 @@ from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
+from fp import injuries
 from fp.dfs import field, ownership
 from fp.model import together
 from fp.model.simulate import QUANTILES, unpack_quantiles
@@ -108,9 +109,11 @@ def check_contest(contest: dict) -> dict:
 # --------------------------------------------------------------------------- from the database
 def load_players(con, sport: str, gid: int, run_id: int) -> List[dict]:
     """Every salary row of the slate with its projection and saved simulated numbers (q None = none saved)."""
-    status = ("p.status" if sport == "nba" else
-              "(SELECT i.status FROM injuries i WHERE i.player_id = s.player_id ORDER BY i.updated_at DESC LIMIT 1)")
-    out_col = "p.minutes_source" if sport == "nba" else "NULL"
+    status, out_col, nfl = "p.status", "p.minutes_source", {}
+    if sport != "nba":   # the same statuses the projections use: an Out left over from last week still counts (ADR 0028)
+        status = out_col = "NULL"
+        run = con.execute("SELECT season, week FROM projection_runs WHERE run_id = ?", (run_id,)).fetchone()
+        nfl = injuries.week_statuses(con, run["season"], run["week"]) if run else {}
     rows = con.execute(
         f"""SELECT s.dk_player_id, s.player_id, s.name, s.team, s.position, s.game_id, p.mean AS proj,
                    {status} AS status, {out_col} AS minutes_source, q.q
@@ -120,7 +123,7 @@ def load_players(con, sport: str, gid: int, run_id: int) -> List[dict]:
             WHERE s.draft_group_id = ? ORDER BY s.dk_player_id""", (run_id, gid)).fetchall()
     out = []
     for r in rows:
-        st = r["status"]
+        st = r["status"] if sport == "nba" else (nfl.get(r["player_id"]) or {}).get("status")
         is_out = (st == "OUT" or r["minutes_source"] == "out") if sport == "nba" else st in NFL_OUT
         out.append({"dk_player_id": r["dk_player_id"], "name": r["name"], "team": r["team"],
                     "position": r["position"], "game_id": r["game_id"], "proj": r["proj"], "out": bool(is_out),

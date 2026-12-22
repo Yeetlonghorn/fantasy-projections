@@ -185,3 +185,23 @@ def test_the_page_gets_a_plain_reason_when_cash_cannot_be_worked_out(tmp_path, m
     r = TestClient(app).post("/api/cash", json=body)   # the slate in the fixture locked in 2026
     assert r.status_code == 422 and ("before lock" in r.json()["detail"] or "simulated numbers" in r.json()["detail"])
     assert TestClient(app).post("/api/cash", json=dict(body, sport="nhl")).status_code == 422
+
+
+def test_a_leftover_nfl_out_is_not_scored_as_out(tmp_path):
+    # ADR 0028: last week's Out counts as Questionable until there is news. Cash % must agree with the projections.
+    con = make_fixture_db(tmp_path / "f.db")
+    season, week = con.execute("SELECT season, week FROM games LIMIT 1").fetchone()
+    start = cash.injuries.week_start(con, season, week)
+    con.execute("DELETE FROM injuries")
+    rid = con.execute("INSERT INTO projection_runs (season, week, created_at) VALUES (?,?,'2026-12-01T00:00:00Z')",
+                      (season, week)).lastrowid
+    for i, (pid, days) in enumerate((("old", -2), ("new", 1)), 1):
+        con.execute("INSERT INTO injuries (player_id, raw_name, team, status, source, updated_at, news_updated) "
+                    "VALUES (?,?,'MIA','Out','sleeper','2026-12-01T00:00:00Z',?)",
+                    (pid, pid, (start + timedelta(days=days)).timestamp() * 1000))
+        con.execute("INSERT INTO dk_salaries (draft_group_id, dk_player_id, player_id, name, team, position, "
+                    "roster_positions, salary, fetched_at) VALUES (77,?,?,?,'MIA','RB','RB/FLEX',5000,'2026-12-01T00:00:00Z')",
+                    (i, pid, pid))
+    old, new = cash.load_players(con, "nfl", 77, rid)
+    assert (old["out"], old["tagged"]) == (False, True)
+    assert (new["out"], new["tagged"]) == (True, False)

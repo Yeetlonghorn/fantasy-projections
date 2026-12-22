@@ -21,7 +21,7 @@ function cashBox(o){
     else if(R){const n=R.lineups.length;
       out=`<div class="cashsum"><b>Cash % average ${pct(R.average)}</b> <span class="mut">(break-even ${pct(R.break_even)})</span> · `+
         `cashing of your ${n}: bad night <b>${R.nights.bad}</b>, typical <b>${R.nights.typical}</b>, good <b>${R.nights.good}</b></div>`+
-        `<div class="mut">Against ${R.field.lineups} simulated field lineups${R.field.source==="saved"?" (the saved ownership simulation)":""}, in the same simulated games. Every player is assumed to play; OUT scores 0.`+
+        `<div class="mut">Against ${R.field.lineups} simulated field lineups${R.field.source==="saved"?" (the saved ownership simulation)":""}, in the same simulated games. Every player is assumed active; OUT scores 0.`+
         `${R.missing&&R.missing.length?` No simulated numbers for: ${esc(R.missing.join(", "))} (they score 0).`:""}</div>`}
     o.el.innerHTML=`<h2>Cash %</h2><div class="settings cashset"><label>Contest<select data-c="type">${opts}</select></label>`+
       num("entries","Entries",1,"How many entries the contest takes")+num("paid","Places paid",1,"How many entries get paid")+
