@@ -17,6 +17,7 @@ except ImportError:  # pragma: no cover
 
 from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
+from fp.ingest.sites import ONE_REQUEST, Download, in_background
 
 VERSION = 34  # bump when the API changes; the page warns if the server is older than the page
 
@@ -47,7 +48,7 @@ _WEIGHTS = {"sleeper players/injuries": 4, "nflverse history": 18, "espn schedul
 def current_week() -> tuple[int, int]:
     """(season, week) from Sleeper's NFL state; postseason weeks continue the count (19+)."""
     req = urllib.request.Request("https://api.sleeper.app/v1/state/nfl", headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with ONE_REQUEST["sleeper"], urllib.request.urlopen(req, timeout=30) as r:
         s = json.load(r)
     week = int(s.get("week") or s.get("display_week") or 1)
     if s.get("season_type") == "post":
@@ -55,11 +56,20 @@ def current_week() -> tuple[int, int]:
     return int(s["season"]), max(week, 1)
 
 
-def _step(log, name, fn, *a, **k):
+def _step_start(dl: Download | None) -> float:
+    """When a step began, for its log line: its own download and storing, not the time spent on other sources."""
+    if dl is None:
+        return time.time()
+    dl.wait()
+    return time.time() - dl.seconds
+
+
+def _step(log, name, fn, *a, dl: Download | None = None):
+    """Run one step; dl = the background download it stores."""
     STATUS["step"] = name
-    t = time.time()
+    t = _step_start(dl)
     try:
-        out = fn(*a, **k)
+        out = fn(*a)
         log(f"[ok]   {name}: {out if not isinstance(out, dict) or name == 'draftkings salaries' else ''} ({time.time() - t:.1f}s)")
         return out
     except Exception as e:  # one broken source shouldn't kill the run
@@ -82,7 +92,10 @@ def today_et() -> str:
 def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl", game_day: str | None = None,
         odds_only: bool = False, draft_group: int | None = None, short: bool = False, log=print) -> int | None:
     """Run one sport's pipeline. Returns the new projection run_id. One run at a time per sport.
-    short: NBA only, see run_nba."""
+    short: NBA only, see run_nba.
+
+    Downloads from different sites run at the same time (one thread per site); everything is stored on this thread,
+    one source after another in a fixed order, so the started-games checks see this refresh's kickoff times."""
     if sport == "nba":
         return run_nba(game_day, short=short, log=log)
     if sport != "nfl":
@@ -102,23 +115,34 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
         STATUS.update(season=season, week=week)
         log(f"season {season} week {week}{' (odds only)' if odds_only else ''}")
         con = db.connect()
+        threads = []
         try:
-            _step(log, "sleeper players/injuries", sleeper.fetch_players, con)
+            players = Download(sleeper.download_players)
+            sched = Download(espn.download_schedule, season, week)
+            if draft_group:
+                dk, save_dk = Download(draftkings.download_salaries, draft_group), draftkings.save_salaries
+            else:
+                dk, save_dk = Download(draftkings.download_week_slates, season, week), draftkings.save_week_slates
+            props = Download(rotowire.download_props, season, week)
+            lines = Download(rotowire.download_game_lines, season, week)
+            threads += [in_background(players), in_background(sched), in_background(dk), in_background(props, lines)]
+            _step(log, "sleeper players/injuries", lambda: sleeper.load_players(con, players.get()), dl=players)
             if not odds_only:
                 _step(log, "nflverse history", nflverse.fetch_weekly, con, [season - 1, season])
-            _step(log, "espn schedule", espn.fetch_schedule, con, season, week)
-            if draft_group:
-                _step(log, "draftkings salaries", draftkings.fetch_salaries, con, draft_group)
-            else:
-                _step(log, "draftkings salaries", draftkings.fetch_week_slates, con, season, week)
-            _step(log, "rotowire props", rotowire.fetch_props, con, season, week)
-            _step(log, "rotowire game lines", rotowire.fetch_game_lines, con, season, week)
+            _step(log, "espn schedule", lambda: espn.save_schedule(con, sched.get(), season, week), dl=sched)
+            _step(log, "draftkings salaries", lambda: save_dk(con, dk.get(), now=dk.at), dl=dk)
+            _step(log, "rotowire props",
+                  lambda: rotowire.save_props(con, props.get(), season, week, now=props.at), dl=props)
+            _step(log, "rotowire game lines",
+                  lambda: rotowire.save_game_lines(con, lines.get(), season, week, now=lines.at), dl=lines)
             res = _step(log, "id matching", ids.resolve_all, con)
             for t, r in (res or {}).items():
                 log(f"       {t}: {r.get('matched')}/{r.get('total')}")
             from fp.model import project
             run_id = _step(log, "projections", project.run_projections, con, season, week)
         finally:
+            for th in threads:
+                th.join()
             con.close()
         if run_id:
             STATUS.update(last_ok=datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -188,11 +212,28 @@ def _nba_minutes_weights(con, today: str) -> str:
     return "fitted on %d days, %d rows" % (r["days"], r["rows"])
 
 
+def _nba_dk_download(con, game_day: str, now: datetime) -> Download:
+    """The DraftKings download of a game day, not started. A failure to read the stored slates is raised by its
+    get(), so it counts as a failed DraftKings step and the other sources go on."""
+    from fp.ingest import nba_draftkings
+    try:
+        locked = nba_draftkings.locked_slates(con, now)
+    except Exception as e:
+        err = e
+
+        def failed():
+            raise err
+        return Download(failed)
+    return Download(nba_draftkings.download, game_day, locked)
+
+
 def run_nba(game_day: str | None = None, *, short: bool = False, log=print) -> int | None:
     """NBA pipeline: Sleeper players, ESPN schedule around the game day, box scores of recent final games,
     RotoWire props/lines/team totals, then a market-only projection run (#4) for the game day.
     short = only _NBA_SHORT_STEPS; the projections are made the same way, from what is stored for the other steps.
     game_day None = today's ET date for the schedule window, then the default game day once the schedule is in.
+    From then on DraftKings and RotoWire download in the background (one thread per site) while this thread gets
+    the box scores from ESPN; everything is stored on this thread, one source after another in a fixed order.
     Returns the new run_id, or None when nothing could be projected."""
     from fp.ingest.nba_draftkings import DraftKingsBlocked
     from fp.ingest import nba_draftkings, nba_espn, nba_lineups, nba_rotowire, nba_sleeper
@@ -209,11 +250,11 @@ def run_nba(game_day: str | None = None, *, short: bool = False, log=print) -> i
     st.update(running=True, started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
               progress=0, step="starting", last_error=None, dk_blocked=blocked[0] if blocked else None)
 
-    def step(name, fn, *a):
+    def step(name, fn, *a, dl=None):
         if name not in plan:
             return None
         st["step"] = name
-        t = time.time()
+        t = _step_start(dl)
         try:
             out = fn(*a)
             log(f"[ok]   {name}: {out} ({time.time() - t:.1f}s)")
@@ -233,25 +274,42 @@ def run_nba(game_day: str | None = None, *, short: bool = False, log=print) -> i
     try:
         asked = date.fromisoformat(game_day).isoformat() if game_day else None
         con = nba_db.connect()
+        threads = []
         try:
             step("sleeper nba players", nba_sleeper.fetch_players, con)
             step("espn nba schedule", nba_espn.fetch_schedule, con, asked or today_et())
-            step("espn nba box scores", _nba_box_scores, con, today_et())
-            step("nba backtest", nba_backtest.score_recent, con, today_et())
             game_day = asked or nba_db.default_game_day(con) or today_et()
             st.update(game_day=game_day)
-            step("dk nba salaries", nba_draftkings.fetch, con, game_day)
-            odds = step("rotowire nba odds", nba_rotowire.fetch, con, game_day)
+            dk_now = datetime.now(timezone.utc)  # decides which slates have locked, for the download and the storing
+            dk = None if short else _nba_dk_download(con, game_day, dk_now)  # a short refresh never asks DraftKings
+            prices, lineups = Download(nba_rotowire.download, game_day), Download(nba_lineups.download)
+            threads += [in_background(prices, lineups)] + ([in_background(dk)] if dk else [])
+            step("espn nba box scores", _nba_box_scores, con, today_et())
+            step("nba backtest", nba_backtest.score_recent, con, today_et())
+            settled = asked or nba_db.default_game_day(con) or today_et()
+            if settled != game_day:  # the box score step can refetch a day's games, which can move the default day
+                game_day = settled
+                st.update(game_day=game_day)
+                if dk:
+                    dk.wait()
+                    dk = _nba_dk_download(con, game_day, dk_now)
+                    threads.append(in_background(dk))
+            step("dk nba salaries", lambda: nba_draftkings.save(con, dk.get(), game_day, dk_now), dl=dk)
+            odds = step("rotowire nba odds",
+                        lambda: nba_rotowire.save(con, prices.get(), game_day, prices.at), dl=prices)
             slate = (odds or {}).get("slate_days") or []
             if slate and game_day not in slate:  # RotoWire serves one slate; it may still be the previous day's
                 log(f"[note] RotoWire's odds are for {', '.join(slate)}, not game day {game_day}")
-            step("rotowire nba lineups", nba_lineups.fetch, con, game_day)
+            step("rotowire nba lineups",
+                 lambda: nba_lineups.save(con, lineups.get(), game_day, lineups.at), dl=lineups)
             run_id = step("nba projections", nba_project.build_market_run, con, game_day)
             # after the live run so it never waits: re-runs of newly scored days (~30 s a day, once)
             step("nba re-runs", nba_backtest.rerun_recent, con, today_et())
             step("nba tuning", _nba_tuning, con)
             step("nba minutes weights", _nba_minutes_weights, con, today_et())
         finally:
+            for th in threads:
+                th.join()
             con.close()
         log(f"NBA {'short refresh, ' if short else ''}game day {game_day}: " + (f"run {run_id}" if run_id else "no players with props yet"))
         st["dk_blocked"] = blocked[0] if blocked else None

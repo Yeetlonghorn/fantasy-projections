@@ -18,6 +18,7 @@ except ImportError:  # pragma: no cover
     ZoneInfo = None  # type: ignore
 
 from fp import nba_db
+from fp.ingest.sites import ONE_REQUEST
 from fp.names import search_name
 from fp.nba_teams import norm_team
 
@@ -51,7 +52,8 @@ def http_get(url: str, params: Optional[dict] = None):
     """GET with the project's timeout/User-Agent; retries 429/5xx/timeouts twice (5s, 30s); 403 raises Blocked."""
     for attempt in range(len(_BACKOFF) + 1):
         try:
-            r = requests.get(url, params=params, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+            with ONE_REQUEST["espn"]:
+                r = requests.get(url, params=params, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
             code = getattr(r, "status_code", 200)
             if code == 403:
                 raise Blocked("HTTP 403 from {} (blocked: stopping, see ADR 0006)".format(url))

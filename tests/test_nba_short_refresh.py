@@ -37,9 +37,11 @@ def ran(tmp_path, monkeypatch):
     fake(nba_espn, "fetch_schedule", "schedule")
     fake(pipeline, "_nba_box_scores", "box scores")
     fake(nba_backtest, "score_recent", "backtest")
-    fake(nba_draftkings, "fetch", "salaries")
-    fake(nba_rotowire, "fetch", "odds", {})
-    fake(nba_lineups, "fetch", "lineups")
+    for mod in (nba_draftkings, nba_rotowire, nba_lineups):
+        monkeypatch.setattr(mod, "download", lambda *a, **k: None)
+    fake(nba_draftkings, "save", "salaries")
+    fake(nba_rotowire, "save", "odds", {})
+    fake(nba_lineups, "save", "lineups")
     fake(nba_project, "build_market_run", "projections", 7)
     fake(nba_backtest, "rerun_recent", "re-runs")
     fake(pipeline, "_nba_tuning", "tuning")
@@ -97,6 +99,16 @@ def test_the_refresh_button_is_always_full(ran):
     assert ran == FULL + ["ownership"]
 
 
+def test_a_short_refresh_never_asks_draftkings(monkeypatch, ran):
+    from fp.ingest import nba_draftkings
+    asked = []
+    monkeypatch.setattr(nba_draftkings, "download", lambda *a, **k: asked.append(a))
+    pipeline.run_nba(short=True, log=lambda *a: None)
+    assert (ran, asked) == (SHORT, [])
+    pipeline.run_nba(log=lambda *a: None)
+    assert len(asked) == 1
+
+
 def test_a_short_refresh_keeps_a_draftkings_block_and_skipped_failures_in_the_status(monkeypatch, ran):
     from fp.ingest import nba_draftkings, nba_rotowire
 
@@ -105,8 +117,8 @@ def test_a_short_refresh_keeps_a_draftkings_block_and_skipped_failures_in_the_st
 
     def broken(*a, **k):
         raise ValueError("changed")
-    ok = nba_draftkings.fetch, pipeline._nba_box_scores
-    monkeypatch.setattr(nba_draftkings, "fetch", blocked)
+    ok = nba_draftkings.download, pipeline._nba_box_scores
+    monkeypatch.setattr(nba_draftkings, "download", blocked)
     monkeypatch.setattr(pipeline, "_nba_box_scores", broken)
     st = pipeline.status("nba")
     pipeline.run_nba(log=lambda *a: None)
@@ -118,16 +130,16 @@ def test_a_short_refresh_keeps_a_draftkings_block_and_skipped_failures_in_the_st
         assert (st["dk_blocked"], st["last_error"], st["progress"]) == ("DraftKings blocked us", full_error, 100)
         assert st["last_ok"]
     # its own failure is reported too, and cleared once the step works again
-    odds = nba_rotowire.fetch
-    monkeypatch.setattr(nba_rotowire, "fetch", broken)
+    odds = nba_rotowire.download
+    monkeypatch.setattr(nba_rotowire, "download", broken)
     st["last_ok"] = None
     pipeline.run_nba(short=True, log=lambda *a: None)
     assert "rotowire nba odds" in st["last_error"] and st["last_ok"] is None
-    monkeypatch.setattr(nba_rotowire, "fetch", odds)
+    monkeypatch.setattr(nba_rotowire, "download", odds)
     pipeline.run_nba(short=True, log=lambda *a: None)
     assert st["last_error"] == full_error
     # the next full refresh checks them again
-    monkeypatch.setattr(nba_draftkings, "fetch", ok[0])
+    monkeypatch.setattr(nba_draftkings, "download", ok[0])
     monkeypatch.setattr(pipeline, "_nba_box_scores", ok[1])
     pipeline.run_nba(log=lambda *a: None)
     assert (st["dk_blocked"], st["last_error"]) == (None, None)

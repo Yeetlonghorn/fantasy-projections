@@ -7,6 +7,7 @@ from pathlib import Path
 import requests
 
 from fp import nba_db
+from fp.ingest.sites import ONE_REQUEST
 from fp.names import search_name
 from fp.nba_teams import norm_team
 
@@ -62,7 +63,8 @@ def load_players(con, data: dict) -> int:
 
 
 def fetch_players(con) -> int:
-    r = requests.get(URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    with ONE_REQUEST["sleeper"]:
+        r = requests.get(URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
     r.raise_for_status()
     RAW.mkdir(parents=True, exist_ok=True)
     (RAW / "nba_sleeper_players.json").write_bytes(r.content)

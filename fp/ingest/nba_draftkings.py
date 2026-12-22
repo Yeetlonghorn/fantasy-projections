@@ -10,12 +10,13 @@ import time  # noqa: F401  (fetch pacing; tests patch dk.time.sleep)
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Set
 from zoneinfo import ZoneInfo
 
 import requests  # noqa: F401  (fetch; tests patch dk.requests.get)
 
 from fp.ingest.draftkings import _parse_export
+from fp.ingest.sites import ONE_REQUEST
 from fp.names import search_name
 from fp.nba_teams import norm_team
 
@@ -190,30 +191,37 @@ class DraftKingsBlocked(RuntimeError):
 
 
 def _get(url: str, params: Optional[dict] = None):
-    r = requests.get(url, params=params, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    with ONE_REQUEST["draftkings"]:
+        r = requests.get(url, params=params, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
     if r.status_code in (403, 429):
         raise DraftKingsBlocked(BLOCKED_MSG)  # ADR 0006: respect the block, no retries
     r.raise_for_status()
     return r
 
 
-def fetch(con, game_day: str, now: Optional[datetime] = None, pace: float = 1.0) -> dict:
-    """Lobby -> every Classic slate of the game day -> salary CSVs -> stored and matched."""
-    now = now or datetime.now(timezone.utc)
+def locked_slates(con, now: datetime) -> Set[int]:
+    """Stored slates whose first game has tipped: their salaries are final and not downloaded again."""
+    return {r[0] for r in con.execute(
+        "SELECT s.draft_group_id FROM dk_slates s JOIN dk_salaries d ON d.draft_group_id=s.draft_group_id"
+        " GROUP BY s.draft_group_id HAVING MIN(d.tip_utc) <= ?", (_iso(now),))}
+
+
+def download(game_day: str, locked: Set[int], pace: float = 1.0) -> dict:
+    """Lobby -> the salary CSV of every Classic slate of the game day that is not in locked.
+    {"slates": [(slate, rows)], "error": exception or None}: rows is None for a locked slate and empty for a body
+    that is not a salary CSV. When a CSV is blocked or fails it stops there and returns the slates before it with
+    the error, so they can still be stored."""
     d = RAW / "dk_nba"
     d.mkdir(parents=True, exist_ok=True)
     lr = _get(LOBBY)
     with gzip.open(d / ("lobby_%s.json.gz" % game_day.replace("-", "")), "wb") as f:
         f.write(lr.content)
-    slates, rows_n, kept, skipped, first = 0, 0, [], [], True
+    slates, error, first = [], None, True
     try:
         for g in classic_groups(lr.json(), game_day):
             gid = g["draft_group_id"]
-            have = con.execute("SELECT MIN(tip_utc) FROM dk_salaries WHERE draft_group_id=?", (gid,)).fetchone()[0]
-            known = con.execute("SELECT 1 FROM dk_slates WHERE draft_group_id=?", (gid,)).fetchone()
-            if known and have and have <= _iso(now):
-                kept.append(gid)
-                slates += 1
+            if gid in locked:
+                slates.append((g, None))
                 continue
             if not first:
                 time.sleep(pace)
@@ -224,6 +232,22 @@ def fetch(con, game_day: str, now: Optional[datetime] = None, pace: float = 1.0)
                 rows = parse_csv(cr.text)
             except ValueError:  # not a DK CSV (e.g. an HTML page served with 200)
                 rows = []
+            slates.append((g, rows))
+    except Exception as e:  # raised by save, after the slates before it are stored
+        error = e
+    return {"slates": slates, "error": error}
+
+
+def save(con, got: dict, game_day: str, now: datetime) -> dict:
+    """Store and match download's slates, then raise the error that stopped it, if any."""
+    slates, rows_n, kept, skipped = 0, 0, [], []
+    try:
+        for g, rows in got["slates"]:
+            gid = g["draft_group_id"]
+            if rows is None:
+                kept.append(gid)
+                slates += 1
+                continue
             if not rows:
                 skipped.append(gid)
                 continue
@@ -239,10 +263,18 @@ def fetch(con, game_day: str, now: Optional[datetime] = None, pace: float = 1.0)
                     con.execute("DELETE FROM dk_slates WHERE draft_group_id=?", (twin,))
             rows_n += store_slate(con, gid, g["label"], "lobby", rows, now=now)
             slates += 1
+        if got["error"] is not None:
+            raise got["error"]
     finally:
         matched = match_players(con)  # also after a block: slates stored so far get matched
     return {"slates": slates, "rows": rows_n, "kept": kept, "skipped": skipped, "matched": matched,
             "unmatched": len(unmatched(con, game_day))}
+
+
+def fetch(con, game_day: str, now: Optional[datetime] = None, pace: float = 1.0) -> dict:
+    """Lobby -> every Classic slate of the game day -> salary CSVs -> stored and matched."""
+    now = now or datetime.now(timezone.utc)
+    return save(con, download(game_day, locked_slates(con, now), pace), game_day, now)
 
 
 def _import_twin(con, gid: int, rows: List[dict]) -> Optional[int]:
