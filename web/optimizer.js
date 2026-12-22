@@ -129,14 +129,14 @@ $("csv").onclick=()=>{ // built from the lineups on screen, so the file always m
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv"}));a.download=`dk_lineups_${S.lusDg}.csv`;a.click();
 };
 const OWN=window.fpSport==="nba"?null:ownershipBox({el:$("ownbar"),sport:"nfl",dg:()=>S.run?S.dg:null,redraw:()=>{render();if(S.lus.length)cards()}});
-const CASH=window.fpSport==="nba"?null:cashBox({el:$("cash"),sport:"nfl",state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),owned:lu=>OWN.total(lu),redraw:()=>cards()});
+const CASH=window.fpSport==="nba"?null:cashBox({el:$("cash"),sport:"nfl",state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),owned:i=>OWN.total(S.lus[i],CASH.own(i)),redraw:()=>cards()});
 function show(j){
   $("expo").innerHTML=j.exposure.map(e=>`<tr><td class="l"><span class="pos ${e.position}">${e.position}</span> ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
   S.lus=j.lineups;
   cards();CASH.run();
 }
 function cards(){
-  $("cards").innerHTML=CASH.order(S.lus.length).map(i=>[S.lus[i],i]).map(([lu,i])=>`<div class="card"><div class="h"><span style="flex:none">#${i+1} ${LL.btn(i)}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()}</span></div>${CASH.line(i)}${OWN.line(lu)}<table>`+
+  $("cards").innerHTML=CASH.order(S.lus.length).map(i=>[S.lus[i],i]).map(([lu,i])=>`<div class="card"><div class="h"><span style="flex:none">#${i+1} ${LL.btn(i)}</span><span style="text-align:right">${lu.proj.toFixed(1)} pts · $${lu.salary.toLocaleString()}</span></div>${CASH.line(i)}${OWN.line(lu,CASH.own(i))}<table>`+
     lu.players.map(p=>`<tr><td class="mut">${p.slot}</td><td class="l" title="${esc(p.name)}"><div class="nm"><span class="n">${esc(p.name)}</span>${lowMkt(p)}</div></td><td class="mut">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td>${p.proj.toFixed(1)}</td></tr>`).join("")+"</table></div>").join("");
   LL.marks();
 }

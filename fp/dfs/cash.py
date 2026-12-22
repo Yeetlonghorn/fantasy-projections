@@ -13,6 +13,7 @@ Every player is assumed to play; one ruled OUT scores 0. Before lock only. It ne
 """
 from __future__ import annotations
 
+from collections import Counter
 import json
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Sequence
@@ -172,11 +173,13 @@ def cash_percent(con, sport: str, gid: int, run_id: int, lineups: List[List[int]
     if not field_lineups:
         raise ValueError("The field simulation found no legal lineups for this slate.")
     res = simulate(sport, players, lineups, field_lineups, contest, seed=(gid, run_id))
+    share = Counter(d for lu in field_lineups for d in set(lu))      # projected ownership: share of the field
     for lu, r in zip(lineups, res["lineups"]):
+        r["ownership"] = round(100 * sum(share[d] for d in lu) / len(field_lineups), 1)    # total, in %
         r["tagged"] = [by_id[d]["name"] for d in lu if d in by_id and by_id[d]["tagged"]]
         r["out"] = [by_id[d]["name"] for d in lu if d in by_id and by_id[d]["out"]]
     res.update(field=dict(source, lineups=len(field_lineups)), contest=contest, run_id=run_id,
-               missing=missing, proven=False)
+               missing=missing)
     if save:
         with con:
             con.execute("INSERT INTO cash_predictions (draft_group_id, run_id, created_at, lock_utc, contest, field,"

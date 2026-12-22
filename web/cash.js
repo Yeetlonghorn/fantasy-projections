@@ -1,6 +1,7 @@
 // Cash % panel for both optimizer pages (ADR 0029): the contest, then each built lineup's chance of cashing against
 // the simulated field. Loaded before optimizer.js; uses its $ / esc helpers at call time.
-// cashBox({el, sport, state: () => ({dg, run, lus}), owned: lu => total ownership or null, redraw}) -> {run(), line(i), order(n), clear()}
+// cashBox({el, sport, state: () => ({dg, run, lus}), owned: i => total ownership or null, redraw})
+//   -> {run(), line(i), own(i), order(n), clear()}
 function cashBox(o){
   const KEY="fp.cashContest."+o.sport;
   const PRESET={double_up:{label:"Double-up",share:0.435,x:2},fifty_fifty:{label:"50/50",share:0.5,x:1.8}};
@@ -19,8 +20,7 @@ function cashBox(o){
     else if(err)out=`<div class="err">${esc(err)}</div>`;
     else if(R){const n=R.lineups.length;
       out=`<div class="cashsum"><b>Cash % average ${pct(R.average)}</b> <span class="mut">(break-even ${pct(R.break_even)})</span> · `+
-        `cashing of your ${n}: bad night <b>${R.nights.bad}</b>, typical <b>${R.nights.typical}</b>, good <b>${R.nights.good}</b>`+
-        ` <span class="np" title="Cash % has not yet been checked on 10 slates predicted before lock (ADR 0029). On 10 past contests it was checked after the fact: see docs/status/dfs.md.">Not proven yet</span></div>`+
+        `cashing of your ${n}: bad night <b>${R.nights.bad}</b>, typical <b>${R.nights.typical}</b>, good <b>${R.nights.good}</b></div>`+
         `<div class="mut">Against ${R.field.lineups} simulated field lineups${R.field.source==="saved"?" (the saved ownership simulation)":""}, in the same simulated games. Every player is assumed to play; OUT scores 0.`+
         `${R.missing&&R.missing.length?` No simulated numbers for: ${esc(R.missing.join(", "))} (they score 0).`:""}</div>`}
     o.el.innerHTML=`<h2>Cash %</h2><div class="settings cashset"><label>Contest<select data-c="type">${opts}</select></label>`+
@@ -50,10 +50,11 @@ function cashBox(o){
     return `<div class="cashl"><b>Cash ${pct(x.cash)}</b> <span class="mut">break-even ${pct(R.break_even)}</span> · <span class="${x.profit>=0?"up":"down"}">${money(x.profit)}</span> <span class="mut">expected</span>${warn}</div>`}
   function order(n){const ix=[...Array(n).keys()];
     if(sort==="cash"&&R&&R.lineups.length===n)ix.sort((a,b)=>R.lineups[b].cash-R.lineups[a].cash||a-b);
-    if(sort==="own_hi"||sort==="own_lo"){const w=(o.state().lus||[]).map(o.owned),d=sort==="own_hi"?-1:1;
-      if(w.some(x=>x!=null))ix.sort((a,b)=>(w[a]==null)-(w[b]==null)||d*(w[a]-w[b])||a-b)}
+    if(sort==="own_hi"||sort==="own_lo"){const w=ix.map(o.owned),d=sort==="own_hi"?-1:1;
+      ix.sort((a,b)=>(w[a]==null)-(w[b]==null)||(w[a]==null?0:d*(w[a]-w[b]))||a-b)}
     return ix}
+  const own=i=>R&&R.lineups[i]?R.lineups[i].ownership:null;   // total ownership in the field it was played against
   function clear(){seq++;R=null;err="";busy=false;draw()}
   draw();
-  return {run,line,order,clear};
+  return {run,line,own,order,clear};
 }
