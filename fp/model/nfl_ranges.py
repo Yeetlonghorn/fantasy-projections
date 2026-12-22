@@ -104,7 +104,8 @@ class Walk:
 
 
 class NflRanges:
-    """Factors and yards per touch of every player for one week, from player_week_stats before it."""
+    """Factors and yards per touch of every player for one week, from player_week_stats before it. Kept between runs
+    (fp.model.reuse): built once, never changed after."""
 
     def __init__(self, con, season: int, week: int, gsis_map: Dict[str, str], cfg: Optional[Dict[str, Any]] = None):
         self.cfg = params() if cfg is None else cfg

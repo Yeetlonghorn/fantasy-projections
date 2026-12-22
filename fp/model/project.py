@@ -12,13 +12,15 @@ defaults; any per-team/per-player failure is logged in projection_runs.notes, ne
 from __future__ import annotations
 
 import argparse
+import copy
 import logging
 import sqlite3
 import sys
 import traceback
 from collections import defaultdict
 from datetime import datetime, timezone
-from typing import Optional
+from types import MappingProxyType
+from typing import Mapping, NamedTuple, Optional
 
 from fp import db, injuries
 from fp.markets import IDP_POSITIONS, SCORING, SCORING_SYSTEMS
@@ -26,12 +28,13 @@ from fp.model import dst as dst_mod
 from fp.model import dst_sacks
 from fp.model import idp as idp_mod
 from fp.model import kicker as kicker_mod
+from fp.model import nfl_ranges, reuse
 from fp.model.nfl_ranges import NflRanges, resolve_market
 from fp.model.props import market_consensus
 from fp.model.scoring import DST_WEIGHTS
 from fp.model.simulate import fantasy_distribution
 from fp.model.team import build_team_contexts, week_games
-from fp.model.usage import allocate_team, availability, load_history, recent_player_rows
+from fp.model.usage import VOLUME_COLUMNS, allocate_team, availability, load_history, recent_player_rows
 from fp.teams import norm_team
 
 log = logging.getLogger("fp.model")
@@ -40,6 +43,9 @@ POSITIONS = ("QB", "RB", "WR", "TE")
 DEF_POS_MAP = {"K": "K", "PK": "K", "LB": "LB", "ILB": "LB", "OLB": "LB", "MLB": "LB",
                "DB": "DB", "CB": "DB", "S": "DB", "SS": "DB", "FS": "DB"}
 KICK_IDP_MARKETS = {"fg_made", "xp_made", "kicking_pts", "tackles", "tackles_solo", "tackle_assists", "def_sacks"}
+# player_week_stats columns kickers and IDP use (any other is not read)
+KICK_IDP_COLUMNS = ("season", "week", "team", "fg_att", "fg_made", "fg_made_0_39", "fg_made_40_49", "fg_made_50p",
+                    "xp_att", "xp_made", "tackles", "tackles_solo", "tackle_assists")
 SKIP_PLAYER_STATUS = {"inactive", "practice squad"}
 OUT_PLAYER_STATUS = {"injured reserve", "physically unable to perform", "suspended", "non football injury"}
 
@@ -136,16 +142,57 @@ def _lb_db_cap(prow_all: list[dict], tw: dict, real: set) -> float:
     return min(max(num / den + 0.05, 0.65), 0.92) if den > 500 else idp_mod.LB_DB_SHARE
 
 
-def project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes, inj):
-    """Kicker + IDP stat rows and fp rows (std/half/ppr). Degrades to model/replacement levels without data."""
-    rosters = build_def_rosters(con, set(ctx), by_player, inj)
-    rows_by_pid, prow_all = recent_player_rows(con, season, week, gsis_map, n=kicker_mod.KICK_GAMES)
-    team_rows = [dict(r) for r in _q(con, """SELECT * FROM team_week_stats WHERE (season=? AND week<?) OR season=?
+class KickIdpHistory(NamedTuple):
+    """What kickers and IDP need from past weeks. Kept between runs (fp.model.reuse): read only."""
+    rows: Mapping[str, tuple]           # player_id -> his last weeks, newest first
+    team_tackles: Mapping[tuple, float]
+    league_rate: float
+    team_rate: Mapping[str, float]
+    share: float
+
+
+def kick_idp_history(con, season: int, week: int, gsis_map: dict) -> KickIdpHistory:
+    rows_by_pid, prow_all = recent_player_rows(con, season, week, gsis_map, n=kicker_mod.KICK_GAMES,
+                                               columns=KICK_IDP_COLUMNS)
+    team_rows = [dict(r) for r in con.execute("""SELECT season, week, team, opp, plays, def_tackles
+                                              FROM team_week_stats WHERE (season=? AND week<?) OR season=?
                                               ORDER BY season DESC, week DESC""", (season, week, season - 1))]
     tw = idp_mod.team_week_tackles(team_rows, prow_all)
     real = {(r["season"], r["week"], norm_team(r["team"])) for r in team_rows if r.get("def_tackles") is not None}
     league_rate, team_rate = idp_mod.tackle_rates(team_rows, tw)
     share = _lb_db_cap(prow_all, tw, real)
+    rows = {pid: tuple(MappingProxyType(r) for r in rs) for pid, rs in rows_by_pid.items()}
+    return KickIdpHistory(MappingProxyType(rows), MappingProxyType(tw), league_rate, MappingProxyType(team_rate), share)
+
+
+def usage_history(con, season: int, week: int, gsis_map: dict) -> Mapping[str, Mapping[str, float]]:
+    """load_history, read only (kept between runs)."""
+    hist = load_history(con, season, week, gsis_map)
+    return MappingProxyType({pid: MappingProxyType(h) for pid, h in hist.items()})
+
+
+def _history_checks(season: int, week: int) -> list:
+    """Every stored value the saved history reads. A column, table or season it starts to read must be added here."""
+    text, whole, real = reuse.text, reuse.whole, reuse.real
+    past = " WHERE (season=? AND week<?) OR season=?"
+    args = (season, week, season - 1)
+    who = ("gsis_id", "player_id", "position", "team")
+    stats = [x for x in dict.fromkeys(VOLUME_COLUMNS + KICK_IDP_COLUMNS) if x not in who + ("season", "week")]
+    return [
+        ("SELECT " + ", ".join([text(x) for x in who] + [whole("season"), whole("week")] + [real(x) for x in stats]) +
+         " FROM player_week_stats" + past, args),
+        ("SELECT " + ", ".join([text("team"), text("opp"), whole("season"), whole("week"), real("plays"),
+                                real("def_tackles")]) + " FROM team_week_stats" + past, args),
+        ("SELECT " + text("gsis_id") + ", " + text("player_id") + " FROM players WHERE gsis_id IS NOT NULL", ())]
+
+
+def project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes, inj,
+                        history: Optional[KickIdpHistory] = None):
+    """Kicker + IDP stat rows and fp rows (std/half/ppr). Degrades to model/replacement levels without data."""
+    rosters = build_def_rosters(con, set(ctx), by_player, inj)
+    if history is None:
+        history = kick_idp_history(con, season, week, gsis_map)
+    rows_by_pid, tw, league_rate, team_rate, share = history
     stat_rows, fp_rows = [], []
     counts = {"K": 0, "LB": 0, "DB": 0}
     for team, roster in sorted(rosters.items()):
@@ -259,9 +306,29 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
         market = market_consensus(con, season, week)
     except Exception as e:  # noqa: BLE001
         market, _ = {}, notes.append(f"props consensus failed: {e}")
-    gsis_map = {r["gsis_id"]: r["player_id"] for r in _q(con, "SELECT gsis_id, player_id FROM players WHERE gsis_id IS NOT NULL")}
+    # past weeks only, reused from the last run of the week when none of it changed (fp.model.reuse)
+    ranges_error, kick_idp = None, None
+    with reuse.NFL.open(con, (season, week), _history_checks(season, week)) as saved:
+        # read errors are raised here, not turned into "no rows" (_q): an empty history must not be kept
+        gsis_map = {r["gsis_id"]: r["player_id"] for r in con.execute(
+            "SELECT gsis_id, player_id FROM players WHERE gsis_id IS NOT NULL")}
+        try:
+            hist = saved.get("usage", None, lambda: usage_history(con, season, week, gsis_map))
+        except sqlite3.Error as e:
+            hist = {}
+            notes.append(f"player usage history failed, replacement levels used: {e}")
+        try:
+            cfg = nfl_ranges.params() if ranges_cfg is None else ranges_cfg
+            player_ranges = saved.get("ranges", cfg, lambda: NflRanges(con, season, week, gsis_map, copy.deepcopy(cfg)))
+        except Exception as e:  # noqa: BLE001
+            ranges_error = e
+        try:
+            kick_idp = saved.get("kick_idp", None, lambda: kick_idp_history(con, season, week, gsis_map))
+        except Exception as e:  # noqa: BLE001 - project_kickers_idp tries again below and notes the failure
+            log.warning("kicker / IDP history failed: %s", e)
     try:
-        player_ranges = NflRanges(con, season, week, gsis_map, ranges_cfg)
+        if ranges_error is not None:
+            raise ranges_error
         market = resolve_market(market, player_ranges, {r["player_id"]: r["position"] for r in _q(
             con, "SELECT player_id, position FROM players")})
     except Exception as e:  # noqa: BLE001 - the old fixed ranges for the whole run, never half of each
@@ -270,7 +337,6 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
     by_player: dict[str, dict] = {}
     for (pid, mkt), v in market.items():
         by_player.setdefault(pid, {})[mkt] = (v["mean"], v["n_books"])
-    hist = load_history(con, season, week, gsis_map)
     inj = injuries.week_statuses(con, season, week)
     rosters = build_rosters(con, set(ctx), market, notes, inj)
     n_carried = sum(1 for ps in rosters.values() for p in ps if (inj.get(p["pid"]) or {}).get("carried_out"))
@@ -342,7 +408,8 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
             notes.append(f"{team}: DST failed")
 
     try:
-        k_stats, k_fp, kd_counts = project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes, inj)
+        k_stats, k_fp, kd_counts = project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes, inj,
+                                                       kick_idp)
         stat_rows += k_stats
         fp_rows += k_fp
     except Exception:  # noqa: BLE001

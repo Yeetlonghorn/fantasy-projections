@@ -56,6 +56,11 @@ RUSH_TD = {"RB": 0.032, "QB": 0.05, "WR": 0.02, "TE": 0.05}
 FUM_PER_TOUCH = {"QB": 0.0035, "RB": 0.003, "WR": 0.004, "TE": 0.004}
 
 
+# player_week_stats columns the history is built from; fp.model.project checks exactly these before reusing it
+VOLUME_COLUMNS = ("targets", "rec", "rec_yds", "rec_tds", "rush_att", "rush_yds", "rush_tds", "pass_att", "pass_cmp",
+                  "pass_yds", "pass_tds", "pass_int", "fumbles_lost", "two_pt")
+
+
 def availability(status: str | None) -> float:
     s = (status or "").strip().lower()
     if s in OUT_STATUSES:
@@ -66,13 +71,12 @@ def availability(status: str | None) -> float:
 
 
 def load_history(con: sqlite3.Connection, season: int, week: int, gsis_map: dict[str, str]) -> dict[str, dict]:
-    """player_id -> recency-weighted usage summary over his last N_GAMES (current week excluded)."""
-    try:
-        rows = con.execute(
-            """SELECT * FROM player_week_stats WHERE (season=? AND week<?) OR season=?
-               ORDER BY season DESC, week DESC""", (season, week, season - 1)).fetchall()
-    except sqlite3.Error:
-        return {}
+    """player_id -> recency-weighted usage summary over his last N_GAMES (current week excluded). A database error is
+    raised, never returned as "no history": the result is kept for later runs (fp.model.reuse)."""
+    rows = con.execute(
+        f"""SELECT season, week, team, gsis_id, player_id, {", ".join(VOLUME_COLUMNS)}
+            FROM player_week_stats WHERE (season=? AND week<?) OR season=?
+            ORDER BY season DESC, week DESC""", (season, week, season - 1)).fetchall()
     team_tot = defaultdict(lambda: [0.0, 0.0])
     per_player = defaultdict(list)
     for r in rows:
@@ -82,8 +86,7 @@ def load_history(con: sqlite3.Connection, season: int, week: int, gsis_map: dict
         pid = r["player_id"] or gsis_map.get(r["gsis_id"])
         if pid and len(per_player[pid]) < N_GAMES:
             per_player[pid].append(r)
-    keys = ["targets", "rec", "rec_yds", "rec_tds", "rush_att", "rush_yds", "rush_tds", "pass_att", "pass_cmp",
-            "pass_yds", "pass_tds", "pass_int", "fumbles_lost", "two_pt"]
+    keys = VOLUME_COLUMNS
     out = {}
     for pid, rs in per_player.items():
         h = {k: 0.0 for k in keys}
@@ -380,15 +383,15 @@ def reconcile_passing(out: dict, qb: str, qb_weight: float = RECONCILE_QB_W) -> 
 
 
 def recent_player_rows(con: sqlite3.Connection, season: int, week: int, gsis_map: dict[str, str],
-                       positions: tuple[str, ...] | None = None, n: int = N_GAMES) -> tuple[dict, list]:
+                       positions: tuple[str, ...] | None = None, n: int = N_GAMES,
+                       columns: tuple[str, ...] = ()) -> tuple[dict, list]:
     """({player_id: [row dicts, most recent first, <= n]}, all row dicts) from player_week_stats for the
-    current season before `week` and the previous season. Columns missing in an old DB read as None."""
-    try:
-        rows = con.execute(
-            """SELECT * FROM player_week_stats WHERE (season=? AND week<?) OR season=?
-               ORDER BY season DESC, week DESC""", (season, week, season - 1)).fetchall()
-    except sqlite3.Error:
-        return {}, []
+    current season before `week` and the previous season. columns: what the rows need besides who and position
+    (none = all). A database error is raised, as in load_history."""
+    what = ", ".join(dict.fromkeys(("gsis_id", "player_id", "position") + tuple(columns))) if columns else "*"
+    rows = con.execute(
+        f"""SELECT {what} FROM player_week_stats WHERE (season=? AND week<?) OR season=?
+            ORDER BY season DESC, week DESC""", (season, week, season - 1)).fetchall()
     per, alls = defaultdict(list), []
     for r in rows:
         d = dict(r)
