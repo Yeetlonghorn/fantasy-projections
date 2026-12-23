@@ -84,8 +84,26 @@ def test_the_ends_of_the_slider():
     m, v = ep.moments(nights(np.random.default_rng(3), 5), 10.0, 20.0)
     c, limit = ep.smallest_swing(m, v, 9, 0)
     assert limit == 0 and c[int(np.argmax(m))] == 9
-    c, _ = ep.smallest_swing(m, v, 9, 1)
-    assert c @ v @ c == pytest.approx(min(x @ v @ x for x in splits(5, 9, exact=True)), rel=.005)
+    c, limit = ep.smallest_swing(m, v, 9, 1)
+    even = ep.even_split(m, 9)
+    assert limit <= 9 * m.max() - m @ even + 1e-9
+    assert c @ v @ c == pytest.approx(min(x @ v @ x for x in splits(5, 9, exact=True) if m @ x >= 9 * m.max() - limit - 1e-9), rel=.005)
+
+
+def test_smallest_swings_is_not_the_weakest_lineup():
+    # A lineup that nearly always misses swings little. The right end must not fill up with it.
+    won = nights(np.random.default_rng(6), 5, 2000)
+    won[4] = np.random.default_rng(7).random(2000) < .04
+    p = ep.plan(won, 10.0, 20.0, "choice", max_entries=10, give_up=1)
+    assert p["counts"][4] <= 2                                                    # an even split plays it twice
+    assert p["plan"]["profit"] >= p["even"]["profit"] - 1e-6 and p["plan"]["swing"] <= p["even"]["swing"] + 1e-6
+
+
+def test_lineups_that_only_pay_together_are_found():
+    a = np.array([1, 0] * 50 + [1, 1] * 5, dtype=float)
+    won = np.vstack([a, np.r_[1 - a[:100], np.ones(10)]])                         # one of the two always cashes
+    p = ep.plan(won, 10.0, 20.0, "bankroll", max_entries=5, bankroll=30, stake="aggressive")
+    assert min(p["counts"]) >= 1 and p["skip"] is None
 
 
 # ---- the numbers in the table

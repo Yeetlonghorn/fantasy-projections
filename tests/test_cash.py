@@ -263,9 +263,23 @@ def test_plan_asks_for_new_cash_percent_when_the_nights_are_gone_or_someone_is_r
                 " (SELECT player_id FROM fp_projections WHERE run_id = ? AND status IS NOT 'OUT' LIMIT 1)", (rid, rid))
     with pytest.raises(cash.StaleCash, match="OUT"):
         cash.plan_entries(con, "nba", res["cash_id"], "single", now=before)
-    cash._NIGHTS.clear()                                          # a server restart
+    cash._KEPT.clear()                                          # a server restart
     with pytest.raises(cash.StaleCash):
         cash.plan_entries(con, "nba", res["cash_id"], "single", now=before)
+
+
+def test_an_nba_player_ruled_out_in_a_newer_run_stops_the_plan(shown):
+    con, rid, before, res = shown  # noqa: F811
+    lu = json.loads(con.execute("SELECT lineups FROM cash_predictions").fetchone()[0])[0]
+    P = nba_players()
+    add_run(con, P, LOCK - timedelta(hours=2))                    # newer projections, nobody new OUT: the plan stands
+    assert cash.plan_entries(con, "nba", res["cash_id"], "single", now=before)["way"] == "single"
+    p = next(p for p in P if p["dk_player_id"] == lu[0])
+    p["out"] = True
+    add_run(con, P, LOCK - timedelta(minutes=90))
+    with pytest.raises(ValueError, match="Ruled OUT since") as e:
+        cash.plan_entries(con, "nba", res["cash_id"], "single", now=before)
+    assert p["name"] in str(e.value) and not isinstance(e.value, cash.StaleCash)     # new Cash % would not help
 
 
 def test_only_the_last_few_nights_are_kept(shown):
@@ -273,7 +287,7 @@ def test_only_the_last_few_nights_are_kept(shown):
     lus = json.loads(con.execute("SELECT lineups FROM cash_predictions").fetchone()[0])
     for _ in range(cash.NIGHTS_KEPT):
         cash.cash_percent(con, "nba", 77, rid, lus, DU, now=before)
-    assert len(cash._NIGHTS) == cash.NIGHTS_KEPT and ("nba", res["cash_id"]) not in cash._NIGHTS
+    assert len(cash._KEPT) == cash.NIGHTS_KEPT and ("nba", res["cash_id"]) not in cash._KEPT
 
 
 def test_old_databases_get_the_plan_column(tmp_path):

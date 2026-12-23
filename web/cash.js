@@ -10,7 +10,7 @@ function cashBox(o){
   let R=null,err="",busy=false,sort="built",seq=0;
   o.el.innerHTML="<div></div><div class='ep'></div>";
   const el=o.el.firstChild;
-  const PLAN=entryPlan({el:o.el.lastChild,sport:o.sport,cash:()=>R,rerun:()=>run(),redraw:()=>o.redraw()});
+  const PLAN=entryPlan({el:o.el.lastChild,sport:o.sport,cash:()=>busy?null:R,rerun:()=>run(),redraw:()=>o.redraw()});
   const pct=v=>Math.round(100*v)+"%";
   const money=v=>(v<0?"-$":"+$")+Math.abs(v).toFixed(2);
   const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(C))}catch(e){}};
@@ -38,7 +38,7 @@ function cashBox(o){
   }
   async function run(){
     const st=o.state();if(!st.lus||!st.lus.length||!st.dg||!st.run){R=null;err="";PLAN.clear();draw();return}
-    const my=++seq;busy=true;err="";PLAN.clear();draw();
+    const my=++seq;busy=true;err="";PLAN.clear();draw();o.redraw();   // the old plan leaves the cards at once
     try{const r=await fetch("/api/cash",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sport:o.sport,draft_group_id:st.dg,run_id:st.run,
         lineups:st.lus.map(lu=>lu.players.map(p=>p.dk_player_id)),entries:C.entries,paid:C.paid,fee:C.fee,prize:C.prize})});
       if(my!==seq)return;

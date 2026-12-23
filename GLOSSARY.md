@@ -140,7 +140,7 @@ How far a night's profit usually lands from the expected profit: the standard de
 _Avoid_: variance (on the page), risk
 
 **Even split**:
-The same number of entries spread equally over all built lineups; the comparison row for an entry plan.
+The same number of entries spread equally over all the built lineups that may be entered; the comparison row for an entry plan.
 
 **Exposure**:
 The share of the Owner's generated lineups that contain a player.

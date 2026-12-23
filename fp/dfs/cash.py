@@ -165,8 +165,8 @@ def field_for(con, sport: str, gid: int, run_id: int, sl: dict, out_ids=frozense
 # The simulated nights of the last few Cash % requests, so the entry plan (and its slider) never simulates again.
 # (sport, cash_id) -> {won [lineups, nights], out: everyone OUT at the time, ...}. Lost on a restart: see StaleCash.
 NIGHTS_KEPT = 6
-_NIGHTS: "OrderedDict[tuple, dict]" = OrderedDict()
-_NIGHTS_LOCK = threading.Lock()
+_KEPT: "OrderedDict[tuple, dict]" = OrderedDict()
+_KEPT_LOCK = threading.Lock()
 
 
 class StaleCash(ValueError):
@@ -215,15 +215,15 @@ def cash_percent(con, sport: str, gid: int, run_id: int, lineups: List[List[int]
                 (gid, run_id, ownership._iso(now), ownership._iso(sl["lock"]), json.dumps(contest),
                  json.dumps(res["field"]), json.dumps(lineups), json.dumps([round(r["cash"], 4) for r in res["lineups"]])))
         res["cash_id"] = cur.lastrowid
-        with _NIGHTS_LOCK:
-            _NIGHTS.pop((sport, cur.lastrowid), None)
-            _NIGHTS[(sport, cur.lastrowid)] = {
-                "won": won, "contest": contest, "gid": gid, "run_id": run_id, "out": _out_ids(players),
+        with _KEPT_LOCK:
+            _KEPT.pop((sport, cur.lastrowid), None)
+            _KEPT[(sport, cur.lastrowid)] = {
+                "won": won, "contest": contest, "players": {d for lu in lineups for d in lu}, "gid": gid, "run_id": run_id, "out": _out_ids(players),
                 # a player who scores 0 (OUT, or no simulated numbers) makes a lineup that nearly always misses
                 "usable": [not any(d in by_id and (by_id[d]["out"] or by_id[d]["q"] is None) for d in lu)
                            for lu in lineups]}
-            while len(_NIGHTS) > NIGHTS_KEPT:
-                _NIGHTS.popitem(last=False)
+            while len(_KEPT) > NIGHTS_KEPT:
+                _KEPT.popitem(last=False)
     return res
 
 
@@ -236,8 +236,8 @@ def plan_entries(con, sport: str, cash_id: int, way: str, max_entries: Optional[
     now = now or datetime.now(timezone.utc)
     if sport == "nba" and way == "bankroll":
         raise ValueError("No bankroll plan for NBA yet: NBA Cash % beat a simple guess in only 2 of 6 past contests.")
-    with _NIGHTS_LOCK:
-        kept = _NIGHTS.get((sport, cash_id))
+    with _KEPT_LOCK:
+        kept = _KEPT.get((sport, cash_id))
     if kept is None:
         raise StaleCash("Cash % has to be worked out again first.")
     sl = ownership.slate(con, sport, kept["gid"])
@@ -245,6 +245,15 @@ def plan_entries(con, sport: str, cash_id: int, way: str, max_entries: Optional[
         raise ValueError("The entry plan is for before lock only: this slate has started.")
     if _out_ids(load_players(con, sport, kept["gid"], kept["run_id"])) != kept["out"]:
         raise StaleCash("The players ruled OUT have changed since this Cash % was worked out.")
+    if sport == "nba":                            # an NBA run keeps the statuses it was built with: ask the newest one
+        newest = con.execute("SELECT MAX(run_id) FROM projection_runs WHERE game_day ="
+                             " (SELECT game_day FROM projection_runs WHERE run_id = ?)", (kept["run_id"],)).fetchone()[0]
+        if newest != kept["run_id"]:
+            gone = [p["name"] for p in load_players(con, sport, kept["gid"], newest)
+                    if p["out"] and p["dk_player_id"] in kept["players"] - kept["out"]]
+            if gone:
+                raise ValueError("Ruled OUT since these projections: %s. Reload the page and build new lineups."
+                                 % ", ".join(gone))
     c = kept["contest"]
     res = entry_plan.plan(kept["won"], c["fee"], c["prize"], way, max_entries, bankroll, stake, give_up, kept["usable"])
     res["left_out"] = [i for i, ok in enumerate(kept["usable"]) if not ok]

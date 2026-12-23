@@ -9,7 +9,8 @@ profit of a night = prize x sum(c x won) - fee x entries. Ways to decide:
   growth, the Kelly approach). stake = a quarter, half (default) or all of the bankroll. Never costs more than the
   bankroll.
 - choice: all max_entries, the smallest swing (standard deviation of profit) that gives up no more expected profit
-  than the slider allows. give_up 0 = the most profitable plan, 1 = the smallest swing there is.
+  than the slider allows. give_up 0 = the most profitable plan, 1 = the smallest swing there is, but never
+  expected to earn less than an even split (a lineup that nearly always misses swings little too).
 
 It only chooses among built lineups. Your own entries do not compete with each other in the simulated nights.
 """
@@ -102,21 +103,27 @@ def _climb_two(profit: np.ndarray, cov: np.ndarray, c: np.ndarray, least: float)
 
 def best_for_bankroll(profit: np.ndarray, cov: np.ndarray, max_entries: int, bankroll: float) -> np.ndarray:
     """Counts with the highest growth value, at most max_entries in all. bankroll = after the stake setting."""
-    return _climb(profit, cov / (2.0 * bankroll), max_entries, np.zeros(len(profit), dtype=int), exact=False)
+    # From nothing, and from an even split: two lineups that only pay together are not found one entry at a time.
+    starts = (np.zeros(len(profit), dtype=int), even_split(profit, max_entries))
+    plans = [_climb(profit, cov / (2.0 * bankroll), max_entries, s, exact=False) for s in starts]
+    return max(plans, key=lambda c: growth_value(c, profit, cov, bankroll))
 
 
 def smallest_swing(profit: np.ndarray, cov: np.ndarray, entries: int, give_up: float) -> Tuple[np.ndarray, float]:
     """(counts, limit in $): the smallest swing with exactly `entries` entries that gives up at most `limit` of the
-    best lineup's expected profit; limit = give_up x what the smallest swing of all gives up."""
+    best lineup's expected profit; limit = give_up x what the smallest swing of all gives up, or what an even split
+    gives up when that is less."""
     best = np.zeros(len(profit), dtype=int)
     best[int(np.argmax(profit))] = entries
     calm = _climb(np.zeros(len(profit)), cov, entries, np.zeros(len(profit), dtype=int), exact=True)
-    limit = give_up * max(0.0, float(profit @ (best - calm)))
-    if give_up >= 1:
+    even = even_split(profit, entries)
+    most = max(0.0, min(float(profit @ (best - calm)), float(profit @ (best - even))))
+    limit = give_up * most
+    if give_up >= 1 and profit @ (best - calm) <= most + EPS:
         return calm, limit
     least = float(profit @ best) - limit
     var = lambda c: float(c @ cov @ c)  # noqa: E731
-    tries = [best]
+    tries = [best] + ([even] if profit @ even >= least - EPS else [])
     # Weigh profit against variance: the heavier profit counts, the closer to the best lineup. Halve in on the limit.
     lo, hi, c = 0.0, 1.0, calm
     while hi < 1e9:
