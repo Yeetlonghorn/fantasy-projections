@@ -2,7 +2,8 @@
 against the real field.
 
 Only what was known before lock is used: the last projection run before lock, with the simulated numbers it saved, and
-the ownership saved last before lock with its lineups. TUNED = the first ten contests: the ownership settings were
+the last ownership whose projections were read before lock, with its lineups (as on the site, those are simulated again
+when that last run ruled one of their players out). TUNED = the first ten contests: the ownership settings were
 fitted on them (ADR 0030) and nothing was saved before their lock yet, so everything is worked out again from their
 last run before lock (fp.dfs.cash_eval). They are shown as tuning and never count. An NFL player ruled Out before lock
 is played as active: past injuries are not stored.
@@ -28,6 +29,7 @@ from fp.names import search_name
 TUNED = frozenset(("198612516", "198649597", "198675548", "198784129", "198787995", "198793929", "198813326", "198815765",
                    "198848986", "198967781"))
 MIN_ENTRIES = 50
+MIN_READ = 0.9              # share of the entries whose lineup we must be able to read
 POPULAR = 10.0              # percent owned, in our field or the real one
 GIVEN = (0.55, 0.65)        # "lineups given 60%"
 METHOD = 1                  # raise it when the scoring changes: every contest is then scored again
@@ -58,15 +60,14 @@ def field_points(lineups: List[List[int]], players: List[dict]) -> float:
     return float(np.mean([sum(pts.get(d, 0.0) for d in lu) for lu in lineups]))
 
 
-def measure(sport: str, players: List[dict], entries: List[dict], our_field: List[List[int]], own: Dict[int, float],
+def measure(sport: str, players: List[dict], simulated: List[dict], entries: List[dict], our_field: List[List[int]], own: Dict[int, float],
             base: Dict[int, float], actual: Dict[str, float], contest: dict, seed: Tuple[int, int]) -> Dict[str, scorecard.Row]:
-    """One contest's rows; each contest weighs the same in a measure, except the lineups given 60%, which are counted."""
-    projected = [p for p in players if p["proj"] is not None]
+    """One contest's rows. simulated = the players the simulated games are drawn for. Each contest weighs the same in a measure, except the lineups given 60%, which are counted."""
     ids = [e["ids"] for e in entries]
     cashed = np.array([e["cashed"] for e in entries], dtype=float)
-    said = lambda s: np.array([x["cash"] for x in cash.simulate(sport, projected, ids, our_field, contest, seed=s)["lineups"]])  # noqa: E731
+    said = lambda s: np.array([x["cash"] for x in cash.simulate(sport, simulated, ids, our_field, contest, seed=s)["lineups"]])  # noqa: E731
     ours, again = said(seed), said(tuple(seed) + (1,))
-    scores, _rng = cash.slate_scores(sport, projected, [ids], seed)
+    scores, _rng = cash.slate_scores(sport, simulated, [ids], seed)
     real = against_each_other(scores[0], int(contest["entries"]), int(contest["paid"]))
     brier = float(((ours - cashed) ** 2).mean())
     guess = float(((contest["paid"] / contest["entries"] - cashed) ** 2).mean())
@@ -86,7 +87,7 @@ def measure(sport: str, players: List[dict], entries: List[dict], our_field: Lis
         "cash.draws": (100 * float(abs(ours - again).mean()), 1.0, len(ids))}
     if given.any():
         rows["cash.given60"] = (float(cashed[given].sum()), float(given.sum()), int(given.sum()))
-    return rows
+    return {k: r for k, r in rows.items() if np.isfinite(r[0]) and r[1] > 0}    # nobody 10%+ owned: no such row
 
 
 # --------------------------------------------------------------------------- what the site had before lock
@@ -100,7 +101,8 @@ def _rebuilt(con, c: dict, sl: dict, run_id: int) -> dict:
     lineups = field.simulate(c["sport"], players, ownership.settings_for(c["sport"], sl["games"]), ownership.N_LINEUPS,
                              seed=c["gid"])
     own = field.ownership(lineups)
-    return {"players": players, "field": lineups, "seed": (c["gid"], 0),
+    return {"players": players, "simulated": [p for p in players if p["proj"] is not None], "field": lineups,
+            "seed": (c["gid"], 0),
             "own": {p["dk_player_id"]: own.get(p["dk_player_id"], 0.0) for p in players if ownership.has_projection(p)},
             "base": field.baseline(c["sport"], players, STEEPNESS[c["sport"]])}
 
@@ -114,7 +116,11 @@ def _saved(con, c: dict, sl: dict, run_id: int) -> dict:
     players = cash.load_players(con, c["sport"], c["gid"], run_id)
     if not any(p["q"] is not None for p in players):
         raise CannotScore("no simulated scores were saved before lock")
-    return dict(before, field=before["lineups"], players=players, seed=(c["gid"], run_id))
+    lineups, out = before["lineups"], {p["dk_player_id"] for p in players if p["out"]}
+    if run_id != before["run_id"] and any(d in out for lu in lineups for d in lu):      # as cash.field_for does
+        lineups = field.simulate(c["sport"], ownership.load_players(con, c["sport"], c["gid"], run_id),
+                                 ownership.settings_for(c["sport"], sl["games"]), ownership.N_LINEUPS, seed=c["gid"])
+    return dict(before, field=lineups, players=players, simulated=players, seed=(c["gid"], run_id))
 
 
 def score(fcon, con, c: dict) -> Tuple[Dict[str, scorecard.Row], Dict[str, Any]]:
@@ -134,13 +140,14 @@ def score(fcon, con, c: dict) -> Tuple[Dict[str, scorecard.Row], Dict[str, Any]]
         for p in had["players"]:
             p["out"] = False
     entries = cash_eval.entries_of(fcon, c, had["players"])
-    if len(entries) < 2:
-        raise CannotScore("its lineups could not be matched to the slate's players")
-    rows = measure(c["sport"], had["players"], entries, had["field"], had["own"], had["base"], c["actual"], contest,
+    if len(entries) < max(2, MIN_READ * c["entries"]):
+        raise CannotScore("only %d of its %d lineups match the slate's players" % (len(entries), c["entries"]))
+    rows = measure(c["sport"], had["players"], had["simulated"], entries, had["field"], had["own"], had["base"], c["actual"], contest,
                    had["seed"])
     unknown = [[p["name"], round(c["actual"].get(search_name(p["name"]), 0.0))] for p in had["players"]
                if p["proj"] is None and c["actual"].get(search_name(p["name"]), 0.0) >= POPULAR]
-    return rows, {"gid": c["gid"], "run_id": run_id, "read": len(entries), "no_projection": sorted(unknown, key=lambda x: -x[1])}
+    games = sorted({p["game_id"] for p in had["players"] if p["game_id"]})
+    return rows, {"gid": c["gid"], "games": games, "run_id": run_id, "read": len(entries), "no_projection": sorted(unknown, key=lambda x: -x[1])}
 
 
 # --------------------------------------------------------------------------- every upload
@@ -152,20 +159,21 @@ def _source(fcon, key: str) -> list:
     return [METHOD, list(r), list(e) if e else None]
 
 
-def due(fcon) -> List[str]:
-    """Uploaded NFL and NBA contests that are not scored yet, or whose files changed since."""
-    have = {r[0]: json.loads(r[1]).get("source") for r in fcon.execute(
-        "SELECT slate, info FROM scorecard_slates WHERE kind='contest'")}
+def due(fcon, ncon) -> List[str]:
+    """Uploaded NFL and NBA contests that are not scored yet, whose files changed since, or whose missing salary slate
+    is there now."""
+    have = {r[0]: json.loads(r[1]) for r in fcon.execute("SELECT slate, info FROM scorecard_slates WHERE kind='contest'")}
     keys = [r[0] for r in fcon.execute("SELECT contest_key FROM dk_contest_results WHERE sport IN ('nfl','nba')"
                                        " ORDER BY contest_key")]
-    return [k for k in keys if have.get(k) != _source(fcon, k)]
+    return [k for k in keys if k not in have or have[k]["source"] != _source(fcon, k)
+            or (have[k]["why"] == "not scored: " + tuning.NO_SLATE and tuning.contest(fcon, ncon, k)[0])]
 
 
 def score_due(fcon, ncon, now: Optional[datetime] = None, log: Callable = print) -> List[str]:
     """Score every contest due. One that can't be scored is stored with its reason, and tried again when its files
     change."""
     done = []
-    for key in due(fcon):
+    for key in due(fcon, ncon):
         r = fcon.execute("SELECT r.sport, r.n_entries, MIN(e.contest_name) AS name, MIN(e.contest_date) AS date"
                          " FROM dk_contest_results r LEFT JOIN dk_entries e ON e.contest_key=r.contest_key"
                          " WHERE r.contest_key=?", (key,)).fetchone()
@@ -184,9 +192,13 @@ def score_due(fcon, ncon, now: Optional[datetime] = None, log: Callable = print)
                 info["why"] = "under %d entries, doesn't count" % MIN_ENTRIES
         except CannotScore as e:
             info["why"] = "not scored: %s" % e
-        except Exception as e:  # one odd contest must not stop the others; it is tried again next time
+        except Exception as e:  # one odd contest must not stop the others
             log("[FAIL] scorecard, contest %s: %r" % (key, e))
-            continue
-        scorecard.save(fcon, r["sport"], "contest", key, r["date"] or "", rows, info, counted=info["why"] is None, now=now)
-        done.append(key)
+            rows = {}
+            info.update(source=None, why="not scored: something went wrong, it is tried again")
+        try:
+            scorecard.save(fcon, r["sport"], "contest", key, r["date"] or "", rows, info, counted=info["why"] is None, now=now)
+            done.append(key)
+        except Exception as e:  # e.g. the database was busy: tried again next time
+            log("[FAIL] scorecard, saving contest %s: %r" % (key, e))
     return done

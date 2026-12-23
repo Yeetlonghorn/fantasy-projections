@@ -103,7 +103,7 @@ def test_a_new_contest_is_scored_from_what_was_saved_before_lock(dbs):
     assert [tuple(r) for r in n.execute("SELECT * FROM ownership_runs")][:len(before)] == before
     rows = {r["measure"]: r["num"] / r["den"] for r in f.execute("SELECT * FROM scorecard_rows")}
     assert 0 < rows["own.cash_err"] < 60 and rows["cash.draws"] < rows["own.cash_err"] and rows["own.strength"] > 0
-    assert contest_score.due(f) == []
+    assert contest_score.due(f, n) == []
     m = lines(f, n)
     assert m["own.cash_err"]["slates"] == 1 and m["own.cash_err"]["level"] == "Not enough data"
     assert m["cash.beats"]["text"] in ("0 of 1", "1 of 1")
@@ -146,7 +146,46 @@ def test_a_contest_that_does_not_count_says_why(dbs, case, why):
     contest_score.score_due(f, n)
     d = scorecard.summary(n, "nba", f)
     assert [c["why"] for c in d["contests"]] == [why] and d["contest_slates"] == 0
-    assert contest_score.due(f) == []
+    assert contest_score.due(f, n) == []
+
+
+def test_a_contest_is_scored_once_its_salary_slate_is_there(dbs):
+    f, n = dbs
+    P = named_players()
+    upload(f, P, real_field(P))
+    contest_score.score_due(f, n)
+    assert contest_score.due(f, n) == []
+    slate(n, P)
+    assert contest_score.due(f, n) == ["555"]
+
+
+def test_the_field_is_simulated_again_when_the_last_run_ruled_one_of_its_players_out(dbs, monkeypatch):
+    """As the site does (cash.field_for)."""
+    f, n = dbs
+    P = named_players()
+    slate(n, P)
+    lost = ownership.latest(n, 77)["lineups"][0][0]
+    upload(f, P, real_field(P))
+    next(p for p in P if p["dk_player_id"] == lost)["out"] = True
+    add_quantiles(n, add_run(n, P, LOCK - timedelta(minutes=5)), P)
+    seen = []
+    real = contest_score.measure
+    monkeypatch.setattr(contest_score, "measure", lambda *a: seen.append(a[4]) or real(*a))
+    contest_score.score_due(f, n)
+    assert seen and not any(lost in lu for lu in seen[0])
+
+
+def test_a_contest_that_breaks_says_so_and_is_tried_again(dbs, monkeypatch):
+    f, n = dbs
+    P = named_players()
+    slate(n, P)
+    upload(f, P, real_field(P))
+
+    def broken(*a):
+        raise MemoryError("odd")
+    monkeypatch.setattr(contest_score, "measure", broken)
+    contest_score.score_due(f, n, log=lambda s: None)
+    assert "tried again" in info(f)["why"] and contest_score.due(f, n) == ["555"]
 
 
 def test_a_contest_is_scored_again_when_its_history_arrives(dbs):
@@ -157,7 +196,7 @@ def test_a_contest_is_scored_again_when_its_history_arrives(dbs):
     upload(f, P, lus, history=False)
     contest_score.score_due(f, n)
     upload(f, P, lus)
-    assert contest_score.due(f) == ["555"]
+    assert contest_score.due(f, n) == ["555"]
     contest_score.score_due(f, n)
     assert info(f)["why"] is None
 
@@ -177,10 +216,10 @@ def test_the_tuning_contests_are_shown_but_never_count(dbs, monkeypatch):
 
 
 # ------------------------------------------------------------------ the page's numbers
-def fake(f, i, gid=None, better=5.0, err=2.0, tuning=False):
+def fake(f, i, games=None, better=5.0, err=2.0, tuning=False):
     scorecard.save(f, "nba", "contest", "c%d" % i, "2027-01-%02d 19:00:00" % (1 + i),
                    {"own.cash_err": (err, 1, 60), "cash.better": (better, 100, 60), "cash.given60": (6, 10, 10)},
-                   {"name": "x", "entries": 60, "tuning": tuning, "why": None, "gid": gid or i}, counted=not tuning)
+                   {"name": "x", "entries": 60, "tuning": tuning, "why": None, "games": games or ["g%d" % i]}, counted=not tuning)
 
 
 def test_so_many_of_ten_goes_by_the_last_ten_slates(dbs):
@@ -196,10 +235,10 @@ def test_so_many_of_ten_goes_by_the_last_ten_slates(dbs):
     assert m["cash.given60"]["text"] == "60.0%" and m["cash.given60"]["level"] == "Not enough data"     # needs 100
 
 
-def test_contests_on_one_slate_are_one_slate_and_deleted_ones_are_left_out(dbs):
+def test_contests_that_share_a_game_are_one_slate_and_deleted_ones_are_left_out(dbs):
     f, n = dbs
-    fake(f, 1, gid=9, better=-3.0)
-    fake(f, 2, gid=9, better=5.0)
+    fake(f, 1, games=["a", "b"], better=-3.0)
+    fake(f, 2, games=["b", "c"], better=5.0)
     fake(f, 3, err=50.0)
     f.execute("INSERT INTO dk_deleted_contests (contest_id, deleted_at) VALUES ('c3', 'x')")
     m = lines(f, n)

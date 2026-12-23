@@ -48,7 +48,7 @@
     const v = (c, k, u) => c.values[k] == null ? "-" : c.values[k].toFixed(1) + u;
     return '<div class="panel"><details><summary>Uploaded contests (' + list.length + ')</summary><div style="overflow-x:auto"><table class="ctab small"><tr><th>Contest</th><th>Entries</th><th>Counts?</th>' +
       '<th>Cash % error from ownership</th><th>Field strength gap</th><th>Miss, 10%+ owned</th><th>Error score vs guessing</th></tr>' + list.map(c =>
-      '<tr><td>' + esc(c.name || "?") + small(esc(c.date)) + '</td><td>' + esc(c.entries) + '</td><td>' + esc(c.why || "Yes") +
+      '<tr><td>' + esc(c.name || "?") + small(esc(c.date)) + '</td><td>' + esc(c.entries) + '</td><td>' + esc(c.why || "Yes") + small(c.read != null && c.read < c.entries && "Read " + c.read + " of " + c.entries + " lineups") +
       small(c.no_projection.length && "No projection for " + c.no_projection.map(p => esc(p[0]) + " (" + p[1] + "% owned)").join(", ")) + '</td><td>' +
       v(c, "own.cash_err", " points") + '</td><td>' + v(c, "own.strength", " points") + '</td><td>' + v(c, "own.popular", " points") + '</td><td>' +
       (c.values["cash.better"] == null ? "-" : Math.abs(c.values["cash.better"]).toFixed(1) + "% " + (c.values["cash.better"] >= 0 ? "better" : "worse")) + '</td></tr>').join("") + '</table></div></details></div>';

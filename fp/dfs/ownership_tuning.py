@@ -59,6 +59,9 @@ def match_slate(con, sport: str, contest_date: Optional[str], names) -> Optional
     return best[1] if best else None
 
 
+NO_SLATE = "no saved salary slate matches"
+
+
 def contest(fcon, ncon, key: str) -> Tuple[Optional[dict], Optional[str]]:
     """(an uploaded Classic double-up with its saved slate, None) or (None, the plain reason it is left out)."""
     r = fcon.execute("SELECT r.sport, r.n_entries, MIN(e.contest_name) AS name, MIN(e.contest_date) AS date,"
@@ -71,7 +74,7 @@ def contest(fcon, ncon, key: str) -> Tuple[Optional[dict], Optional[str]]:
     actual = actual_ownership(fcon, key)
     gid = match_slate(ncon if r["sport"] == "nba" else fcon, r["sport"], r["date"], actual)
     if gid is None:
-        return None, "no saved salary slate matches"
+        return None, NO_SLATE
     return {"contest_key": key, "sport": r["sport"], "entries": r["n_entries"], "name": r["name"], "date": r["date"],
             "gid": gid, "actual": actual}, None
 

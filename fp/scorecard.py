@@ -292,6 +292,8 @@ def _measure(goal: Goal, rows: Dict[str, Dict[str, Row]], order: List[str], tuni
         out["last"] = text(estimate(of(key)[-LAST:], goal.unit)["value"])
     if goal.simple:
         s = estimate(of(goal.simple), goal.unit)
+        if s["value"] is None and tuning:
+            s = estimate([rows[goal.simple][x] for x in tuning if x in rows.get(goal.simple, {})], goal.unit)
         out["simple"] = s["value"] is not None and {"label": goal.simple_label, "text": text(s["value"]) + " (n %d)" % s["n"]} or None
     return out
 
@@ -315,8 +317,9 @@ def _tenths(rows: Dict[str, Dict[str, Row]], order: List[str]) -> List[dict]:
 
 
 def _contests(con, sport: str) -> Tuple[Dict[str, Dict[str, Row]], List[str], List[str], List[dict]]:
-    """(rows, slates that count, slates of the tuning contests, every contest for the page's list, newest first).
-    Contests on one slate share its games, so they are added up into one slate. Deleted contests are left out."""
+    """(rows, slates that count, tuning contests, every contest for the page's list, newest first). Contests that share
+    a game (a night's main and late slate) share its luck, so they are added up into one slate; the tuning contests
+    are only shown and stay apart. Deleted contests are left out."""
     found = [dict(r, info=json.loads(r["info"])) for r in con.execute(
         "SELECT slate, played, counted, info FROM scorecard_slates WHERE sport=? AND kind='contest'"
         " AND slate NOT IN (SELECT contest_id FROM dk_deleted_contests) ORDER BY played, slate", (sport,))]
@@ -326,16 +329,20 @@ def _contests(con, sport: str) -> Tuple[Dict[str, Dict[str, Row]], List[str], Li
     rows: Dict[str, Dict[str, Row]] = {}
     order: Dict[bool, List[str]] = {True: [], False: []}
     contests = []
+    slate_of: Dict[str, str] = {}       # game -> the slate it is on
     for c in found:
         info, mine = c["info"], raw.get(c["slate"], {})
         if "cash.better" in mine:
             mine["cash.beats"] = mine["cash.better"]
         contests.append({"name": info["name"], "date": c["played"][:10], "entries": info["entries"], "why": info["why"],
-                         "no_projection": info.get("no_projection", []),
+                         "no_projection": info.get("no_projection", []), "read": info.get("read"),
                          "values": {k: 100 * r[0] / r[1] if k == "cash.better" else r[0] for k, r in mine.items()}})
         if not c["counted"] and not (info["tuning"] and mine):
             continue
-        slate = "%s%s" % ("tuning " if info["tuning"] else "", info["gid"])
+        slate = c["slate"]
+        if c["counted"]:
+            slate = next((slate_of[g] for g in info["games"] if g in slate_of), slate)
+            slate_of.update((g, slate) for g in info["games"])
         if slate not in order[bool(c["counted"])]:
             order[bool(c["counted"])].append(slate)
         for m, r in mine.items():

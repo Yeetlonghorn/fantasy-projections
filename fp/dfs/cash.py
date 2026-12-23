@@ -46,7 +46,10 @@ def player_draws(quantiles: np.ndarray, n: int, rng: np.random.Generator) -> np.
 def lineup_scores(draws: np.ndarray, lineups: Sequence[Sequence[int]]) -> np.ndarray:
     """[lineups, n]. Players are added in one fixed order, so two identical lineups score exactly the same."""
     idx = np.sort(np.asarray(lineups, dtype=int), axis=1)
-    return draws[idx].sum(axis=1)
+    out = draws[idx[:, 0]]              # one player at a time: a contest can have thousands of lineups
+    for k in range(1, idx.shape[1]):
+        out += draws[idx[:, k]]
+    return out
 
 
 def payouts(mine: np.ndarray, field_scores: np.ndarray, entries: int, paid: int,
