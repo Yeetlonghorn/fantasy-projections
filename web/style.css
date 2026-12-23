@@ -142,5 +142,26 @@ html.mobile .bar label select{min-width:0;flex:1;max-width:100%}
 .cashp{margin-top:12px}.cashset{grid-template-columns:repeat(6,minmax(0,1fr))}.cashsum{margin:4px 0}
 .card .cashl{font-size:12px;margin:0 0 4px}.cashl .up{color:var(--good)}.cashl .down{color:var(--bad)}.cashl .tagw{color:var(--warn)}
 html.mobile .cashset{grid-template-columns:1fr 1fr}
+/* Entry plan (entry_plan.js) */
+.ep{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}.ep[hidden]{display:none}.ephead{margin:4px 0 8px;font-size:14px}.epn{display:inline-block;margin-right:10px;white-space:nowrap}
+.settings .epslide{grid-column:span 3}.eprange{display:flex;align-items:center;gap:8px;min-height:30px;white-space:nowrap}.settings .eprange input{flex:1;min-width:60px;width:auto;padding:0;accent-color:var(--acc)}
+.eptw{overflow-x:auto;max-width:860px}.eptab th{position:static;cursor:default;white-space:normal;vertical-align:bottom}.eptab td.epon{font-weight:700}.eptab .up{color:var(--good)}.eptab .down{color:var(--bad)}
+.epnotes{margin:8px 0 0;padding-left:18px;max-width:860px}.epnotes .tagw{color:var(--warn)}.card .epcard{background:var(--acc);color:#06131f;font-weight:700;border-radius:3px;padding:0 6px}
+html.mobile .settings .epslide{grid-column:1/-1}html.mobile .eptab th,html.mobile .eptab td{padding:4px 5px;font-size:12px}html.mobile .eptab td.l{white-space:normal}
 /* Projected ownership (ownership.js) */
-.ownbar:empty{display:none}.ownbar{margin:4px 0 8px}.ownbar .mut{cursor:help}.ownbar .err{margin:0}
+.ownbar:empty{display:none}.ownbar{margin:4px 0 8px}.ownbar .mut{cursor:help}.ownbar .err{margin:0}.ownbar .tagw{color:var(--warn);cursor:help}
+/* ESPN leagues (league.js): whole-cell colours, solid so the pinned name column on a phone covers what scrolls under it */
+.bar[hidden]{display:none}
+tr.lg-mine td{background:#143524}tr.lg-available td{background:#12283f}tr.lg-taken td,tr.lg-taken td.proj{color:#6b7787}tr.lg-taken .pos{opacity:.5}
+tr.lg-mine:hover td{background:#1a4630}tr.lg-available:hover td{background:#173450}
+html.mobile .tw tr.lg-mine td:nth-child(2){background:#143524}html.mobile .tw tr.lg-available td:nth-child(2){background:#12283f}
+.lgw{font-size:10px;font-weight:700;color:var(--acc);margin-left:6px;cursor:help}.lgt{font-size:11px;color:var(--mut);margin-left:6px}
+#lgbar select{max-width:240px}#lgpanel .up{color:var(--good)}
+.lgnote{margin:0 0 8px;font-size:12px}.lgp{margin-bottom:10px;max-width:900px}.lgp summary{cursor:pointer}.lgp[open] summary{margin-bottom:8px}.lgp .lgnote{margin:8px 0 0}
+.lgswap{margin-bottom:8px}.lgp th{position:static;cursor:default}.lgtw{overflow-x:auto}.lgp .lgchg td{background:rgba(57,196,138,.1)}.lgp .lgtot td{font-weight:700;border:0}
+#lgdialog{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:8px;width:min(520px,calc(100vw - 24px))}#lgdialog::backdrop{background:rgba(0,0,0,.6)}
+#lgdialog h2{font-size:15px;margin:0 0 10px}#lgdialog h3{font-size:13px;margin:12px 0 6px}#lgdialog label{display:flex;flex-direction:column;gap:2px;margin-bottom:8px;color:var(--mut);font-size:12px}
+.lgrow{display:flex;gap:8px;align-items:center;margin-bottom:6px}.lgrow b{flex:1}.lgbtns{display:flex;gap:8px;justify-content:flex-end}
+/* phone: both lineups next to each other, names wrap, remarks on their own line */
+html.mobile .lgp td,html.mobile .lgp th{padding:4px 3px;font-size:12px}html.mobile .lgp td.l{white-space:normal}html.mobile .lgp .lgt{display:block;margin-left:0}
+html.mobile .tw .lgt{display:block;margin-left:0;max-width:170px;overflow:hidden;text-overflow:ellipsis}

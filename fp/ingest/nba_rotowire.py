@@ -3,7 +3,8 @@
 Props page embeds one `data: [...]` JSON array per market table plus an all-market overview table; every row
 carries all books (`{book}_{mkt}` line, `{book}_{mkt}Over/Under` prices). Game lines come from the
 games-by-market JSON (2 rows per game, one per team). Both endpoints return the current slate (no params).
-Raw responses are saved gzip-compressed under data/raw/rotowire_nba/, overwritten per game day.
+Raw responses are saved gzip-compressed under data/raw/rotowire_nba/, overwritten per game day; every response is also
+kept there under history/ (fp.ingest.price_history).
 Keep rule (nba-plan): a game that has tipped never loses rows; only untipped games are replaced, except that a
 player whose props vanish from a game still on the page keeps his rows with props.pulled_at set (#7).
 
@@ -22,6 +23,7 @@ from typing import Dict, List, Optional, Set
 import requests
 
 from fp import nba_db
+from fp.ingest import price_history
 from fp.ingest.sites import ONE_REQUEST
 from fp.names import search_name
 from fp.nba_teams import norm_team
@@ -396,9 +398,15 @@ def _game_day(rows: List[dict], asked: str) -> str:
 def download(asked: str) -> tuple:
     """(props page, games rows, slate day); asked = the day to use when the games carry no date."""
     games_text = _get(GAMES_URL)
-    rows = json.loads(games_text)
+    try:
+        rows = json.loads(games_text)
+    except ValueError:
+        price_history.keep(RAW, asked, "games", games_text)
+        raise
     day = _game_day(rows, asked)  # slate date: names the raw files only
+    price_history.keep(RAW, day, "games", games_text)
     props_html = _get(PROPS_URL)
+    price_history.keep(RAW, day, "props", props_html)
     _save_raw("games_%s.json.gz" % day, games_text)
     _save_raw("props_%s.html.gz" % day, props_html)
     return props_html, rows, day
@@ -415,9 +423,12 @@ def fetch(con, game_day: Optional[str] = None, now: Optional[datetime] = None) -
 
 
 def import_files(con, props_path, games_path, now: Optional[datetime] = None) -> dict:
-    rows = json.loads(_read(games_path))
+    games_text, props_html = _read(games_path), _read(props_path)
+    rows = json.loads(games_text)
     day = _game_day(rows, (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d"))
-    return _ingest(con, _read(props_path), rows, day, now)
+    price_history.keep(RAW, day, "games", games_text)
+    price_history.keep(RAW, day, "props", props_html)
+    return _ingest(con, props_html, rows, day, now)
 
 
 def main() -> None:

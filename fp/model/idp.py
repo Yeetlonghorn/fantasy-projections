@@ -172,8 +172,12 @@ def allocate_team_tackles(team_tackles: float, roster: list[dict], market: dict,
     return out
 
 
-def tackle_distribution(mean: float, n: int = N_SIMS, seed: int | str = 0) -> tuple[dict, float]:
+def simulate_tackles(mean: float, n: int = N_SIMS, seed: int | str = 0) -> np.ndarray:
     rng = np.random.default_rng(zlib.crc32(seed.encode()) if isinstance(seed, str) else seed)
-    draws = rng.negative_binomial(NB_R, NB_R / (NB_R + mean), n).astype(float) if mean > 0 else np.zeros(n)
+    return rng.negative_binomial(NB_R, NB_R / (NB_R + mean), n).astype(float) if mean > 0 else np.zeros(n)
+
+
+def tackle_distribution(mean: float, n: int = N_SIMS, seed: int | str = 0) -> tuple[dict, float]:
+    draws = simulate_tackles(mean, n, seed)
     out = {sc: summarize(SCORING[sc]["tackles"] * draws, SCORING[sc]["tackles"] * mean) for sc in FANTASY_SYSTEMS}
     return out, float(draws.std())

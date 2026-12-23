@@ -259,11 +259,15 @@ def projections(
     run_id: Optional[int] = None,
     draft_group_id: Optional[int] = None,
     from_kickoff: Optional[str] = None,
+    league_id: Optional[str] = None,
 ):
+    """scoring=league needs league_id: the same players under that ESPN league's rules (fp.league.points)."""
     scoring = scoring.lower()
     position = position.upper()
-    if scoring not in SCORINGS:
-        raise HTTPException(400, f"scoring must be one of {SCORINGS}")
+    if scoring not in SCORINGS + ("league",):
+        raise HTTPException(400, f"scoring must be one of {SCORINGS}, or league")
+    if (scoring == "league") != (league_id is not None):
+        raise HTTPException(400, "scoring=league and league_id go together")
     if position != "ALL" and position not in POSITIONS:
         raise HTTPException(400, "bad position")
     con = _con()
@@ -272,14 +276,22 @@ def projections(
             run_id = db.latest_run_id(con, season, week)
         if run_id is None:
             return {"run_id": None, "draft_group_id": None, "rows": []}
+        league_pts = None
+        if league_id is not None:
+            from fp.league import points, store
+            league_pts = points.league_points(con, run_id, store.league_rules(_league(con, league_id)))
 
         sql = "SELECT * FROM fp_projections WHERE run_id=? AND scoring=?"
-        args: list = [run_id, scoring]
+        args: list = [run_id, "ppr" if league_pts is not None else scoring]
         ps = ALL_POSITIONS if position == "ALL" else POSITIONS[position]
         sql += f" AND position IN ({','.join('?' * len(ps))})"
         args += ps
         sql += " ORDER BY mean DESC, name"
         base = con.execute(sql, args).fetchall()
+        if league_pts is not None:
+            base = [{**dict(r), **league_pts[r["player_id"]], "position": r["position"]}
+                    for r in base if r["player_id"] in league_pts]
+            base.sort(key=lambda r: (-r["mean"], r["name"]))
         if from_kickoff:
             cutoff = _parse_utc(from_kickoff)
             if cutoff is None:
@@ -335,6 +347,153 @@ def projections(
                 "value": round(r["mean"] / (salary / 1000), 3) if salary else None,
             })
         return {"run_id": run_id, "draft_group_id": draft_group_id, "rows": rows}
+    finally:
+        con.close()
+
+
+# --------------------------------------------------------------------------- the Owner's ESPN leagues (NFL)
+def _on_this_computer(request: Request) -> bool:
+    """A browser on the computer that runs the site, at http://localhost. Anything that came through a proxy (Tailscale),
+    from another device, or from another web page is not. The ESPN sign-in is only ever accepted from here."""
+    from urllib.parse import urlsplit
+    local = ("localhost", "127.0.0.1", "::1")
+    if not request.client or request.client.host not in ("127.0.0.1", "::1"):
+        return False
+    if any(h == "forwarded" or h.startswith(("x-forwarded-", "tailscale-")) for h in request.headers.keys()):
+        return False
+    if urlsplit("//" + request.headers.get("host", "")).hostname not in local:
+        return False
+    origin = request.headers.get("origin")
+    return origin is None or urlsplit(origin).netloc == request.headers["host"]
+
+
+def _only_here(request: Request) -> None:
+    if not _on_this_computer(request):
+        raise HTTPException(403, "Do this in a browser on the PC that runs the site, at http://localhost")
+
+
+def _league(con, league_id: str) -> dict:
+    from fp.league import store
+    league = store.get(con, league_id)
+    if league is None:
+        raise HTTPException(404, "no such league here")
+    return league
+
+
+def _league_season(con) -> int:
+    from fp import pipeline
+    r = con.execute("SELECT MAX(season) FROM projection_runs").fetchone()
+    return r[0] if r[0] else pipeline.STATUS.get("season") or pipeline.current_week()[0]
+
+
+@app.get("/api/leagues")
+def leagues(request: Request):
+    """{leagues: [{league_id, name, season, week (of the rosters), my_team_id, teams, positions, synced_at, last_error}],
+    can_connect: this browser may connect a league (it runs on the PC itself)}."""
+    from fp.league import store
+    con = _con()
+    try:
+        return {"leagues": [store.summary(con, store.get(con, i)) for i in store.league_ids(con)],
+                "can_connect": _on_this_computer(request)}
+    finally:
+        con.close()
+
+
+@app.post("/api/leagues/connect")
+async def connect_league(request: Request):
+    """Body {league: link or number, espn_s2, swid} (both empty = the saved sign-in, or none for a public league). The
+    sign-in is saved only once a private league has accepted it: a public one answers to a mistyped one too. The body is read by hand: a validation error would echo it."""
+    _only_here(request)
+    from fp.league import espn, store
+    try:
+        body = await request.json()
+        text, s2, swid = (body.get(k) or "" for k in ("league", "espn_s2", "swid"))
+        if not all(isinstance(v, str) for v in (text, s2, swid)):
+            raise ValueError
+    except (ValueError, AttributeError):
+        raise HTTPException(400, "send the league link and the sign-in as text") from None
+
+    def work() -> str:
+        number = espn.league_number(text)
+        given = espn.clean_sign_in(s2, swid)
+        con = _con()
+        try:
+            season = _league_season(con)
+            store.connect_league(con, number, season, given or espn.saved_sign_in())
+            if given and not espn.is_public(number, season):
+                espn.save_sign_in(given)
+        finally:
+            con.close()
+        return number
+    try:
+        return {"league_id": await run_in_threadpool(work)}
+    except espn.LeagueError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@app.post("/api/leagues/{league_id}/sync")
+def sync_league(league_id: str):
+    """Read the league from ESPN again. A failed try is not an error here: last_error says why, the rosters stay."""
+    from fp.league import store
+    con = _con()
+    try:
+        _league(con, league_id)
+        store.sync(con, league_id, _league_season(con))
+        return store.summary(con, _league(con, league_id))
+    finally:
+        con.close()
+
+
+class LeagueTeam(BaseModel):
+    team_id: int
+
+
+@app.put("/api/leagues/{league_id}/team")
+def set_league_team(league_id: str, body: LeagueTeam, request: Request):
+    """Which fantasy team is the Owner's, for a league read without a sign-in."""
+    _only_here(request)
+    from fp.league import espn, store
+    con = _con()
+    try:
+        _league(con, league_id)
+        store.set_my_team(con, league_id, body.team_id)
+        return {"ok": True}
+    except espn.LeagueError as e:
+        raise HTTPException(400, str(e)) from None
+    finally:
+        con.close()
+
+
+@app.delete("/api/leagues/{league_id}")
+def remove_league(league_id: str, request: Request):
+    _only_here(request)
+    from fp.league import store
+    con = _con()
+    try:
+        _league(con, league_id)
+        store.remove(con, league_id)
+        return {"ok": True}
+    finally:
+        con.close()
+
+
+@app.get("/api/leagues/{league_id}/week")
+def league_week(league_id: str, season: int, week: int):
+    """Who is on which fantasy team and the lineups, for the week the rosters are for only: {current: false} for any
+    other. owners = player_id -> {status mine/taken/waivers, team}; a player not in it is a free agent. unscored = the
+    league's rules we do not project. lineup = null until the Owner's team is known, and when the run has no league points (league_points: false)."""
+    from fp.league import points, store
+    con = _con()
+    try:
+        league = _league(con, league_id)
+        rules = store.league_rules(league)
+        out = {"current": (season, week) == (league["season"], league["week"]), "unscored": rules.unscored,
+               "yards_allowed": rules.yards_allowed}
+        if out["current"]:
+            run_id = db.latest_run_id(con, season, week)
+            out.update(owners=store.owners(con, league), unmatched=store.unmatched(con, league),
+                       league_points=points.has_games(con, run_id), lineup=store.week_lineups(con, league, run_id))
+        return out
     finally:
         con.close()
 
@@ -505,6 +664,24 @@ def nba_settings():
     con = nba_db.connect()
     try:
         return nba_db.get_settings(con)
+    finally:
+        con.close()
+
+
+@app.get("/api/scorecard")
+def scorecard_view(sport: str = "nba"):
+    """How close each measure is to its goals (ADR 0033): fp.scorecard.summary, plus running = slates are being scored
+    in the background right now. Uploaded contests of both sports count for ownership and Cash %. Read-only."""
+    from fp import scorecard, scorecard_job
+    sport = _sport(sport)
+    con = nba_db.connect() if sport == "nba" else _con()
+    try:
+        fcon = _con() if sport == "nba" else con      # uploaded contests of both sports are in fp.db
+        try:
+            return dict(scorecard.summary(con, sport, fcon),
+                        running=scorecard_job.running(sport) or scorecard_job.running("contests"))
+        finally:
+            fcon.close()
     finally:
         con.close()
 
@@ -1002,7 +1179,7 @@ class CashRequest(BaseModel):
 def cash_percent(req: CashRequest):
     """{lineups [{cash 0-1, profit, ownership (total projected %), tagged [names], out [names]}], average, break_even, nights {bad, typical, good}
     (how many of the lineups cash, 10th / 50th / 90th percentile), field {source 'saved'|'simulated', lineups},
-    missing [names without simulated numbers]}. 422 with a plain reason when it cannot be worked out
+    missing [names without simulated numbers], cash_id (for /api/cash/plan)}. 422 with a plain reason when it cannot be worked out
     (after lock, a run without saved simulated numbers, an impossible contest). Saved before lock to be scored."""
     from fp.dfs import cash
     if req.sport not in ("nfl", "nba"):
@@ -1019,58 +1196,103 @@ def cash_percent(req: CashRequest):
         con.close()
 
 
-# --------------------------------------------------------------------------- projected ownership (ADR 0030)
+class EntryPlanRequest(BaseModel):
+    """Entry plan (ADR 0036) for the lineups of one /api/cash answer. way: single | bankroll | choice.
+    max_entries: bankroll and choice. stake: cautious | balanced | aggressive. give_up: the slider, 0 = most profit,
+    1 = smallest swings."""
+    sport: str
+    cash_id: int
+    way: str
+    max_entries: Optional[int] = None
+    bankroll: Optional[float] = Field(None, le=1e9)
+    stake: str = "balanced"
+    give_up: float = 0.0
+
+
+@app.post("/api/cash/plan")
+def cash_plan(req: EntryPlanRequest):
+    """{way, counts [entries per lineup], skip None|'break_even'|'bankroll', limit ($ of expected profit the slider
+    allows giving up), share (of the contest's entries), left_out [lineups with a player who
+    scores 0], plan / best / even {counts, entries, cost, profit, swing, lose, all_miss}}. Does not simulate again.
+    409: call /api/cash again first (server restarted, or the OUT players changed). 422 with a plain reason when
+    there is no plan. Saved before lock to be scored."""
+    from fp.dfs import cash
+    if req.sport not in ("nfl", "nba"):
+        raise HTTPException(422, "sport must be nfl or nba")
+    con = nba_db.connect() if req.sport == "nba" else _con()
+    try:
+        return cash.plan_entries(con, **req.model_dump())
+    except cash.StaleCash as e:
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        con.close()
+
+
+# --------------------------------------------------------------------------- projected ownership (ADR 0030, 0035)
 class OwnershipRequest(BaseModel):
     sport: str
     draft_group_id: int
+    contest: str = "double_up"
 
 
-def _ownership_view(sport: str, gid: int) -> dict:
+def _ownership_view(sport: str, gid: int, contest: str) -> dict:
     from fp.dfs import ownership, ownership_job
+    from fp.dfs.settings import CONTESTS
+    if contest not in CONTESTS:
+        raise HTTPException(422, f"contest must be one of {list(CONTESTS)}")
     con = nba_db.connect() if sport == "nba" else _con()
     try:
-        v = ownership.view(con, sport, gid)
+        v = ownership.view(con, sport, gid, contest=contest)
         jobs = ownership_job.pending(sport)
         v["running"] = v["can_update"] and (gid in jobs or (None in jobs and gid in ownership.due(con, sport)))
     except sqlite3.OperationalError:
         raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
     finally:
         con.close()
-    v["problem"] = "The calculation failed." if ownership_job.failed(sport, gid) else None
+    v["problem"] = "The calculation failed." if v["can_update"] and ownership_job.failed(sport, gid) else None
+    v["contest"] = contest
+    v["contests"] = [{"id": k, "label": t} for k, t in CONTESTS.items()]
     return v
 
 
 @app.get("/api/ownership")
-def projected_ownership(sport: str, draft_group_id: int):
-    """Projected double-up ownership of one DK Classic slate: {own {dk_player_id: percent}, created_at, can_update
+def projected_ownership(sport: str, draft_group_id: int, contest: str = "double_up"):
+    """Projected ownership of one DK Classic slate in one contest type: {contest, contests [{id, label}] (all types),
+    guess (this type's field is a guess, not fitted on results), own {dk_player_id: percent}, created_at, can_update
     (newer projections than the numbers, or none yet), running, reason (why there can be none), problem (the last
     calculation asked for failed)}. A player with no projection has no number."""
-    return _ownership_view(_sport(sport), draft_group_id)
+    return _ownership_view(_sport(sport), draft_group_id, contest)
 
 
 @app.post("/api/ownership")
 def calculate_ownership(req: OwnershipRequest):
-    """Calculate one slate's ownership in the background, whatever day it locks; same shape as the GET, which the
+    """Calculate one slate's ownership in the background for every contest type, whatever day it locks; same shape as the GET, which the
     page asks until running is false. 422 = this slate can't have any."""
     from fp.dfs import ownership_job
     sport = _sport(req.sport)
-    v = _ownership_view(sport, req.draft_group_id)
+    v = _ownership_view(sport, req.draft_group_id, req.contest)
     if v["reason"]:
         raise HTTPException(422, v["reason"])
     if v["can_update"]:
         ownership_job.start(sport, req.draft_group_id)
-        v = _ownership_view(sport, req.draft_group_id)
+        v = _ownership_view(sport, req.draft_group_id, req.contest)
     return v
 
 
 # --------------------------------------------------------------------------- data refresh
 def _refresh(odds_only: bool = True, sport: str = "nfl", short: bool = False):
     import os
-    from fp import pipeline
+    from fp import pipeline, scorecard_job
     from fp.dfs import ownership_job
     if sport == "nba":
         if pipeline.run(sport="nba", short=short):
             ownership_job.start("nba")
+            if not short:       # only a full refresh brings new box scores
+                scorecard_job.start("nba")
         return
     season = int(os.environ["FP_SEASON"]) if os.environ.get("FP_SEASON") else None
     week = int(os.environ["FP_WEEK"]) if os.environ.get("FP_WEEK") else None
@@ -1082,6 +1304,8 @@ def _refresh(odds_only: bool = True, sport: str = "nfl", short: bool = False):
             con.close()
     if pipeline.run(season, week, odds_only=odds_only):
         ownership_job.start("nfl")
+        if not odds_only:       # only a full refresh brings new player stats
+            scorecard_job.start("nfl")
 
 
 def _sport(sport: str) -> str:
@@ -1147,6 +1371,10 @@ class ContestIds(BaseModel):
     ids: List[str]
 
 
+class ContestPayouts(BaseModel):
+    text: str = Field("", max_length=20000)
+
+
 async def _csv_body(request: Request) -> str:
     raw = await request.body()
     if not raw.strip():
@@ -1177,11 +1405,13 @@ def contest_save_settings(body: ContestSettings):
 @app.post("/api/contests/history")
 async def contest_import_history(request: Request):
     """Body = DK's entry history CSV (My Contests > History > Download Entry History), Content-Type text/csv."""
-    from fp import contests
+    from fp import contests, scorecard_job
     text = await _csv_body(request)
     con = _con()
     try:
-        return contests.import_history(con, text)
+        out = contests.import_history(con, text)
+        scorecard_job.start("contests")     # it may bring the size and places paid of a results file already here
+        return out
     except ValueError as e:
         raise HTTPException(400, str(e))
     finally:
@@ -1192,11 +1422,13 @@ async def contest_import_history(request: Request):
 async def contest_import_results(request: Request, file_name: Optional[str] = None,
                                  contest_key: Optional[str] = None, sport: Optional[str] = None):
     """Body = DK's full results CSV of one finished contest (contest-standings-<id>.csv)."""
-    from fp import contests
+    from fp import contests, scorecard_job
     text = await _csv_body(request)
     con = _con()
     try:
-        return contests.import_results(con, text, file_name=file_name, contest_key=contest_key, sport_hint=sport)
+        out = contests.import_results(con, text, file_name=file_name, contest_key=contest_key, sport_hint=sport)
+        scorecard_job.start("contests")
+        return out
     except ValueError as e:
         raise HTTPException(400, str(e))
     finally:
@@ -1251,6 +1483,46 @@ def contest_detail(contest_key: str):
         con.close()
 
 
+@app.put("/api/contests/{contest_key}/payouts")
+def contest_save_payouts(contest_key: str, body: ContestPayouts):
+    """What each place pays, typed in by the Owner; empty text removes it. 422 with a plain reason."""
+    from fp import contests
+    con = _con()
+    try:
+        return {"payouts": contests.save_payouts(con, contest_key, body.text)}
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        con.close()
+
+
+@app.post("/api/contests/{contest_key}/ev")
+def contest_actual_ev(contest_key: str):
+    """Work out and save the actual EV of the Owner's entries against the contest's real lineups; shape:
+    fp.dfs.contest_ev.work_out. 422 with a plain reason when it can't be. Takes seconds."""
+    from fp import contests
+    from fp.dfs import contest_ev
+    fcon = ncon = None
+    try:
+        fcon = _con()
+        info = contests.ev_contest(fcon, contest_key)
+        if info["problem"]:
+            raise ValueError(info["problem"])
+        if info["sport"] == "nba":
+            ncon = nba_db.connect()
+        return contest_ev.update(fcon, ncon or fcon, contest_key)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        for c in (fcon, ncon):
+            if c is not None:
+                c.close()
+
+
 @app.get("/api/snapshot")
 def snapshot(request: Request, sport: str = "nfl"):
     """A consistent copy of this server's database, for the Owner's other computer (ADR 0024).
@@ -1276,13 +1548,15 @@ def _auto_refresh():
     The times are in fp.pipeline ("refresh schedule"); FP_REFRESH_MIN=0 turns auto-refresh off."""
     import threading
     import time
-    from fp import pipeline
+    from fp import pipeline, scorecard_job
     from fp.dfs import ownership_job
     if not pipeline.auto_refresh_on():
         return
 
     def loop(sport):
         ownership_job.start(sport)  # run_week.py refreshed just before serving
+        for kind in ("nba",) if sport == "nba" else ("nfl", "contests"):
+            scorecard_job.start(kind)
         while True:
             time.sleep(30)
             try:

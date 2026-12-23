@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import json
 import logging
 import sqlite3
 import sys
@@ -188,12 +189,13 @@ def _history_checks(season: int, week: int) -> list:
 
 def project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes, inj,
                         history: Optional[KickIdpHistory] = None):
-    """Kicker + IDP stat rows and fp rows (std/half/ppr). Degrades to model/replacement levels without data."""
+    """Kicker + IDP stat rows and fp rows (std/half/ppr), counts for the notes, and each kicker's simulation inputs
+    (sim_inputs). Degrades to model/replacement levels without data."""
     rosters = build_def_rosters(con, set(ctx), by_player, inj)
     if history is None:
         history = kick_idp_history(con, season, week, gsis_map)
     rows_by_pid, tw, league_rate, team_rate, share = history
-    stat_rows, fp_rows = [], []
+    stat_rows, fp_rows, sim_rows = [], [], []
     counts = {"K": 0, "LB": 0, "DB": 0}
     for team, roster in sorted(rosters.items()):
         c = ctx[team]
@@ -216,6 +218,7 @@ def project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes, inj,
                 for sc, d in dist.items():
                     fp_rows.append((p["pid"], sc, p["name"], "K", team, c["opp"], c["game_id"], d["mean"], d["sd"],
                                     d["p10"], d["p50"], d["p90"], ms))
+                sim_rows.append((p["pid"], json.dumps({"rates": info["rates"]})))
                 counts["K"] += 1
             except Exception:  # noqa: BLE001
                 notes.append(f"{team}: kicker failed: {traceback.format_exc(limit=1).strip().splitlines()[-1]}")
@@ -244,7 +247,7 @@ def project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes, inj,
             counts[p["pos"]] += 1
     counts["tackle_rate"] = round(league_rate, 3)
     counts["lbdb_cap"] = round(share, 3)
-    return stat_rows, fp_rows, counts
+    return stat_rows, fp_rows, counts, sim_rows
 
 
 def _parse_ts(v) -> Optional[datetime]:
@@ -345,6 +348,7 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
 
     created = now_dt.replace(microsecond=0).isoformat()
     stat_rows, fp_rows = [], []
+    sim_rows = []    # (player_id, JSON): what his simulated games need besides the stat means, for league scoring
     quantiles = []   # (player_id, DK points if he plays): fp.model.simulate.quantile_grid, for Cash %
     n_players = 0
     starters: dict[str, str | None] = {}  # team -> starting QB pid (allocated teams only)
@@ -364,13 +368,14 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
                 continue
             try:
                 means = {k: v["mean"] for k, v in stats.items()}
-                dist, sds = fantasy_distribution(means, seed=f"{season}-{week}-{p['pid']}",
-                                                 ranges=player_ranges.for_player(p["pid"], p["pos"]))
+                p_ranges = player_ranges.for_player(p["pid"], p["pos"])
+                dist, sds = fantasy_distribution(means, seed=f"{season}-{week}-{p['pid']}", ranges=p_ranges)
             except Exception:  # noqa: BLE001
                 notes.append(f"{p['pid']}: simulation failed")
                 continue
             n_players += 1
             quantiles.append((p["pid"], dist["dk"]["q"]))
+            sim_rows.append((p["pid"], json.dumps({"ranges": p_ranges})))
             for k, v in stats.items():
                 stat_rows.append((p["pid"], k, v["mean"], sds.get(k), v["source"], v["n_books"]))
             for sc in SCORING_SYSTEMS:
@@ -394,6 +399,7 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
             c["sack_market"] = sack_mkt.get(team)
             m, sds, d = dst_mod.project_dst(c)
             quantiles.append((team, d["q"]))
+            sim_rows.append((team, json.dumps({"opp_implied": float(c["opp_implied"])})))
             src = dst_mod.dst_sources(c)
             frac = dst_mod.market_fraction(c, m)
             for k, v in m.items():
@@ -408,10 +414,11 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
             notes.append(f"{team}: DST failed")
 
     try:
-        k_stats, k_fp, kd_counts = project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes, inj,
+        k_stats, k_fp, kd_counts, k_sim = project_kickers_idp(con, season, week, ctx, by_player, gsis_map, notes, inj,
                                                        kick_idp)
         stat_rows += k_stats
         fp_rows += k_fp
+        sim_rows += k_sim
     except Exception:  # noqa: BLE001
         kd_counts = {}
         notes.append(f"K/IDP failed: {traceback.format_exc(limit=1).strip().splitlines()[-1]}")
@@ -437,6 +444,8 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
                         [(run_id, *r) for r in fp_rows])
         con.executemany("INSERT OR REPLACE INTO dk_quantiles (run_id, player_id, q) VALUES (?,?,?)",
                         [(run_id, *r) for r in quantiles])
+        con.executemany("INSERT OR REPLACE INTO sim_inputs (run_id, player_id, inputs) VALUES (?,?,?)",
+                        [(run_id, *r) for r in sim_rows])
         for gid, src in frozen.items():
             con.execute("""INSERT OR REPLACE INTO fp_projections
                            (run_id,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share,frozen_run_id)
@@ -446,6 +455,10 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
             con.execute("""INSERT OR REPLACE INTO stat_projections (run_id,player_id,stat,mean,sd,source,n_books)
                            SELECT ?,player_id,stat,mean,sd,source,n_books FROM stat_projections
                            WHERE run_id=? AND player_id IN
+                                 (SELECT player_id FROM fp_projections WHERE run_id=? AND game_id=?)""",
+                        (run_id, src, src, gid))
+            con.execute("""INSERT OR REPLACE INTO sim_inputs (run_id, player_id, inputs)
+                           SELECT ?,player_id,inputs FROM sim_inputs WHERE run_id=? AND player_id IN
                                  (SELECT player_id FROM fp_projections WHERE run_id=? AND game_id=?)""",
                         (run_id, src, src, gid))
     log.info("run %s: %s", run_id, head)

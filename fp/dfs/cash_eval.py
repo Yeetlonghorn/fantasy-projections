@@ -3,8 +3,8 @@
 Every Classic double-up with a full results file and a saved slate (fp.dfs.ownership_tuning.contests). For each:
   * projections: the last run before lock. "as shown" = that run as the site had it; its simulated numbers were not
     saved yet (runs before Cash % existed), so they are rebuilt from its stat means with the same seeds and the
-    ranges of the time (checked: the rebuilt mean / Ceiling match the saved ones). NBA "today" = the same slate
-    re-run from the run's inputs with today's settings (props as fetched before lock); NFL has no such re-run.
+    ranges of the time (checked: the rebuilt mean / Ceiling match the saved ones). There is no re-run with today's
+    method: the prices known at an old lock were replaced by later refreshes (ADR 0033).
   * field: the field simulation with the fitted double-up settings (fp.dfs.settings). Those settings were tuned on
     these same contests, so the field is not held out.
   * every entry's final lineup in the results file gets a Cash % with the contest's real size, places paid, fee and
@@ -66,27 +66,6 @@ def rebuilt_nba(con, run_id: int, game_day: str) -> Dict[str, dict]:
                                "tagged": r["status"] in cash.NBA_TAGGED, "source": r["minutes_source"],
                                "q": None if sim is None else unpack_quantiles(sim["q"]),
                                "saved": (r["mean"], r["p90"]), "rebuilt": None if sim is None else (sim["mean"], sim["p90"])}
-    return out
-
-
-def today_nba(con, run_id: int, game_day: str) -> Dict[str, dict]:
-    """The same run's inputs projected again with today's settings; props as fetched by the run's time."""
-    from fp.model import nba_backtest, nba_project, nba_props
-    run = con.execute("SELECT created_at FROM projection_runs WHERE run_id=?", (run_id,)).fetchone()
-    rows = [dict(r) for r in con.execute(
-        "SELECT player_id, market, book, fetched_at, line, over_price, under_price FROM props"
-        " WHERE game_day=? AND player_id IS NOT NULL AND fetched_at <= ?", (game_day, run["created_at"]))]
-    res = nba_project.compute_run(con, game_day, ownership.utc(run["created_at"]),
-                                  settings=nba_backtest._effective_settings(con, None, {}),
-                                  snapshot=nba_backtest._snapshot(con, run_id),
-                                  cons=nba_props.consensus_from_rows(rows), freeze=False)
-    q = dict(res["quantiles"])
-    out = {}
-    for r in res["fp_rows"]:
-        pid, is_out = r[0], r[11] == "out" or r[19] == "OUT"
-        out[pid] = {"proj": r[12], "sd": r[15], "market_share": r[13], "out": is_out,
-                    "tagged": r[19] in cash.NBA_TAGGED, "source": r[11],
-                    "q": None if is_out or pid not in q else unpack_quantiles(q[pid])}
     return out
 
 
@@ -209,7 +188,7 @@ def calibration(rows: List[dict]) -> List[dict]:
 
 
 def score_one(job) -> List[dict]:
-    """Both rows of one contest (NBA: as shown and today; NFL: as shown); [] with a reason when it has no run."""
+    """The row of one contest, or the reason when it has no run."""
     fp_path, nba_path, c = job
     print("[..] %s %s" % (c["name"], c["date"]), flush=True)
     fcon, ncon = _ro(fp_path), _ro(nba_path)
@@ -221,10 +200,9 @@ def score_one(job) -> List[dict]:
     if c["sport"] == "nba":
         gd = con.execute("SELECT game_day FROM projection_runs WHERE run_id=?", (rid,)).fetchone()[0]
         shown = rebuilt_nba(con, rid, gd)
-        rows = [score_contest(fcon, con, c, shown, "as shown"), score_contest(fcon, con, c, today_nba(con, rid, gd), "today")]
     else:
         shown = rebuilt_nfl(con, rid, *sl["key"])
-        rows = [score_contest(fcon, con, c, shown, "as shown")]
+    rows = [score_contest(fcon, con, c, shown, "as shown")]
     gap = [abs(a - b) for p in shown.values() if p.get("rebuilt") for a, b in zip(p["saved"], p["rebuilt"])]
     rows[0]["rebuild_gap"] = round(max(gap), 3) if gap else None
     return rows

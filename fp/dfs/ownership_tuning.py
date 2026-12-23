@@ -1,12 +1,13 @@
-"""Fit and score double-up ownership on the Owner's uploaded contest results (ADR 0026, 0030). Evidence only: it
-prints the settings and accuracy; fp/dfs/settings.py is changed by hand.
+"""Fit and score ownership on the Owner's uploaded contest results, each contest type on its own (ADR 0026, 0030,
+0035). Evidence only: it prints the settings and accuracy; fp/dfs/settings.py is changed by hand.
 
-python -m fp.dfs.ownership_tuning [--n 150] [--workers 6]
+python -m fp.dfs.ownership_tuning [--contest gpp_20] [--n 150] [--workers 6]      (no --contest = every type)
 
 Every slate is replayed with what the site knew: the last projections before lock, then the last ones before each
 later start. Score = average miss: the mean gap between projected and actual ownership, in points, over everyone who
 had a projection at lock or was drafted (a drafted player we had no projection for counts in full). That set does not
-depend on the settings. Each slate is judged with settings fitted on the other slates.
+depend on the settings. Each slate is judged with settings fitted on the other slates of its type; with no other slate
+to fit on, with the settings in use now. "in use" scores the settings in use at lock: for a guessed type, the guess.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import argparse
 import itertools
 import json
 import multiprocessing as mp
+import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Tuple
@@ -22,10 +24,11 @@ import numpy as np
 
 from fp import db, nba_db
 from fp.dfs import field, ownership
+from fp.dfs.settings import CONTESTS, DOUBLE_UP, is_guess, steepness
 from fp.names import search_name
 
 GRID = [dict(noise=n, fill_trust=t) for n, t in
-        itertools.product((0.1, 0.2, 0.35, 0.55, 0.8), (1.0, 0.85, 0.7, 0.55, 0.4))]
+        itertools.product((0.1, 0.2, 0.35, 0.55, 0.8, 1.1, 1.5), (1.0, 0.85, 0.7, 0.55, 0.4))]
 UNTUNED = GRID.index({"noise": 0.2, "fill_trust": 1.0})   # our projections taken at face value, shown for scale
 SWAPS = (0.25, 0.0, 0.5, 1.0)   # a tie keeps the first: no evidence either way
 STEEP = (0.1, 0.2, 0.3, 0.45, 0.6, 0.8, 1.1, 1.5, 2.0, 3.0, 4.5)
@@ -59,26 +62,67 @@ def match_slate(con, sport: str, contest_date: Optional[str], names) -> Optional
     return best[1] if best else None
 
 
-def contests(fcon, ncon) -> Tuple[List[dict], List[str]]:
-    """(double-up contests with full results and a saved slate, plain reasons for the ones left out)."""
+NO_SLATE = "no saved salary slate matches"
+# Not a double-up, but not a GPP either: half the field or more is paid, one opponent, or the prize is a ticket.
+_OTHER = re.compile(r"50\W?50|\bvs\b|\b(triple|quadruple|quintuple|10x|5x|3x) ?up|booster|satellite|qualifier|supersat", re.I)
+_MAX_TAG = re.compile(r"(\d+)[ -]?(?:entry|entries)[ -]max|\b(\d+)-max\b", re.I)
+
+
+def contest_type(name: Optional[str], most_entries: Optional[int] = None) -> Optional[str]:
+    """The contest type (fp.dfs.settings.CONTESTS) from DraftKings' contest name; None = none of ours. A GPP's entry limit
+    is its "[Single Entry]" / "[20 Entry Max]" tag; without one, the most entries anybody had (most_entries)."""
+    name = name or ""
+    if "double up" in name.lower():
+        return DOUBLE_UP
+    if not name or _OTHER.search(name):
+        return None
+    tag = _MAX_TAG.search(name)
+    if "single entry" in name.lower():
+        limit = 1
+    elif tag:
+        limit = int(tag.group(1) or tag.group(2))
+    elif most_entries:
+        limit = most_entries
+    else:
+        return None
+    return "gpp_single" if limit <= 3 else "gpp_20" if limit <= 20 else "gpp_150"
+
+
+def most_entries(fcon, contest_key: str) -> Optional[int]:
+    """The most lineups one user entered in an uploaded contest; None = no standings saved."""
+    return fcon.execute("SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM dk_contest_standings WHERE contest_key=?"
+                        " AND username IS NOT NULL AND username<>'' GROUP BY username)", (contest_key,)).fetchone()[0]
+
+
+def contest(fcon, ncon, key: str, kind: str = DOUBLE_UP) -> Tuple[Optional[dict], Optional[str]]:
+    """(an uploaded Classic contest of one type with its saved slate, None) or (None, the plain reason it is left out)."""
+    r = fcon.execute("SELECT r.sport, r.n_entries, MIN(e.contest_name) AS name, MIN(e.contest_date) AS date,"
+                     " MIN(e.game_type) AS type FROM dk_contest_results r LEFT JOIN dk_entries e"
+                     " ON e.contest_key=r.contest_key WHERE r.contest_key=? GROUP BY r.contest_key", (key,)).fetchone()
+    if r["name"] is None:
+        return None, "not in the uploaded entry history"
+    if r["sport"] not in ownership.START or (r["type"] or "Classic") != "Classic" \
+            or contest_type(r["name"], most_entries(fcon, key)) != kind:
+        return None, "not a Classic " + ("double-up" if kind == DOUBLE_UP else CONTESTS[kind])
+    actual = actual_ownership(fcon, key)
+    gid = match_slate(ncon if r["sport"] == "nba" else fcon, r["sport"], r["date"], actual)
+    if gid is None:
+        return None, NO_SLATE
+    return {"contest_key": key, "sport": r["sport"], "entries": r["n_entries"], "name": r["name"], "date": r["date"],
+            "gid": gid, "actual": actual}, None
+
+
+def contests(fcon, ncon, kind: str = DOUBLE_UP) -> Tuple[List[dict], List[str]]:
+    """(contests of one type with full results and a saved slate, plain reasons for the ones left out)."""
     out, skipped = [], []
-    for r in fcon.execute("SELECT r.contest_key, r.sport, r.n_entries, MIN(e.contest_name) AS name,"
-                          " MIN(e.contest_date) AS date, MIN(e.game_type) AS type FROM dk_contest_results r"
-                          " LEFT JOIN dk_entries e ON e.contest_key=r.contest_key GROUP BY r.contest_key"
-                          " ORDER BY date").fetchall():
-        what = r["name"] or r["contest_key"]
-        if "double up" not in (r["name"] or "").lower() or r["sport"] not in ownership.START \
-                or (r["type"] or "Classic") != "Classic":
-            skipped.append(f"{what}: not a Classic double-up")
-            continue
-        con = ncon if r["sport"] == "nba" else fcon
-        actual = actual_ownership(fcon, r["contest_key"])
-        gid = match_slate(con, r["sport"], r["date"], actual)
-        if gid is None:
-            skipped.append(f"{what} {r['date']}: no saved salary slate matches")
-            continue
-        out.append({"contest_key": r["contest_key"], "sport": r["sport"], "entries": r["n_entries"], "name": r["name"],
-                    "date": r["date"], "gid": gid, "actual": actual})
+    for r in fcon.execute("SELECT r.contest_key, MIN(e.contest_name) AS name, MIN(e.contest_date) AS date"
+                          " FROM dk_contest_results r LEFT JOIN dk_entries e ON e.contest_key=r.contest_key"
+                          " GROUP BY r.contest_key ORDER BY date").fetchall():
+        c, why = contest(fcon, ncon, r["contest_key"], kind)
+        if c is None:
+            skipped.append(f"{r['name'] or r['contest_key']} {r['date'] or ''}: {why}")
+        else:
+            out.append(c)
     return out, skipped
 
 
@@ -149,14 +193,16 @@ def leave_one_out(losses: Dict[int, Dict[int, float]], group_of: Callable[[int],
 
 
 def held_out_swaps(chosen: Dict[int, int], misses: Dict[Tuple[int, int], Dict[int, float]],
-                   group_of: Callable[[int], str], shares: Callable[[int, int], bool]) -> Dict[int, int]:
+                   group_of: Callable[[int], str], shares: Callable[[int, int], bool],
+                   in_use: Callable[[int], int] = lambda s: 0) -> Dict[int, int]:
     """{slate: swap share fitted without it}. chosen = each slate's held-out field setting; misses {(slate, field
     setting): {share: final miss}}. The other slates are replayed under the judged slate's own held-out setting: their
-    own were fitted with it in the data."""
+    own were fitted with it in the data. in_use = the share (index) for a slate with no others to fit on."""
     out = {}
     for s, g in chosen.items():
         rest = _rest(s, chosen, shares)
-        out[s] = pick({x: misses[(x, g)] for x in rest}, [x for x in rest if group_of(x) == group_of(s)], rest)
+        out[s] = pick({x: misses[(x, g)] for x in rest}, [x for x in rest if group_of(x) == group_of(s)], rest) \
+            if rest else in_use(s)
     return out
 
 
@@ -191,8 +237,8 @@ def _full_job(job):
     return i, g, out
 
 
-def load(fcon, ncon) -> Tuple[List[dict], List[str]]:
-    cs, skipped = contests(fcon, ncon)
+def load(fcon, ncon, contest: str = DOUBLE_UP) -> Tuple[List[dict], List[str]]:
+    cs, skipped = contests(fcon, ncon, contest)
     data = []
     for c in cs:
         h = replay_steps(ncon if c["sport"] == "nba" else fcon, c)
@@ -210,7 +256,14 @@ def _corr(pred, target) -> float:
     return float(np.corrcoef(a.T)[0, 1])
 
 
-def tune(data: List[dict], n: int, workers: int) -> dict:
+def in_use(contest: str, d: dict) -> Tuple[int, int]:
+    """(field setting, swap share) in use now for a slate, as indexes of GRID and SWAPS."""
+    now = ownership.settings_for(d["sport"], d["slate"]["games"], contest)
+    share = now.pop("swap_share")
+    return GRID.index(now), SWAPS.index(share)
+
+
+def tune(data: List[dict], n: int, workers: int, contest: str = DOUBLE_UP) -> dict:
     """{'fitted', 'steepness': settings from every slate; 'slates': each slate's held-out scores; 'lock_losses'}."""
     grp = lambda i: data[i]["group"]
     games = [{p["game_id"] for p in d["steps"][0][2]} for d in data]
@@ -230,9 +283,11 @@ def tune(data: List[dict], n: int, workers: int) -> dict:
         jobs = set()
         for s, ids in of.items():
             loss = {i: lock[i] for i in ids}
-            chosen[s] = leave_one_out(loss, grp, shares)
+            chosen[s] = {i: in_use(contest, data[i])[0] for i in ids}
+            chosen[s].update(leave_one_out(loss, grp, shares))
             base = {i: {k: average_miss(field.baseline(s, data[i]["steps"][0][2], x), data[i]["target"])
                         for k, x in enumerate(STEEP)} for i in ids}
+            steep.update({i: steepness(contest, s) for i in ids})
             steep.update({i: STEEP[k] for i, k in leave_one_out(base, lambda i: "all", shares).items()})
             out["steepness"][s] = STEEP[pick(base, [], ids)]
             final[s] = {g: pick(loss, [i for i in ids if grp(i) == g], ids) for g in ("small", "big")}
@@ -241,7 +296,7 @@ def tune(data: List[dict], n: int, workers: int) -> dict:
     misses = {(i, g): {k: average_miss(r["final"], data[i]["target"]) for k, r in enumerate(got)}
               for (i, g), got in full.items()}
     for s, ids in of.items():
-        swap = held_out_swaps(chosen[s], misses, grp, shares)
+        swap = held_out_swaps(chosen[s], misses, grp, shares, lambda i: in_use(contest, data[i])[1])
         out["fitted"][s] = {
             g: dict(GRID[final[s][g]], swap_share=SWAPS[pick({i: misses[(i, final[s][g])] for i in ids},
                                                              [i for i in ids if grp(i) == g], ids)])
@@ -255,7 +310,7 @@ def tune(data: List[dict], n: int, workers: int) -> dict:
                 "miss": {k: average_miss(v, t) for k, v in r.items()},
                 "miss_top": {k: average_miss(v, t, 10.0) for k, v in r.items()},
                 "corr": {k: _corr(v, t) for k, v in r.items()}, "luck": sampling_miss(t, d["entries"]),
-                "untuned": lock[i][UNTUNED], "names": _biggest(d, r)})
+                "untuned": lock[i][UNTUNED], "in_use": lock[i][in_use(contest, data[i])[0]], "names": _biggest(d, r)})
     return out
 
 
@@ -282,28 +337,39 @@ def report(res: dict, log=print) -> None:
             return f"{np.mean(v):.1f} ({min(v):.1f} to {max(v):.1f})"
         log(f"{sport}, {len(rows)} slates, mean (lowest to highest slate): final miss {span(lambda s: s['miss']['final'])},"
             f" baseline {span(lambda s: s['miss']['base_final'])}, at lock {span(lambda s: s['miss']['lock'])}, untuned at lock"
-            f" {span(lambda s: s['untuned'])}; players 10%+ owned {span(lambda s: s['miss_top']['final'])},"
+            f" {span(lambda s: s['untuned'])}, in use now at lock {span(lambda s: s['in_use'])}; players 10%+ owned {span(lambda s: s['miss_top']['final'])},"
             f" baseline {span(lambda s: s['miss_top']['base_final'])}; correlation {span(lambda s: 10 * s['corr']['final'])} / 10")
     log("fitted on every slate: " + json.dumps(res["fitted"]) + " steepness " + json.dumps(res["steepness"]))
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--contest", choices=list(CONTESTS), help="one contest type (default: all)")
     ap.add_argument("--n", type=int, default=150)
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--out")
     a = ap.parse_args()
     fcon, ncon = db.connect(), nba_db.connect()
-    data, skipped = load(fcon, ncon)
+    found = {c: load(fcon, ncon, c) for c in ([a.contest] if a.contest else CONTESTS)}
     fcon.close()
     ncon.close()
-    for s in skipped:
-        print("[skip]", s)
-    res = tune(data, a.n, a.workers)
-    report(res)
+    results = {}
+    for c, (data, skipped) in found.items():
+        print(f"\n=== {CONTESTS[c]} ({c})")
+        for s in [x for x in skipped if a.contest or c == DOUBLE_UP or "not a Classic" not in x]:
+            print("[skip]", s)
+        if not data:
+            print("no uploaded results to fit on; upload full contest results on the Contests page")
+            continue
+        results[c] = tune(data, a.n, a.workers, c)
+        report(results[c])
+        guessed = [s for s in results[c]["fitted"] if is_guess(c, s)]
+        if guessed:
+            print(f"in use now is a guess for: {', '.join(guessed)}. To replace it, copy the fitted settings into FITTED"
+                  " (and steepness into STEEPNESS) in fp/dfs/settings.py")
     if a.out:
         with open(a.out, "w", encoding="utf-8") as f:
-            json.dump(res, f)
+            json.dump(results, f)
 
 
 if __name__ == "__main__":

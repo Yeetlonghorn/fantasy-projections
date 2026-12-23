@@ -95,6 +95,18 @@ def test_optimize_and_locks(client):
     assert j["exposure"][0]["pct"] <= 100
 
 
+def test_pool_has_the_rankings_floor_and_ceiling(client):
+    base = _req(client)
+    pool = client.get("/api/pool", params=base).json()
+    con = db.connect()
+    want = {r["player_id"]: (r["p10"], r["p90"]) for r in con.execute(
+        "SELECT player_id, p10, p90 FROM fp_projections WHERE run_id = ? AND scoring = 'dk'", (base["run_id"],))}
+    con.close()
+    assert any(p["player_id"] in want for p in pool)
+    for p in pool:  # a salary row without a projection has no floor or ceiling, never a made-up 0
+        assert (p["p10"], p["p90"]) == want.get(p["player_id"], (None, None))
+
+
 def test_optimize_slot_lock(client):
     base = _req(client)
     pool = client.get("/api/pool", params=base).json()

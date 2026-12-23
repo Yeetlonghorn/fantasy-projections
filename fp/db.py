@@ -147,6 +147,15 @@ CREATE TABLE IF NOT EXISTS player_week_stats (
 -- ID matching (fp.ids.resolve_all) updates by gsis_id alone; without this every update scans the table.
 CREATE INDEX IF NOT EXISTS ix_player_week_stats_gsis ON player_week_stats(gsis_id);
 
+-- Everyone with an offensive snap that week, players without a single stat included (they have no row above). Read by
+-- the scorecard only (fp.model.nfl_scorecard): a player who was on the field and did nothing scored a real 0.
+CREATE TABLE IF NOT EXISTS offense_snaps (
+    season INTEGER NOT NULL, week INTEGER NOT NULL, team TEXT NOT NULL,
+    search_name TEXT NOT NULL,              -- the snap file has no player id
+    snaps REAL NOT NULL,
+    PRIMARY KEY (season, week, team, search_name)
+);
+
 -- Team-level weekly totals (for usage shares + DST model).
 CREATE TABLE IF NOT EXISTS team_week_stats (
     season INTEGER NOT NULL, week INTEGER NOT NULL, team TEXT NOT NULL, opp TEXT,
@@ -161,7 +170,7 @@ CREATE TABLE IF NOT EXISTS team_week_stats (
 -- What the nflverse rows above were built from, so unchanged files are not loaded again (fp.ingest.nflverse).
 -- Saved only with the rows they describe; one row per file each part of a season was built from.
 CREATE TABLE IF NOT EXISTS nflverse_loads (
-    part         TEXT NOT NULL,             -- 'player' / 'snaps' (player_week_stats), 'team' (team_week_stats)
+    part         TEXT NOT NULL,             -- 'player' (player_week_stats) / 'snaps' (there too, and offense_snaps), 'team' (team_week_stats)
     season       INTEGER NOT NULL,
     file         TEXT NOT NULL,
     etag         TEXT,                      -- the site's version tag, sent back as If-None-Match
@@ -199,6 +208,60 @@ CREATE TABLE IF NOT EXISTS fp_projections (
     market_share REAL,                     -- fraction of the mean that came from market data (0..1)
     frozen_run_id INTEGER,                 -- NULL = live; else the pre-kickoff run these numbers were copied from
     PRIMARY KEY (run_id, player_id, scoring)
+);
+
+-- What a player's simulated games need besides his stat means, so any league's scoring rules can be applied to the same
+-- games later (fp.league.points). JSON: QB/RB/WR/TE {ranges}, K {rates}, DST {opp_implied}. Copied for frozen games.
+CREATE TABLE IF NOT EXISTS sim_inputs (
+    run_id INTEGER NOT NULL, player_id TEXT NOT NULL, inputs TEXT NOT NULL,
+    PRIMARY KEY (run_id, player_id)
+);
+
+-- The Owner's ESPN leagues as last read (fp.league). A failed sync only sets last_error. The ESPN sign-in
+-- is never stored here: this database is copied to other computers (/api/snapshot).
+CREATE TABLE IF NOT EXISTS leagues (
+    league_id        TEXT PRIMARY KEY,      -- ESPN's league number
+    season           INTEGER NOT NULL,
+    week             INTEGER NOT NULL,      -- the week the rosters are for (ESPN's scoring period)
+    name             TEXT NOT NULL,
+    my_team_id       INTEGER,               -- the Owner's fantasy team; NULL = not known yet
+    slots            TEXT NOT NULL,         -- JSON {ESPN lineup slot id: count}
+    scoring          TEXT NOT NULL,         -- JSON: ESPN's scoringItems
+    synced_at        TEXT NOT NULL,
+    last_error       TEXT                   -- of the latest try; NULL = it worked
+);
+CREATE TABLE IF NOT EXISTS league_teams (
+    league_id        TEXT NOT NULL,
+    team_id          INTEGER NOT NULL,
+    name             TEXT NOT NULL,
+    PRIMARY KEY (league_id, team_id)
+);
+-- Every player on a fantasy team (team_id set) and every player on waivers (team_id NULL). Anyone else is a free agent.
+CREATE TABLE IF NOT EXISTS league_players (
+    league_id        TEXT NOT NULL,
+    espn_id          INTEGER NOT NULL,
+    team_id          INTEGER,
+    player_id        TEXT,                  -- NULL if unmatched
+    name             TEXT NOT NULL,
+    position         TEXT,                  -- ESPN's: QB RB WR TE K DST LB DB DL P HC
+    nfl_team         TEXT,
+    slot             INTEGER,               -- ESPN lineup slot id he is in (20 bench, 21 IR)
+    eligible         TEXT NOT NULL,         -- JSON list of slot ids he may fill
+    locked           INTEGER NOT NULL,      -- 1 = ESPN had locked him in his slot
+    PRIMARY KEY (league_id, espn_id)
+);
+-- Both lineups as they stood at the last good sync before each kickoff of the week, to be scored later.
+CREATE TABLE IF NOT EXISTS league_lineups (
+    league_id        TEXT NOT NULL,
+    season           INTEGER NOT NULL,
+    week             INTEGER NOT NULL,
+    kickoff_utc      TEXT NOT NULL,
+    saved_at         TEXT NOT NULL,
+    run_id           INTEGER NOT NULL,      -- projection run the points came from
+    current_points   REAL NOT NULL,         -- projected, the lineup set on ESPN
+    optimal_points   REAL NOT NULL,
+    players          TEXT NOT NULL,         -- JSON: the roster with each player's ESPN slot, optimal slot and points
+    PRIMARY KEY (league_id, season, week, kickoff_utc)
 );
 
 -- DraftKings contest history, both sports (fp.contests; Owner uploads, ADR 0026). Lives here, not in nba.db,
@@ -261,6 +324,22 @@ CREATE TABLE IF NOT EXISTS dk_contest_players (
     PRIMARY KEY (contest_key, name, roster_position)
 );
 
+-- Actual EV per finished contest (fp.dfs.contest_ev, ADR 0034), saved by fp.contests.save_ev. One row per contest,
+-- dropped when its results file is uploaded again. method: fp.contests.EV_METHOD; rows of an older one are ignored.
+CREATE TABLE IF NOT EXISTS contest_ev (
+    contest_key      TEXT PRIMARY KEY,
+    method           INTEGER NOT NULL,
+    created_at       TEXT NOT NULL,
+    detail           TEXT NOT NULL          -- JSON: what fp.dfs.contest_ev.work_out returns
+);
+
+-- What each place of a contest pays, typed in by the Owner: DraftKings' files don't say it (fp.contests.save_payouts).
+CREATE TABLE IF NOT EXISTS dk_contest_payouts (
+    contest_key      TEXT PRIMARY KEY,
+    payouts          TEXT NOT NULL,         -- JSON: [[first place, last place, dollars each], ...]
+    saved_at         TEXT NOT NULL
+);
+
 -- Contests the Owner deleted on the Contests page. Their rows above stay, but every total and list leaves them out,
 -- so uploading the entry history again does not bring them back and a delete can be undone.
 CREATE TABLE IF NOT EXISTS dk_deleted_contests (
@@ -282,10 +361,10 @@ CREATE TABLE IF NOT EXISTS locked_lineups (
 );
 """
 
-# Projected double-up ownership (ADR 0030), the same two tables in both databases; written by fp.dfs.ownership.
+# Projected ownership per contest type (ADR 0030, 0035; types: fp.dfs.settings.CONTESTS), the same tables in both databases; written by fp.dfs.ownership.
 # ownership_runs: every update of a slate, kept, so the numbers at lock and before each player's own game can be
 # scored. created_at = when its projections were read. own / base = JSON {dk_player_id: percent}: the simulation and
-# the simple baseline. ownership_lineups: the newest simulated lineups per slate, which late swap continues from.
+# the simple baseline. ownership_lineups: the newest simulated lineups per slate and type, which late swap continues from.
 OWNERSHIP_SCHEMA = """
 CREATE TABLE IF NOT EXISTS ownership_runs (
     own_id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -296,15 +375,52 @@ CREATE TABLE IF NOT EXISTS ownership_runs (
     n_lineups        INTEGER NOT NULL,
     settings         TEXT NOT NULL,         -- JSON: field settings and baseline steepness used
     own              TEXT NOT NULL,
-    base             TEXT NOT NULL
+    base             TEXT NOT NULL,
+    contest          TEXT NOT NULL DEFAULT 'double_up'
 );
 CREATE INDEX IF NOT EXISTS ix_ownership_runs ON ownership_runs(draft_group_id, own_id);
 CREATE TABLE IF NOT EXISTS ownership_lineups (
-    draft_group_id   INTEGER PRIMARY KEY,
+    draft_group_id   INTEGER NOT NULL,
     own_id           INTEGER NOT NULL,
-    lineups          TEXT NOT NULL          -- JSON: lists of dk_player_id in lineup-slot order
+    lineups          TEXT NOT NULL,         -- JSON: lists of dk_player_id in lineup-slot order
+    contest          TEXT NOT NULL DEFAULT 'double_up',
+    PRIMARY KEY (draft_group_id, contest)
+);
+-- The same, but only the newest from before lock: late swap goes on in the table above (the scorecard, ADR 0033).
+CREATE TABLE IF NOT EXISTS ownership_lock_lineups (
+    draft_group_id   INTEGER NOT NULL,
+    own_id           INTEGER NOT NULL,
+    lineups          TEXT NOT NULL,
+    contest          TEXT NOT NULL DEFAULT 'double_up',
+    PRIMARY KEY (draft_group_id, contest)
 );
 """
+
+
+def migrate_ownership_lineups(con: sqlite3.Connection) -> None:
+    """Databases from before contest types (ADR 0035) hold one row per slate, all double-ups. The key gains the contest
+    type, which SQLite only allows by rebuilding the table. All or nothing, and safe when two processes try at once."""
+    def old() -> bool:
+        have = {r[1] for r in con.execute("PRAGMA table_info(ownership_lineups)")}
+        return bool(have) and "contest" not in have
+
+    if not old():
+        return
+    con.commit()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        if old():
+            con.execute("ALTER TABLE ownership_lineups RENAME TO ownership_lineups_old")
+            con.execute("CREATE TABLE ownership_lineups (draft_group_id INTEGER NOT NULL, own_id INTEGER NOT NULL,"
+                        " lineups TEXT NOT NULL, contest TEXT NOT NULL DEFAULT 'double_up',"
+                        " PRIMARY KEY (draft_group_id, contest))")
+            con.execute("INSERT INTO ownership_lineups (draft_group_id, own_id, lineups)"
+                        " SELECT draft_group_id, own_id, lineups FROM ownership_lineups_old")
+            con.execute("DROP TABLE ownership_lineups_old")
+        con.commit()
+    except BaseException:
+        con.rollback()
+        raise
 
 
 # Cash % (ADR 0029), the same two tables in both databases. dk_quantiles: every player's simulated DK points "if he
@@ -327,9 +443,37 @@ CREATE TABLE IF NOT EXISTS cash_predictions (
     contest          TEXT NOT NULL,         -- JSON: entries, paid, fee, prize
     field            TEXT NOT NULL,         -- JSON: where the opponents came from (saved ownership update or simulated)
     lineups          TEXT NOT NULL,         -- JSON: lists of dk_player_id
-    cash             TEXT NOT NULL          -- JSON: Cash % per lineup, 0-1
+    cash             TEXT NOT NULL,         -- JSON: Cash % per lineup, 0-1
+    plan             TEXT                   -- JSON: entry plans shown (ADR 0036), {way: the last one}, newest last
 );
 CREATE INDEX IF NOT EXISTS ix_cash_predictions ON cash_predictions(draft_group_id, cash_id);
+"""
+
+
+# The scorecard (ADR 0033), the same tables in both databases; written by fp.scorecard. Each measure of a slate is
+# one ratio num / den over n results; slates are added up when the page is read. kind: 'day' = a game day,
+# in its sport's database; 'contest' = an uploaded contest, both sports in fp.db.
+SCORECARD_SCHEMA = """
+CREATE TABLE IF NOT EXISTS scorecard_slates (
+    sport        TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    slate        TEXT NOT NULL,
+    played       TEXT NOT NULL,             -- date, for the order
+    scored_at    TEXT NOT NULL,
+    counted      INTEGER NOT NULL,          -- 0 = kept but left out of every number
+    info         TEXT NOT NULL,             -- JSON: what it was scored from
+    PRIMARY KEY (sport, kind, slate)
+);
+CREATE TABLE IF NOT EXISTS scorecard_rows (
+    sport        TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    slate        TEXT NOT NULL,
+    measure      TEXT NOT NULL,             -- fp.scorecard.GOALS
+    num          REAL NOT NULL,
+    den          REAL NOT NULL,
+    n            INTEGER NOT NULL,
+    PRIMARY KEY (sport, kind, slate, measure)
+);
 """
 
 
@@ -339,12 +483,12 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
     con = sqlite3.connect(p)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
-    con.executescript(SCHEMA + OWNERSHIP_SCHEMA + CASH_SCHEMA)
+    con.executescript(SCHEMA + OWNERSHIP_SCHEMA + CASH_SCHEMA + SCORECARD_SCHEMA)
     _migrate(con)
     return con
 
 
-# Columns added after v1. connect() adds any that an older database is missing.
+# Columns added after v1. connect() adds any that an older database is missing. REAL unless a type is given.
 _ADDED_COLUMNS = {
     "player_week_stats": [
         "fg_att", "fg_made", "fg_made_0_39", "fg_made_40_49", "fg_made_50p", "fg_missed",
@@ -354,6 +498,8 @@ _ADDED_COLUMNS = {
     "team_week_stats": ["fg_att", "fg_made", "xp_att", "xp_made", "def_tackles"],
     "fp_projections": ["frozen_run_id"],
     "injuries": ["news_updated"],
+    "ownership_runs": ["contest TEXT NOT NULL DEFAULT 'double_up'"],
+    "cash_predictions": ["plan TEXT"],
 }
 
 
@@ -361,9 +507,10 @@ def _migrate(con: sqlite3.Connection) -> None:
     for table, cols in _ADDED_COLUMNS.items():
         have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
         for c in cols:
-            if c not in have:
-                con.execute(f"ALTER TABLE {table} ADD COLUMN {c} REAL")
+            if have and c.split()[0] not in have:      # none = this connection was set up without that table
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {c if ' ' in c else c + ' REAL'}")
     con.commit()
+    migrate_ownership_lineups(con)
 
 
 def latest_run_id(con: sqlite3.Connection, season: int, week: int) -> int | None:

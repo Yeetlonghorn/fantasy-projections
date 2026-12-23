@@ -11,8 +11,7 @@ const val=p=>p.salary?p.proj/(p.salary/1000):0;
 const rp=p=>Array.isArray(p.roster_positions)?p.roster_positions:String(p.roster_positions||p.position||"").split(/[\/,]/).map(x=>x.trim());
 const nbaSlots=p=>NSLOTS.filter(s=>rp(p).includes(s));
 const p1=p=>String(p.position||"").split("/")[0];
-const f1=v=>v==null?"–":Number(v).toFixed(1);
-const col={name:p=>p.name,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val,p90:p=>p.p90==null?-1:p.p90,own:p=>OWN.val(p)};
+const col={name:p=>p.name,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val,p10:p=>p.p10,p90:p=>p.p90,own:p=>OWN.val(p)};
 const posBadge=pos=>`<span class="pos ${esc(String(pos||"").split("/")[0])}">${esc(pos)}</span>`;
 const notice=t=>{const n=$("nnotice");n.textContent=t||"";n.hidden=!t};
 const errText=async r=>{try{const j=await r.json(),d=j.detail;
@@ -69,20 +68,20 @@ const startChip=p=>{if(LTpool!==S.pool){LTpool=S.pool;LT=new Set(S.pool.filter(x
   return p.starter?`<span class="st${p.starter==="confirmed"?" on":""}" title="${p.starter==="confirmed"?"Confirmed starter":"Expected starter"} (RotoWire lineups)">S</span>`
     :p.status!=="OUT"&&lt.has(p.team)?`<span class="st no" title="Not in the starting five (RotoWire lineups)">S</span>`:""};
 function render(){
-  const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"],["p90","Ceiling"],["own","Own %"]];
-  $("nthead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}" class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th></tr>';
+  const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"],["p10","Floor"],["p90","Ceiling"],["own","Own %"]];
+  $("nthead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}"${RTIP[k]?` title="${RTIP[k]}"`:""} class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th></tr>';
   document.querySelectorAll("#nthead th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;
     if(S.sort===k)S.dir*=-1;else{S.sort=k;S.dir=k==="name"||k==="team"?1:-1}render()});
   const q=S.q.toLowerCase();
   swapUi();
   const rows=S.pool.filter(p=>(S.pos==="ALL"||rp(p).includes(S.pos))&&(!q||(p.name+" "+p.team).toLowerCase().includes(q)));
   const f=col[S.sort];
-  rows.sort((a,b)=>{const x=f(a),y=f(b);return (typeof x==="string"?x.localeCompare(y):x-y)*S.dir});
+  rows.sort(bySort(f,S.dir));
   $("ntbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),E=early(p)&&!L,M=lowOut(p,S.lock,"nno_low_mkt"),X=S.excl.has(id)||E||M;
     const st=injChip(p),sc=startChip(p);
     const fz=p.frozen?`<span class="tipd" title="Tipped off: projection frozen, numbers will not change">🔒</span>`:"";
     return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game tips before the swap time: left out unless locked"':M?' title="Low market share: left out by the setting unless locked"':""}><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}${sc}${lowMkt(p)}</td>
-    <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${f1(p.p90)}</td><td>${OWN.text(p)}</td>
+    <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${n1(p.p10)}</td><td>${n1(p.p90)}</td><td>${OWN.text(p)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
     <td class="nw"><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button>${L?slotSel(id,nbaSlots(p),S.slot[id]):""}</td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
   $("npinfo").textContent=`(${rows.length}/${S.pool.length})`;

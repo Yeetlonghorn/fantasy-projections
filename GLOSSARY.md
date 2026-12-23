@@ -122,8 +122,29 @@ DraftKings' fee taken from every contest; an edge must beat it to be +EV.
 A lineup's simulated chance of finishing in a contest's paid places. For double-ups and 50/50s only.
 _Avoid_: win percentage, win rate (could mean finishing 1st)
 
+**Actual EV**:
+What an entry in a finished contest was worth before the games: its simulated prize against every lineup really entered (so the real ownership), minus the entry fee (ADR 0034). It uses our projections, never the actual scores.
+_Avoid_: actual profit (that's what was won)
+
 **Break-even**:
 The Cash % at which a contest's prizes exactly cover its entry fee: 50% for a double-up paying 2x, about 56% for a 50/50 paying 1.8x.
+
+**Entry plan**:
+How many times to play each built lineup in a double-up or 50/50 (ADR 0036). *Single entry*: the best lineup once, or skip. *Multi entry*: decided by the bankroll or by the user's own choice.
+_Avoid_: portfolio, allocation
+
+**Bankroll**:
+The money the user has set aside for DraftKings. Typed in by the user, never guessed.
+
+**Stake setting**:
+How much of the bankroll growth rule's stake an entry plan uses: Cautious (a quarter), Balanced (half, the default) or Aggressive (all).
+
+**Typical swing**:
+How far a night's profit usually lands from the expected profit: the standard deviation over the simulated nights.
+_Avoid_: variance (on the page), risk
+
+**Even split**:
+The same number of entries spread equally over all the built lineups that may be entered; the comparison row for an entry plan.
 
 **Exposure**:
 The share of the Owner's generated lineups that contain a player.
@@ -139,8 +160,11 @@ An optimizer setting (NBA): no player of that team appears in any generated line
 DraftKings' main NBA lineup format: 8 slots PG, SG, SF, PF, C, G (PG/SG), F (SF/PF), UTIL (any), $50,000 cap, players from at least two games. A player may fill any slot in his DK roster positions.
 
 **Ownership**:
-The share of one contest's whole field that drafts a player. It depends on the contest type: a double-up field crowds onto the same players more than a GPP field. *Projected* comes from the field simulation and means double-up ownership unless labeled otherwise; *actual* is DraftKings' "% Drafted" after lock. A player's projected ownership stops changing when his game starts; players still to play keep updating with late news.
+The share of one contest's whole field that drafts a player. It depends on the contest type: a double-up field crowds onto the same players more than a GPP field. *Projected* comes from the field simulation, one set per contest type, and means double-up ownership unless labeled otherwise; *actual* is DraftKings' "% Drafted" after lock. A player's projected ownership stops changing when his game starts; players still to play keep updating with late news.
 _Avoid_: exposure (that's our own lineups)
+
+**Contest type** (ownership):
+Which field ownership is projected for: double-up; GPP single entry / 3-max; GPP up to 20 entries each; GPP up to 150 entries each (ADR 0035). GPP numbers are a guess until fitted on uploaded results.
 
 **Small / big slate**:
 Small = 5 games or fewer. Each has its own field settings (ADR 0030).
@@ -191,11 +215,53 @@ A past game day projected again from what the site had before each tip (kept pro
 Per-stat rate settings fitted on past box scores alone: each player-game's stats predicted as per-minute rate × the minutes he actually played, rates from games before that day only, each season scored by settings fitted on the other seasons. Evidence for the Owner; it never changes the settings.
 _Avoid_: season-weight tuning (the single season-weight list it replaced)
 
+**Level (Solid / Pro / Met)**:
+How good a measure on the scorecard is (ADR 0033). *Solid*: good enough to rely on, with known weak spots. *Pro*: what to expect from a serious paid service. *Met*: the strict final standard, given only when the whole 95% range is inside it (measures counted as "so many of 10" have no range and go by the count). Below Solid is "Not yet"; under 10 slates is "Not enough data".
+_Avoid_: Vegas level, Close (a rejected label)
+
+**Scorecard**:
+The "How close are we?" section at the top of the Backtest page: every measure with its number, 95% range, level and what is still needed for the next one.
+
+**Props-off test**:
+A past slate projected again with every player prop hidden and team totals still on, compared with the closing prices and the results. It shows how good our own minutes and rates are; players with props otherwise get theirs from the sportsbooks.
+
+**Volume (NFL)**:
+A player's chances: pass attempts, carries and targets. The NFL counterpart of NBA minutes; *rates* are yards, catches and touchdowns per chance.
+
+**Closing price / market minutes**:
+Our last stored price before a game starts. *Market minutes* = the minutes those prices imply for a player.
+
+**Place in the spread**:
+Where a real result landed among the simulated ones, 0% to 100%. If the simulated spreads are right, every tenth holds 10% of real results.
+
+**Field strength**:
+The average projected points of a field's lineups. The scorecard compares the simulated field's with the real field's; a simulated field that is too strong makes Cash % too low.
+
 **Skill (vs DK average)**:
 1 − our DK-points error ÷ the error of DraftKings' own average points on the same players. Above 0 = better than that naive baseline.
 
 **Out-of-sample**:
 Judging a strategy on slates it was not tuned on.
+
+## League
+
+**League**:
+One of the Owner's season-long fantasy leagues on ESPN, with its own rosters, lineup slots and scoring rules. NFL only for now.
+_Avoid_: contest, slate (those are DraftKings)
+
+**My player / Taken / Available**:
+Where a player stands in the chosen league: on the Owner's fantasy team, on another fantasy team, or on none (a free agent or on waivers).
+_Avoid_: owned, ownership (that's the share of a DraftKings field)
+
+**League scoring**:
+The league's own scoring rules as read from ESPN, applied to our projected stats. A rule for something we do not project is named on the page, never estimated.
+
+**Optimal lineup**:
+The legal lineup from the Owner's own roster with the most projected points in league scoring for the week. Players whose games have started stay where they are. It never suggests available players.
+_Avoid_: best lineup by win chance (not built); lineup, alone, for DraftKings lineups
+
+**League sync**:
+Reading a league's rosters, lineups and scoring rules from ESPN. It only reads; the Owner makes every move on ESPN.
 
 ## Working on the project
 

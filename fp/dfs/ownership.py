@@ -1,5 +1,6 @@
-"""Projected double-up ownership for saved DraftKings slates (ADR 0030): run the field simulation on a slate, save
-every prediction with its time, and keep updating it after lock. Shown on the optimizer pages (view).
+"""Projected ownership for saved DraftKings slates, one set of numbers per contest type (ADR 0030, 0035; the types are
+fp.dfs.settings.CONTESTS): run the field simulation on a slate, save every prediction with its time, and keep updating
+it after lock. Shown on the optimizer pages (view).
 
 python -m fp.dfs.ownership nba            update every slate of that sport that needs it now
 python -m fp.dfs.ownership nba 123456     update that one slate (draft group), whatever day it locks
@@ -13,7 +14,7 @@ from typing import Dict, List, Optional, Set
 from zoneinfo import ZoneInfo
 
 from fp.dfs import field
-from fp.dfs.settings import FITTED, SMALL_GAMES, STEEPNESS
+from fp.dfs.settings import CONTESTS, DOUBLE_UP, SMALL_GAMES, field_settings, is_guess, steepness
 
 ET = ZoneInfo("America/New_York")
 N_LINEUPS = 500
@@ -33,8 +34,8 @@ def group_of(games: int) -> str:
     return "small" if games <= SMALL_GAMES else "big"
 
 
-def settings_for(sport: str, games: int) -> dict:
-    return dict(FITTED[sport][group_of(games)])
+def settings_for(sport: str, games: int, contest: str = DOUBLE_UP) -> dict:
+    return field_settings(contest, sport, group_of(games))
 
 
 # --------------------------------------------------------------------------- slates and runs
@@ -125,30 +126,33 @@ def _by_id(s: str) -> Dict[int, float]:
     return {int(k): v for k, v in json.loads(s).items()}
 
 
-def latest(con, gid: int) -> Optional[dict]:
-    """The slate's newest saved update with its lineups, as predict() returns it."""
+def latest(con, gid: int, contest: str = DOUBLE_UP) -> Optional[dict]:
+    """The slate's newest saved update for a contest type with its lineups, as predict() returns it."""
     r = con.execute("SELECT o.own, o.base, l.lineups FROM ownership_lineups l JOIN ownership_runs o"
-                    " ON o.own_id=l.own_id WHERE l.draft_group_id=?", (gid,)).fetchone()
+                    " ON o.own_id=l.own_id WHERE l.draft_group_id=? AND l.contest=?", (gid, contest)).fetchone()
     if not r:
         return None
     return {"own": _by_id(r["own"]), "base": _by_id(r["base"]), "lineups": json.loads(r["lineups"])}
 
 
-def save(con, sl: dict, run_id: int, now: datetime, settings: dict, steepness: float, got: dict) -> int:
+def save(con, sl: dict, run_id: int, now: datetime, settings: dict, steep: float, got: dict,
+         contest: str = DOUBLE_UP) -> int:
     r1 = lambda d: json.dumps({str(k): round(v, 1) for k, v in d.items()}, separators=(",", ":"))
     with con:
         cur = con.execute(
-            "INSERT INTO ownership_runs (draft_group_id, run_id, created_at, lock_utc, n_lineups, settings, own, base)"
-            " VALUES (?,?,?,?,?,?,?,?)",
-            (sl["gid"], run_id, _iso(now), _iso(sl["lock"]), len(got["lineups"]),
-             json.dumps(dict(settings, steepness=steepness)), r1(got["own"]), r1(got["base"])))
-        con.execute("INSERT OR REPLACE INTO ownership_lineups (draft_group_id, own_id, lineups) VALUES (?,?,?)",
-                    (sl["gid"], cur.lastrowid, json.dumps(got["lineups"], separators=(",", ":"))))
+            "INSERT INTO ownership_runs (draft_group_id, contest, run_id, created_at, lock_utc, n_lineups, settings, own,"
+            " base) VALUES (?,?,?,?,?,?,?,?,?)",
+            (sl["gid"], contest, run_id, _iso(now), _iso(sl["lock"]), len(got["lineups"]),
+             json.dumps(dict(settings, steepness=steep)), r1(got["own"]), r1(got["base"])))
+        for table in ["ownership_lineups"] + ["ownership_lock_lineups"] * (now < sl["lock"]):
+            con.execute(f"INSERT OR REPLACE INTO {table} (draft_group_id, contest, own_id, lineups) VALUES (?,?,?,?)",
+                        (sl["gid"], contest, cur.lastrowid, json.dumps(got["lineups"], separators=(",", ":"))))
     return cur.lastrowid
 
 
-def update_slate(con, sport: str, gid: int, now: Optional[datetime] = None, n: int = N_LINEUPS) -> Optional[int]:
-    """Simulate the slate from the newest projections and save the result. None = nothing to do: no projections yet,
+def update_slate(con, sport: str, gid: int, now: Optional[datetime] = None, n: int = N_LINEUPS,
+                 contest: str = DOUBLE_UP) -> Optional[int]:
+    """Simulate the slate's field for a contest type from the newest projections and save the result. None = nothing to do: no projections yet,
     every game has started, the run was already used, or the slate locked before its first simulation.
     now is taken before the projections are read, so a saved time never claims later news than it had."""
     now = now or datetime.now(timezone.utc)
@@ -158,14 +162,14 @@ def update_slate(con, sport: str, gid: int, now: Optional[datetime] = None, n: i
     run_id = run_at(con, sl, now)
     if run_id is None:
         return None
-    last = con.execute("SELECT run_id FROM ownership_runs WHERE draft_group_id=? ORDER BY own_id DESC LIMIT 1",
-                       (gid,)).fetchone()
+    last = con.execute("SELECT run_id FROM ownership_runs WHERE draft_group_id=? AND contest=?"
+                       " ORDER BY own_id DESC LIMIT 1", (gid, contest)).fetchone()
     if last and last[0] == run_id:
         return None
-    settings, steep = settings_for(sport, sl["games"]), STEEPNESS[sport]
-    prev = latest(con, gid) if now >= sl["lock"] else None
+    settings, steep = settings_for(sport, sl["games"], contest), steepness(contest, sport)
+    prev = latest(con, gid, contest) if now >= sl["lock"] else None
     got = predict(sl, load_players(con, sport, gid, run_id), now, settings, steep, n, prev)
-    return save(con, sl, run_id, now, settings, steep, got) if got else None
+    return save(con, sl, run_id, now, settings, steep, got, contest) if got else None
 
 
 def due(con, sport: str, now: Optional[datetime] = None) -> List[int]:
@@ -186,25 +190,27 @@ def due(con, sport: str, now: Optional[datetime] = None) -> List[int]:
 
 
 def update_due(con, sport: str, log=print) -> int:
+    """Every due slate for every contest type; all double-ups first, so the GPPs never hold those up."""
     done = 0
-    for gid in due(con, sport):
-        try:
-            own_id = update_slate(con, sport, gid)
-        except Exception as e:  # one odd slate must not stop the others
-            log(f"[FAIL] {sport} ownership, draft group {gid}: {e!r}")
-            continue
-        done += own_id is not None
+    for contest in CONTESTS:
+        for gid in due(con, sport):
+            try:
+                own_id = update_slate(con, sport, gid, contest=contest)
+            except Exception as e:  # one odd slate must not stop the others
+                log(f"[FAIL] {sport} {contest} ownership, draft group {gid}: {e!r}")
+                continue
+            done += own_id is not None
     return done
 
 
-def view(con, sport: str, gid: int, now: Optional[datetime] = None) -> dict:
-    """What the optimizer page shows: {own {dk_player_id: percent}, created_at, can_update (update_slate would have
+def view(con, sport: str, gid: int, now: Optional[datetime] = None, contest: str = DOUBLE_UP) -> dict:
+    """What the optimizer page shows for a contest type: {guess (its field settings are a guess, not fitted), own {dk_player_id: percent}, created_at, can_update (update_slate would have
     something new to work from), reason (why there are no numbers and there can't be; None otherwise)}."""
     now = now or datetime.now(timezone.utc)
-    last = con.execute("SELECT run_id, created_at, own FROM ownership_runs WHERE draft_group_id=?"
-                       " ORDER BY own_id DESC LIMIT 1", (gid,)).fetchone()
+    last = con.execute("SELECT run_id, created_at, own FROM ownership_runs WHERE draft_group_id=? AND contest=?"
+                       " ORDER BY own_id DESC LIMIT 1", (gid, contest)).fetchone()
     out = {"own": _by_id(last["own"]) if last else {}, "created_at": last["created_at"] if last else None,
-           "can_update": False, "reason": None}
+           "can_update": False, "reason": None, "guess": is_guess(contest, sport)}
     sl = slate(con, sport, gid)
     run_id = run_at(con, sl, now) if sl else None
     if last:
@@ -223,17 +229,40 @@ def view(con, sport: str, gid: int, now: Optional[datetime] = None) -> dict:
 
 
 # --------------------------------------------------------------------------- what a finished slate predicted
-def at_lock_and_final(con, gid: int) -> Optional[dict]:
+def at_lock_and_final(con, gid: int, contest: str = DOUBLE_UP) -> Optional[dict]:
     """The saved numbers to score: {'lock': {...}, 'final': {...}}, each {'own', 'base'}. lock = the last update from
     before the slate's lock; final = the last update from before each player's own game (started players keep their
     number, so that is the newest update). None = nothing saved before lock."""
-    rows = con.execute("SELECT own, base, created_at, lock_utc FROM ownership_runs WHERE draft_group_id=? ORDER BY own_id",
-                       (gid,)).fetchall()
+    rows = con.execute("SELECT own, base, created_at, lock_utc FROM ownership_runs WHERE draft_group_id=? AND contest=?"
+                       " ORDER BY own_id", (gid, contest)).fetchall()
     before = [r for r in rows if utc(r["created_at"]) < utc(r["lock_utc"])]
     if not before:
         return None
     load = lambda r: {"own": _by_id(r["own"]), "base": _by_id(r["base"])}
     return {"lock": load(before[-1]), "final": load(rows[-1])}
+
+
+def at_lock(con, sport: str, gid: int, contest: str = DOUBLE_UP) -> Optional[dict]:
+    """A contest type's last update from before lock with its lineups, as predict() returns it; None = none. Lineups from before
+    they were kept are simulated again (same run, settings and draws); None when that no longer gives the saved
+    numbers."""
+    r = None
+    for x in con.execute("SELECT own_id, run_id, created_at, lock_utc, n_lineups, settings, own, base FROM ownership_runs"
+                         " WHERE draft_group_id=? AND contest=? ORDER BY own_id", (gid, contest)):
+        if utc(x["created_at"]) < utc(x["lock_utc"]):
+            r = x
+    if r is None:
+        return None
+    out = {"own": _by_id(r["own"]), "base": _by_id(r["base"]), "run_id": r["run_id"]}
+    kept = con.execute("SELECT own_id, lineups FROM ownership_lock_lineups WHERE draft_group_id=? AND contest=?",
+                       (gid, contest)).fetchone()
+    if kept and kept["own_id"] == r["own_id"]:
+        return dict(out, lineups=json.loads(kept["lineups"]))
+    lineups = field.simulate(sport, load_players(con, sport, gid, r["run_id"]), json.loads(r["settings"]), r["n_lineups"], seed=gid)
+    sim = field.ownership(lineups)
+    if any(abs(sim.get(d, 0.0) - v) > 0.051 for d, v in out["own"].items()):
+        lineups = None
+    return dict(out, lineups=lineups)
 
 
 def _connect(sport: str):
@@ -249,14 +278,19 @@ def main(argv: List[str]) -> None:
     try:
         if len(argv) > 1:
             gid = int(argv[1])
-            n = int(update_slate(con, sport, gid) is not None)
-            if not n and view(con, sport, gid)["can_update"]:
-                raise SystemExit(f"[FAIL] {sport} ownership, draft group {gid}: no legal lineups")
+            n, failed = 0, []
+            for contest in CONTESTS:
+                done = update_slate(con, sport, gid, contest=contest) is not None
+                n += done
+                if not done and view(con, sport, gid, contest=contest)["can_update"]:
+                    failed.append(contest)
+            if failed:
+                raise SystemExit(f"[FAIL] {sport} ownership, draft group {gid}: no legal lineups ({', '.join(failed)})")
         else:
             n = update_due(con, sport)
     finally:
         con.close()
-    print(f"[ok]   {sport} ownership: {n} slate(s) updated")
+    print(f"[ok]   {sport} ownership: {n} update(s), one per slate and contest type")
 
 
 if __name__ == "__main__":

@@ -10,4 +10,5 @@ data/*.log
 data/*.pid
 data/backups/
 data/server.txt
+espn_cookies.json*
 data/*.download
