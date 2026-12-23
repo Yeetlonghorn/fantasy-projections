@@ -507,7 +507,7 @@ def _migrate(con: sqlite3.Connection) -> None:
     for table, cols in _ADDED_COLUMNS.items():
         have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
         for c in cols:
-            if c.split()[0] not in have:
+            if have and c.split()[0] not in have:      # none = this connection was set up without that table
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {c if ' ' in c else c + ' REAL'}")
     con.commit()
     migrate_ownership_lineups(con)
