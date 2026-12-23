@@ -196,7 +196,7 @@ How good a measure on the scorecard is (ADR 0033). *Solid*: good enough to rely 
 _Avoid_: Vegas level, Close (a rejected label)
 
 **Scorecard**:
-The "How close are we?" section planned for the Backtest page: every measure with its number, 95% range, level and what is still needed for the next one.
+The "How close are we?" section at the top of the Backtest page: every measure with its number, 95% range, level and what is still needed for the next one.
 
 **Props-off test**:
 A past slate projected again with every player prop hidden and team totals still on, compared with the closing prices and the results. It shows how good our own minutes and rates are; players with props otherwise get theirs from the sportsbooks.

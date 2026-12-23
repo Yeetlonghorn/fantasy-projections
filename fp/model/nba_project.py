@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import functools
 import json
 import sqlite3
 from types import MappingProxyType
@@ -219,7 +220,8 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     """Everything build_market_run does except the writes -> {fp_rows, stat_rows, team_rows, frozen, notes,
     settings} (rows are the tuples build_market_run inserts), or None when nothing would be written.
     settings: None = the stored NBA settings. options: {"implied_weights": {stat: weight}} replaces the
-    settings' implied_weights (none there: nba_minutes.BASE_WEIGHT, runs before ADR 0018). cons: a precomputed nba_props.consensus (re-runs reuse it). freeze False: no frozen
+    settings' implied_weights (none there: nba_minutes.BASE_WEIGHT, runs before ADR 0018); {"keep_draws": f}: f(player_id, minutes, {stat: draws}) gets every
+    simulated player's draws (nba_simulate.simulate_player). cons: a precomputed nba_props.consensus (re-runs reuse it). freeze False: no frozen
     copies, every game is computed fresh. snapshot {player_id: {team, status, status_source, starter}} replaces
     the day's status lookup and (for those players) the team: a re-run of an earlier run's inputs."""
     now = _aware(now)
@@ -542,10 +544,12 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
             p_play, if_plays = (float(x) for x in nba_play_chance.if_he_plays(d["minutes"], chance[pid]))
             sim_split = {"chance": p_play, "minutes": if_plays,
                          "variance": float(nba_play_chance.spread_variance(split["spread"], if_plays))}
+        keep = options.get("keep_draws")
         sim = nba_simulate.simulate_player(means, d["minutes"], nba_simulate.seed_for(game_day, pid),
                                            play_chance=play,
                                            ranges=None if player_ranges is None else
-                                           player_ranges.for_player(pid, d["minutes"], d["prop"]), split=sim_split)
+                                           player_ranges.for_player(pid, d["minutes"], d["prop"]), split=sim_split,
+                                           keep_draws=None if keep is None else functools.partial(keep, pid))
         quantiles[pid] = sim["q"]
         for stat in nba_db.STATS:
             if stat in means:

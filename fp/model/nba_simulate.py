@@ -26,7 +26,7 @@ An injury tag's chance to sit still applies on top, to the ranges only.
 from __future__ import annotations
 
 import zlib
-from typing import Dict, Optional
+from typing import Callable, Dict, Optional
 
 import numpy as np
 
@@ -94,7 +94,8 @@ def _entered_minutes(rng: np.random.Generator, minutes: float, variance: float, 
 
 
 def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int, n: int = N_SIMS,
-                    play_chance: float = 1.0, ranges: Optional[dict] = None, split: Optional[dict] = None) -> dict:
+                    play_chance: float = 1.0, ranges: Optional[dict] = None, split: Optional[dict] = None,
+                    keep_draws: Optional[Callable] = None) -> dict:
     """-> {mean, sd, p10, p50, p90, bonus, stat_sd {stat: sd}, q (simulate.quantile_grid: his DK points if he is active,
     with the 0 of every game he never enters when split is given)} for one player's stat means and projected minutes.
     play_chance < 1: that share of draws (after the playing draws, so they are unchanged) score 0; sd, p10, p50
@@ -102,8 +103,11 @@ def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int
     ranges: {"minutes_sd": x, "stats": {stat: (factor, phi, tau)}} (nba_ranges.PlayerRanges.for_player); None = the
     old ranges.
     split: {"chance", "minutes" (if he plays), "variance"} (fp.model.nba_play_chance): means and minutes are averages
-    over entering the game or not, and so are the reported mean, bonus and stat_sd; None = no such split."""
+    over entering the game or not, and so are the reported mean, bonus and stat_sd; None = no such split.
+    keep_draws(minutes, {stat: draws}): handed the draws behind the result (0 where he never enters; minutes None
+    without projected minutes), for the scorecard. It changes nothing."""
     rng = np.random.default_rng(seed)
+    m = None
     if split is not None:
         means = {s: v / split["chance"] for s, v in means.items()}
         m = _entered_minutes(rng, split["minutes"], split["variance"], n)
@@ -129,7 +133,7 @@ def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int
     if split is not None:
         n_on = max(int(round(split["chance"] * n)), 1)
         on = rng.permutation(n) < n_on
-        draws = {s: np.where(on, d, 0.0) for s, d in draws.items()}
+        m, draws = np.where(on, m, 0.0), {s: np.where(on, d, 0.0) for s, d in draws.items()}
         bonus_mean = split["chance"] * float(bonus[on].mean())
         mean = split["chance"] * nba_markets.dk_points(means) + bonus_mean
         want, have = mean * n / n_on, float(total[on].mean())     # exact mean by scaling: a 0 stays exactly 0
@@ -147,6 +151,8 @@ def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int
         mixed = np.where(rng.random(n) < play_chance, shifted, 0.0)
         q10, q50, q90 = np.percentile(mixed, [10, 50, 90])
         out.update(sd=float(mixed.std()), p10=float(min(q10, mean)), p50=float(q50), p90=float(max(q90, mean)))
+    if keep_draws is not None:
+        keep_draws(m, draws)
     out["bonus"] = bonus_mean
     out["stat_sd"] = {s: float(d.std()) for s, d in draws.items()}
     return out

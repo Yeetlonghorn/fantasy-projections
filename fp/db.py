@@ -333,13 +333,39 @@ CREATE INDEX IF NOT EXISTS ix_cash_predictions ON cash_predictions(draft_group_i
 """
 
 
+# The scorecard (ADR 0033), the same two tables in both databases; written by fp.scorecard. Each measure of a slate is
+# one ratio num / den over n results; slates are added up when the page is read. kind: 'day' = an NBA game day.
+SCORECARD_SCHEMA = """
+CREATE TABLE IF NOT EXISTS scorecard_slates (
+    sport        TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    slate        TEXT NOT NULL,
+    played       TEXT NOT NULL,             -- date, for the order
+    scored_at    TEXT NOT NULL,
+    counted      INTEGER NOT NULL,          -- 0 = kept but left out of every number
+    info         TEXT NOT NULL,             -- JSON: what it was scored from
+    PRIMARY KEY (sport, kind, slate)
+);
+CREATE TABLE IF NOT EXISTS scorecard_rows (
+    sport        TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    slate        TEXT NOT NULL,
+    measure      TEXT NOT NULL,             -- fp.scorecard.GOALS
+    num          REAL NOT NULL,
+    den          REAL NOT NULL,
+    n            INTEGER NOT NULL,
+    PRIMARY KEY (sport, kind, slate, measure)
+);
+"""
+
+
 def connect(path: Path | str | None = None) -> sqlite3.Connection:
     p = Path(path or DB_PATH)
     p.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(p)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
-    con.executescript(SCHEMA + OWNERSHIP_SCHEMA + CASH_SCHEMA)
+    con.executescript(SCHEMA + OWNERSHIP_SCHEMA + CASH_SCHEMA + SCORECARD_SCHEMA)
     _migrate(con)
     return con
 

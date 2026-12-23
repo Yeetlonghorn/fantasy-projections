@@ -51,6 +51,8 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
     ("ranges_before", {"label": "Floor/Median/Ceiling ranges as before Dec 21, 2026 (the same for every player; a chance to "
                                  "play stays)",
                        "settings": {"ranges": None}, "options": {}}),
+    ("props_off", {"label": "Props off: every player prop hidden, team totals still on (how good our own minutes and "
+                            "rates are, ADR 0033)", "settings": {}, "options": {"props_off": True}}),
 ])
 
 
@@ -343,33 +345,42 @@ def _mismatch(live: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> int:
     return n
 
 
+def replay(con, game_day: str, plan: Dict[str, Any], left_out, override: Dict[str, Any], options: Dict[str, Any], cons):
+    """Every source run of the day projected again on its own inputs, without the games in left_out: yields (its games
+    from the plan, the settings used, nba_project.compute_run's result). options {"props_off": True}: no player props."""
+    by_run: Dict[int, List[tuple]] = {}
+    for g in plan["games"]:
+        if g[0] not in left_out:
+            by_run.setdefault(g[2], []).append(g)
+    for rid, games in sorted(by_run.items()):
+        eff = _effective_settings(con, games[0][3], override)
+        yield games, eff, compute_run(con, game_day, games[0][4], settings=eff, options=options,
+                                      snapshot=_snapshot(con, rid), cons={} if options.get("props_off") else cons,
+                                      freeze=False)
+
+
+def projected_rows(res: Optional[Dict[str, Any]], gid: str, names: Dict[str, str]) -> List[Dict[str, Any]]:
+    """One game's rows of a compute_run result, as the dicts _score_game scores."""
+    return [{"player_id": r[0], "team": r[4], "minutes": r[7], "minutes_source": r[11], "mean": r[12], "p10": r[16],
+             "p50": r[17], "p90": r[18], "status": r[19], "search_name": names.get(r[0])}
+            for r in (res["fp_rows"] if res else []) if r[6] == gid]
+
+
 def _score_variant(con, game_day, variant, plan, nonrep, cons_get, now) -> Optional[Dict[str, Any]]:
     spec = VARIANTS[variant]
     kept_base = dict(_kept_base(con, game_day, variant))
     kept_base.update(_kept_base(con, game_day, "live"))   # live's kept baseline wins
     names = {r[0]: r[1] for r in con.execute("SELECT player_id, search_name FROM players")}
-    by_run: Dict[int, List[tuple]] = {}
-    for g in plan["games"]:
-        if g[0] not in nonrep:
-            by_run.setdefault(g[2], []).append(g)
     rows: List[Dict[str, Any]] = []
+    used_runs = set()
     used_settings = set()
     unmatched_box, unmatched_minutes = 0, 0.0
     scored = 0
-    for rid, games in sorted(by_run.items()):
-        eff = _effective_settings(con, games[0][3], spec["settings"])
+    for games, eff, res in replay(con, game_day, plan, nonrep, spec["settings"], spec["options"], cons_get()):
         used_settings.add(json.dumps(eff, sort_keys=True))
-        res = compute_run(con, game_day, games[0][4], settings=eff, options=spec["options"],
-                          snapshot=_snapshot(con, rid), cons=cons_get(), freeze=False)
-        proj_rows = res["fp_rows"] if res else []
-        for gid, tip, _rid, _s, _c in games:
-            projected = []
-            for r in proj_rows:
-                if r[6] == gid:
-                    projected.append({"player_id": r[0], "team": r[4], "minutes": r[7], "minutes_source": r[11],
-                                      "mean": r[12], "p10": r[16], "p50": r[17], "p90": r[18], "status": r[19],
-                                      "search_name": names.get(r[0])})
-            sc = _score_game(con, game_day, gid, tip, rid, kept_base, projected, variant)
+        for gid, tip, rid, _s, _c in games:
+            used_runs.add(rid)
+            sc = _score_game(con, game_day, gid, tip, rid, kept_base, projected_rows(res, gid, names), variant)
             rows += sc["rows"]
             unmatched_box += sc["unmatched_box"]
             unmatched_minutes += sc["unmatched_minutes"]
@@ -387,7 +398,7 @@ def _score_variant(con, game_day, variant, plan, nonrep, cons_get, now) -> Optio
                 if r["game_id"] not in nonrep]
             extra["mismatch_vs_live"] = _mismatch(live, rows)
     return _store(con, game_day, variant, rows, scored, plan["skipped"], plan["pending"], used_settings,
-                  by_run.keys(), extra, now, keep_empty=True)
+                  used_runs, extra, now, keep_empty=True)
 
 
 def score_variants(con: sqlite3.Connection, game_day: str, variants: List[str],
