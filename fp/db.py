@@ -361,7 +361,7 @@ CREATE TABLE IF NOT EXISTS locked_lineups (
 );
 """
 
-# Projected ownership per contest type (ADR 0030, 0035; types: fp.dfs.settings.CONTESTS), the same two tables in both databases; written by fp.dfs.ownership.
+# Projected ownership per contest type (ADR 0030, 0035; types: fp.dfs.settings.CONTESTS), the same tables in both databases; written by fp.dfs.ownership.
 # ownership_runs: every update of a slate, kept, so the numbers at lock and before each player's own game can be
 # scored. created_at = when its projections were read. own / base = JSON {dk_player_id: percent}: the simulation and
 # the simple baseline. ownership_lineups: the newest simulated lineups per slate and type, which late swap continues from.
@@ -450,7 +450,7 @@ CREATE INDEX IF NOT EXISTS ix_cash_predictions ON cash_predictions(draft_group_i
 """
 
 
-# The scorecard (ADR 0033), the same two tables in both databases; written by fp.scorecard. Each measure of a slate is
+# The scorecard (ADR 0033), the same tables in both databases; written by fp.scorecard. Each measure of a slate is
 # one ratio num / den over n results; slates are added up when the page is read. kind: 'day' = a game day,
 # in its sport's database; 'contest' = an uploaded contest, both sports in fp.db.
 SCORECARD_SCHEMA = """

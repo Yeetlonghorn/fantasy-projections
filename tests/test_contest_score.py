@@ -120,6 +120,27 @@ def test_a_field_like_the_real_one_has_no_ownership_error(dbs):
     assert rows["own.cash_err"] < 2
 
 
+def test_the_gpp_guesses_saved_before_lock_do_not_change_a_double_up_score(dbs):
+    """Every contest type's ownership is saved before lock, the GPPs last (ADR 0035): a double-up is scored from its own."""
+    f, n = dbs
+    P = named_players()
+    slate(n, P)
+    upload(f, P, real_field(P))
+    contest_score.score_due(f, n)
+    rows = lambda: [tuple(r) for r in f.execute("SELECT * FROM scorecard_rows ORDER BY measure")]  # noqa: E731
+    alone, at_lock = rows(), ownership.at_lock(n, "nba", 77)
+    for kind in ("gpp_single", "gpp_20", "gpp_150"):
+        assert ownership.update_slate(n, "nba", 77, now=LOCK - timedelta(minutes=50), n=40, contest=kind)
+    assert ownership.at_lock(n, "nba", 77) == at_lock
+    f.execute("DELETE FROM scorecard_slates")
+    assert contest_score.score_due(f, n) == ["555"] and rows() == alone
+    # each type keeps its own lineups from before lock, so its guess can be scored later
+    kept = dict(n.execute("SELECT contest, own_id FROM ownership_lock_lineups").fetchall())
+    assert len(set(kept.values())) == 4
+    gpp = ownership.at_lock(n, "nba", 77, "gpp_150")
+    assert gpp["own"] == ownership.latest(n, 77, "gpp_150")["own"] != at_lock["own"]
+
+
 def test_lineups_not_kept_before_lock_are_simulated_again_and_checked(dbs):
     _f, n = dbs
     P = named_players()
