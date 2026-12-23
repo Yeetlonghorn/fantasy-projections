@@ -170,6 +170,29 @@
     btn.onclick = () => { btn.disabled = true; remove(picks.filter(p => p.checked).map(p => p.value)); };
   }
 
+  // ---------------------------------------------------------------- actual EV (ADR 0033)
+  const EV_TIP = "What your entries were worth before the games: your lineups played against every lineup really entered in the contest, thousands of times, with our last projections before each game. The actual scores are not used.";
+  const evTodo = s => s.contests.filter(c => c.has_results && c.ev == null && !c.ev_problem);
+  const evCell = c => c.ev != null ? pl(c.ev)
+    : !c.has_results ? `<span class="mut" title="Upload this contest's full results first.">–</span>`
+    : `<span class="mut" title="${esc(c.ev_problem || evFailed[c.contest_key] || "Not worked out yet.")}">–</span>`;
+  const evFailed = {};
+  let evBusy = false;
+  async function workOutEv(todo) {
+    if (evBusy) return;
+    evBusy = true;
+    const bad = [];
+    for (let i = 0; i < todo.length; i++) {
+      const b = $("evbtn");
+      if (b) { b.disabled = true; b.textContent = `Working out ${i + 1} of ${todo.length}...`; }
+      try { await api(`/api/contests/${encodeURIComponent(todo[i].contest_key)}/ev`, {method: "POST"}); delete evFailed[todo[i].contest_key]; }
+      catch (e) { evFailed[todo[i].contest_key] = e.message; bad.push(`${todo[i].name} (${(todo[i].date || "").slice(0, 10)}): ${e.message}`); }
+    }
+    evBusy = false;
+    await load();
+    say(`Actual EV worked out for ${plural(todo.length - bad.length)}.` + (bad.length ? " Not possible for " + bad.join(" · ") : ""), bad.length > 0);
+  }
+
   let loads = 0, showDeleted = false;
   async function load() {
     const q = new URLSearchParams(), me = ++loads;
@@ -190,14 +213,17 @@
         .map(([k, v]) => `${esc(k.toUpperCase())} ${pl(v.profit)} on ${v.entries} entries`).join(" · ") : "";
       h += `<div class="tiles">${tile(filtered() ? "Profit (filtered)" : "Profit", pl(t.profit))}${tile("ROI", pct(t.roi))}${tile("Entry fees", money(t.fees))}` +
         `${tile("Won (incl. tickets)", money(t.winnings))}${tile("Contests / entries", `${t.contests} / ${t.entries}`)}${tile("Entries that cashed", pct(t.cash_rate))}</div>`;
+      if (s.ev) h += `<p title="${EV_TIP}"><b>Actual EV ${pl(s.ev.ev)}</b> over ${plural(s.ev.contests)} (${money(s.ev.fees)} in fees). Real profit in the same contests: ${pl(s.ev.profit)}. ` +
+        `<span class="mut">Actual EV relies on our own projections, so it is too high when they rate your players too high.${Object.values(s.ev.slates).some(n => n < 10) ? ` Not proven yet: ${Object.entries(s.ev.slates).map(([k, n]) => `${k.toUpperCase()} ${n}`).join(", ")} of the 10 slates needed per sport.` : ""}</span></p>`;
       if (t.tickets) h += `<p class="mut small">Won includes ${money(t.tickets)} in tickets.</p>`;
       if (others) h += `<p class="mut">Not shown: ${others}</p>`;
       h += chart(s.series);
       h += `<div class="grid2">${group("By sport", s.by_sport.map(r => ({...r, key: r.key.toUpperCase()})))}${group("By contest type", s.by_game_type)}${group("By month", s.by_month)}</div>`;
-      h += `<div class="acts"><h3>Contests (click one with results for your lineups and the field)</h3><button id="delsel" disabled>Delete selected</button></div>`;
+      h += `<div class="acts"><h3>Contests (click one with results for your lineups and the field)</h3><button id="delsel" disabled>Delete selected</button>` +
+        (evTodo(s).length ? `<button id="evbtn" title="${EV_TIP}" ${evBusy ? "disabled" : ""}>Work out actual EV (${plural(evTodo(s).length)})</button>` : "") + `</div>`;
       if (t.entries) {
-        h += `<table id="list"><thead><tr>${boxHead}<th class="l">Date</th><th class="l">Sport</th><th class="l">Contest</th><th class="l">Type</th><th>Field</th><th>Your entries</th><th>Best place</th><th>Fees</th><th>Won</th><th>Profit</th><th class="l">Full results</th></tr></thead><tbody>` +
-          s.contests.map(c => `<tr class="${c.has_results ? "clk" : ""}" data-k="${esc(c.contest_key || "")}">${box(c)}<td class="l">${esc((c.date || "").slice(0, 16))}</td><td class="l">${esc(c.sport.toUpperCase())}</td><td class="l">${esc(c.name)}</td><td class="l">${esc(c.game_type)}</td><td>${c.field ? c.field.toLocaleString() : ""}</td><td>${c.entries}</td><td>${c.best_place || ""}</td><td>${money(c.fees)}</td><td>${money(c.winnings)}</td><td>${pl(c.profit)}</td><td class="l">${c.has_results ? '<span class="ok">saved</span>' : '<span class="mut">not uploaded</span>'}</td></tr>`).join("") +
+        h += `<table id="list"><thead><tr>${boxHead}<th class="l">Date</th><th class="l">Sport</th><th class="l">Contest</th><th class="l">Type</th><th>Field</th><th>Your entries</th><th>Best place</th><th>Fees</th><th>Won</th><th>Profit</th><th title="${EV_TIP}">Actual EV</th><th class="l">Full results</th></tr></thead><tbody>` +
+          s.contests.map(c => `<tr class="${c.has_results ? "clk" : ""}" data-k="${esc(c.contest_key || "")}">${box(c)}<td class="l">${esc((c.date || "").slice(0, 16))}</td><td class="l">${esc(c.sport.toUpperCase())}</td><td class="l">${esc(c.name)}</td><td class="l">${esc(c.game_type)}</td><td>${c.field ? c.field.toLocaleString() : ""}</td><td>${c.entries}</td><td>${c.best_place || ""}</td><td>${money(c.fees)}</td><td>${money(c.winnings)}</td><td>${pl(c.profit)}</td><td>${evCell(c)}</td><td class="l">${c.has_results ? '<span class="ok">saved</span>' : '<span class="mut">not uploaded</span>'}</td></tr>`).join("") +
           "</tbody></table>";
       }
       if (s.results_only.length) {
@@ -218,6 +244,7 @@
     drawChart(s.series);
     document.querySelectorAll("#list tr.clk, #list2 tr.clk").forEach(tr => tr.onclick = () => toggle(tr));
     wirePicks();
+    if ($("evbtn")) $("evbtn").onclick = () => workOutEv(evTodo(s));
     if ($("gone")) $("gone").ontoggle = () => { showDeleted = $("gone").open; };
     document.querySelectorAll(".back").forEach(b => b.onclick = () => bring([b.dataset.id]));
   }
@@ -240,9 +267,15 @@
     let h = `<p>Field <b>${(c.field || 0).toLocaleString()}</b> · winning score <b>${c.winning_score ?? ""}</b> · average <b>${c.avg_score ?? ""}</b>` +
       (c.min_cash_score != null ? ` · lowest score that cashed <b>${c.min_cash_score}</b> (${c.places_paid} places paid)` : "") + "</p>";
     if (!c.mine.length) h += `<p class="mut">None of your entries found in this file${c.pl ? "" : " (save your username above, or upload your entry history)"}.</p>`;
+    if (c.ev && c.mine.some(m => m.ev)) {
+      h += `<p class="mut">Actual EV: your lineup against the ${(c.ev.field - 1).toLocaleString()} other lineups really entered, in simulated games from our last projections before each game. Break-even is cashing ${pct(c.ev.break_even)} of the time (${money(c.ev.prize)} per paid place).` +
+        (c.ev.missing.length ? ` Counted as 0 points (ruled out, or no projection): ${c.ev.missing.map(p => `${esc(p.name)} ${p.own}% owned`).join(", ")}.` : "") +
+        (c.ev.rebuilt ? " These projections are from before simulated numbers were saved, so those were simulated again from the saved averages." : "") + "</p>";
+    }
     c.mine.forEach(m => {
       h += `<p><b>${esc(m.entry_name)}</b> · place ${m.rank} (top ${m.top_pct}%) · ${m.points} pts` +
-        (m.winnings != null ? ` · won ${money(m.winnings)}` : "") + (m.total_own != null ? ` · total ownership ${m.total_own}%` : "") + "</p>";
+        (m.winnings != null ? ` · won ${money(m.winnings)}` : "") + (m.total_own != null ? ` · total ownership ${m.total_own}%` : "") +
+        (m.ev ? ` · <span title="${EV_TIP}">actual EV <b>${pl(m.ev.ev)}</b>, cashes ${pct(m.ev.cash)}</span>` : "") + "</p>";
       h += `<table class="lu"><thead><tr><th class="l">Slot</th><th class="l">Player</th><th>Owned</th><th>DK pts</th></tr></thead><tbody>` +
         m.lineup.map(p => `<tr><td class="l">${esc(p.slot)}</td><td class="l">${esc(p.name)}</td><td>${p.pct_drafted == null ? "" : p.pct_drafted.toFixed(1) + "%"}</td><td>${p.fpts ?? ""}</td></tr>`).join("") +
         "</tbody></table>";

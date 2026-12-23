@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 import sqlite3
 from datetime import datetime, timezone
@@ -261,6 +262,7 @@ def import_results(con: sqlite3.Connection, text: str, file_name: Optional[str] 
     replaced = con.execute("SELECT 1 FROM dk_contest_results WHERE contest_key=?", (key,)).fetchone() is not None
     con.execute("DELETE FROM dk_contest_standings WHERE contest_key=?", (key,))
     con.execute("DELETE FROM dk_contest_players WHERE contest_key=?", (key,))
+    con.execute("DELETE FROM contest_ev WHERE contest_key=?", (key,))      # worked out from the old file
     con.executemany(
         "INSERT OR REPLACE INTO dk_contest_standings (contest_key, entry_key, rank, entry_name, username, points, "
         "lineup) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -303,6 +305,55 @@ def set_username(con: sqlite3.Connection, name: str) -> str:
     con.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('dk_username', ?)", (name,))
     con.commit()
     return name
+
+
+# --------------------------------------------------------------------------- actual EV (fp.dfs.contest_ev, ADR 0033)
+EV_METHOD = 1       # raise it when the calculation changes: saved numbers of an older method are worked out again
+_FLAT = re.compile(r"double[\s-]*up|50\s*/\s*50", re.I)
+
+
+def ev_problem(sport: str, game_type: Optional[str], name: Optional[str], paid: Optional[int], fee: Optional[float],
+               pool: Optional[float]) -> Optional[str]:
+    """Why a contest's actual EV can't be worked out from what DraftKings' files say about it; None = it can."""
+    if sport not in ("nfl", "nba") or (game_type or "Classic") != "Classic":
+        return "Only NFL and NBA Classic contests."
+    if not (_FLAT.search(name or "") or paid == 1):
+        return "Only double-ups and 50/50s: DraftKings' files don't say what each place of other contests wins."
+    if not paid or not fee or not pool:
+        return "The entry history has no fee, prize pool or places paid for this contest."
+    return None
+
+
+def ev_contest(con: sqlite3.Connection, key: str) -> dict:
+    """What the EV calculation needs from the uploads: {sport, date, entries, paid, fee, prize (per paid place),
+    fees {the Owner's entry_key: fee}, problem}."""
+    res = con.execute("SELECT sport, n_entries FROM dk_contest_results WHERE contest_key=?", (key,)).fetchone()
+    ents = con.execute("SELECT * FROM dk_entries WHERE contest_key=? ORDER BY entry_key", (key,)).fetchall()
+    if not res:
+        return {"problem": "Upload this contest's full results first."}
+    if not ents:
+        return {"problem": "Upload your entry history first: the results file has no fee or prizes."}
+    e = ents[0]
+    problem = ev_problem(res["sport"], e["game_type"], e["contest_name"], e["places_paid"], e["entry_fee"],
+                         e["prize_pool"])
+    return {"problem": problem, "sport": res["sport"], "date": e["contest_date"],
+            "entries": e["contest_entries"] or res["n_entries"], "paid": e["places_paid"], "fee": e["entry_fee"],
+            "prize": None if problem else e["prize_pool"] / e["places_paid"],
+            "fees": {r["entry_key"]: r["entry_fee"] or 0.0 for r in ents}}
+
+
+def save_ev(con: sqlite3.Connection, key: str, detail: dict) -> None:
+    con.execute("INSERT OR REPLACE INTO contest_ev (contest_key, method, created_at, detail) VALUES (?, ?, ?, ?)",
+                (key, EV_METHOD, _now(), json.dumps(detail)))
+    con.commit()
+
+
+def saved_ev(con: sqlite3.Connection, key: Optional[str] = None) -> Dict[str, dict]:
+    """{contest_key: saved EV}, of one contest or all of them."""
+    q, args = "SELECT contest_key, detail FROM contest_ev WHERE method=?", [EV_METHOD]
+    if key is not None:
+        q, args = q + " AND contest_key=?", args + [key]
+    return {r[0]: json.loads(r[1]) for r in con.execute(q, args)}
 
 
 # --------------------------------------------------------------------------- profit / loss
@@ -361,6 +412,7 @@ def summary(con: sqlite3.Connection, sports: Optional[List[str]] = None, game_ty
     results = {r["contest_key"]: r for r in con.execute("SELECT * FROM dk_contest_results")}
     user = get_username(con).lower()
     gone = deleted_ids(con)
+    evs = saved_ev(con)
     needle = (search or "").strip().lower()
     everything = con.execute("SELECT * FROM dk_entries ORDER BY contest_date, entry_key").fetchall()
     live = [r for r in everything if _cid(r) not in gone]
@@ -391,8 +443,21 @@ def summary(con: sqlite3.Connection, sports: Optional[List[str]] = None, game_ty
         c.update({"entries": t["entries"], "fees": t["fees"], "winnings": t["winnings"], "profit": t["profit"],
                   "best_place": min(places) if places else None,
                   "has_results": c["contest_key"] in results})
+        ev, r0 = evs.get(c["contest_key"]), rs[0]
+        mine = [ev["entries"][r["entry_key"]] for r in rs if r["entry_key"] in ev["entries"]] if ev else []
+        c["ev"] = round(sum(x["ev"] for x in mine), 2) if mine else None
+        c["ev_problem"] = None if mine or not c["has_results"] else ev_problem(
+            r0["sport"], r0["game_type"], r0["contest_name"], r0["places_paid"], r0["entry_fee"], r0["prize_pool"])
         out_contests.append(c)
     out_contests.sort(key=lambda c: (c["date"] or "", c["id"]), reverse=True)
+
+    judged = [c for c in out_contests if c["ev"] is not None]
+    slates: Dict[str, set] = {}
+    for c in judged:
+        slates.setdefault(c["sport"], set()).add(c["date"])      # contests that start together share their games
+    ev_total = {"slates": {k: len(v) for k, v in sorted(slates.items())}, "contests": len(judged), "ev": round(sum(c["ev"] for c in judged), 2),
+                "profit": round(sum(c["profit"] for c in judged), 2),
+                "fees": round(sum(c["fees"] for c in judged), 2)} if judged else None
 
     def group(keyf):
         g: Dict[str, list] = {}
@@ -437,6 +502,7 @@ def summary(con: sqlite3.Connection, sports: Optional[List[str]] = None, game_ty
     for r in live:
         by_sport.setdefault(r["sport"], []).append(r)
     return {"username": get_username(con), "totals": _totals(rows), "contests": out_contests,
+            "ev": ev_total,      # over the contests listed whose actual EV is worked out
             "by_sport": group(lambda r: r["sport"]),
             "by_game_type": group(lambda r: r["game_type"] or "Unknown"),
             "by_month": group(lambda r: (r["contest_date"] or "")[:7] or "Unknown"),
@@ -468,9 +534,11 @@ def contest(con: sqlite3.Connection, key: str) -> dict:
         r = con.execute("SELECT MIN(points) FROM dk_contest_standings WHERE contest_key=? AND rank<=?",
                         (key, out["places_paid"])).fetchone()
         out["min_cash_score"] = r[0]
+    # DraftKings lists a player once per slot he was used in (RB and FLEX): his ownership is the sum
     players = {p["name"]: p for p in con.execute(
-        "SELECT name, roster_position, pct_drafted, fpts FROM dk_contest_players WHERE contest_key=? "
-        "ORDER BY pct_drafted DESC", (key,))}
+        "SELECT name, GROUP_CONCAT(roster_position, '/') AS roster_position, SUM(pct_drafted) AS pct_drafted, "
+        "MAX(fpts) AS fpts FROM dk_contest_players WHERE contest_key=? GROUP BY name "
+        "ORDER BY SUM(pct_drafted) DESC, name", (key,))}
     out["top_owned"] = [dict(p) for p in list(players.values())[:20]]
     user = get_username(con).lower()
     mine_keys = {e["entry_key"] for e in ents}
@@ -491,4 +559,8 @@ def contest(con: sqlite3.Connection, key: str) -> dict:
                          "total_own": round(sum(own), 1) if own else None, "lineup": lineup,
                          "lineup_raw": s["lineup"]})
     out["mine"] = mine
+    ev = saved_ev(con, key).get(key)
+    out["ev"] = {k: v for k, v in ev.items() if k != "entries"} if ev else None
+    for m in mine:
+        m["ev"] = ev["entries"].get(m["entry_key"]) if ev else None      # {cash 0-1, ev $}
     return out

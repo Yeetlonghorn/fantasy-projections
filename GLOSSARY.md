@@ -122,6 +122,10 @@ DraftKings' fee taken from every contest; an edge must beat it to be +EV.
 A lineup's simulated chance of finishing in a contest's paid places. For double-ups and 50/50s only.
 _Avoid_: win percentage, win rate (could mean finishing 1st)
 
+**Actual EV**:
+What an entry in a finished contest was worth before the games: its simulated prize against every lineup really entered (so the real ownership), minus the entry fee (ADR 0033). It uses our projections, never the actual scores.
+_Avoid_: actual profit (that's what was won)
+
 **Break-even**:
 The Cash % at which a contest's prizes exactly cover its entry fee: 50% for a double-up paying 2x, about 56% for a 50/50 paying 1.8x.
 
