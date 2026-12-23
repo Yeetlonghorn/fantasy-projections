@@ -59,26 +59,37 @@ def match_slate(con, sport: str, contest_date: Optional[str], names) -> Optional
     return best[1] if best else None
 
 
+NO_SLATE = "no saved salary slate matches"
+
+
+def contest(fcon, ncon, key: str) -> Tuple[Optional[dict], Optional[str]]:
+    """(an uploaded Classic double-up with its saved slate, None) or (None, the plain reason it is left out)."""
+    r = fcon.execute("SELECT r.sport, r.n_entries, MIN(e.contest_name) AS name, MIN(e.contest_date) AS date,"
+                     " MIN(e.game_type) AS type FROM dk_contest_results r LEFT JOIN dk_entries e"
+                     " ON e.contest_key=r.contest_key WHERE r.contest_key=? GROUP BY r.contest_key", (key,)).fetchone()
+    if r["name"] is None:
+        return None, "not in the uploaded entry history"
+    if "double up" not in r["name"].lower() or r["sport"] not in ownership.START or (r["type"] or "Classic") != "Classic":
+        return None, "not a Classic double-up"
+    actual = actual_ownership(fcon, key)
+    gid = match_slate(ncon if r["sport"] == "nba" else fcon, r["sport"], r["date"], actual)
+    if gid is None:
+        return None, NO_SLATE
+    return {"contest_key": key, "sport": r["sport"], "entries": r["n_entries"], "name": r["name"], "date": r["date"],
+            "gid": gid, "actual": actual}, None
+
+
 def contests(fcon, ncon) -> Tuple[List[dict], List[str]]:
     """(double-up contests with full results and a saved slate, plain reasons for the ones left out)."""
     out, skipped = [], []
-    for r in fcon.execute("SELECT r.contest_key, r.sport, r.n_entries, MIN(e.contest_name) AS name,"
-                          " MIN(e.contest_date) AS date, MIN(e.game_type) AS type FROM dk_contest_results r"
-                          " LEFT JOIN dk_entries e ON e.contest_key=r.contest_key GROUP BY r.contest_key"
-                          " ORDER BY date").fetchall():
-        what = r["name"] or r["contest_key"]
-        if "double up" not in (r["name"] or "").lower() or r["sport"] not in ownership.START \
-                or (r["type"] or "Classic") != "Classic":
-            skipped.append(f"{what}: not a Classic double-up")
-            continue
-        con = ncon if r["sport"] == "nba" else fcon
-        actual = actual_ownership(fcon, r["contest_key"])
-        gid = match_slate(con, r["sport"], r["date"], actual)
-        if gid is None:
-            skipped.append(f"{what} {r['date']}: no saved salary slate matches")
-            continue
-        out.append({"contest_key": r["contest_key"], "sport": r["sport"], "entries": r["n_entries"], "name": r["name"],
-                    "date": r["date"], "gid": gid, "actual": actual})
+    for r in fcon.execute("SELECT r.contest_key, MIN(e.contest_name) AS name, MIN(e.contest_date) AS date"
+                          " FROM dk_contest_results r LEFT JOIN dk_entries e ON e.contest_key=r.contest_key"
+                          " GROUP BY r.contest_key ORDER BY date").fetchall():
+        c, why = contest(fcon, ncon, r["contest_key"])
+        if c is None:
+            skipped.append(f"{r['name'] or r['contest_key']} {r['date'] or ''}: {why}")
+        else:
+            out.append(c)
     return out, skipped
 
 

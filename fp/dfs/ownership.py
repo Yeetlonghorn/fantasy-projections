@@ -142,8 +142,9 @@ def save(con, sl: dict, run_id: int, now: datetime, settings: dict, steepness: f
             " VALUES (?,?,?,?,?,?,?,?)",
             (sl["gid"], run_id, _iso(now), _iso(sl["lock"]), len(got["lineups"]),
              json.dumps(dict(settings, steepness=steepness)), r1(got["own"]), r1(got["base"])))
-        con.execute("INSERT OR REPLACE INTO ownership_lineups (draft_group_id, own_id, lineups) VALUES (?,?,?)",
-                    (sl["gid"], cur.lastrowid, json.dumps(got["lineups"], separators=(",", ":"))))
+        for table in ["ownership_lineups"] + ["ownership_lock_lineups"] * (now < sl["lock"]):
+            con.execute(f"INSERT OR REPLACE INTO {table} (draft_group_id, own_id, lineups) VALUES (?,?,?)",
+                        (sl["gid"], cur.lastrowid, json.dumps(got["lineups"], separators=(",", ":"))))
     return cur.lastrowid
 
 
@@ -234,6 +235,28 @@ def at_lock_and_final(con, gid: int) -> Optional[dict]:
         return None
     load = lambda r: {"own": _by_id(r["own"]), "base": _by_id(r["base"])}
     return {"lock": load(before[-1]), "final": load(rows[-1])}
+
+
+def at_lock(con, sport: str, gid: int) -> Optional[dict]:
+    """The last update from before lock with its lineups, as predict() returns it; None = none. Lineups from before
+    they were kept are simulated again (same run, settings and draws); None when that no longer gives the saved
+    numbers."""
+    r = None
+    for x in con.execute("SELECT own_id, run_id, created_at, lock_utc, n_lineups, settings, own, base FROM ownership_runs"
+                         " WHERE draft_group_id=? ORDER BY own_id", (gid,)):
+        if utc(x["created_at"]) < utc(x["lock_utc"]):
+            r = x
+    if r is None:
+        return None
+    out = {"own": _by_id(r["own"]), "base": _by_id(r["base"]), "run_id": r["run_id"]}
+    kept = con.execute("SELECT own_id, lineups FROM ownership_lock_lineups WHERE draft_group_id=?", (gid,)).fetchone()
+    if kept and kept["own_id"] == r["own_id"]:
+        return dict(out, lineups=json.loads(kept["lineups"]))
+    lineups = field.simulate(sport, load_players(con, sport, gid, r["run_id"]), json.loads(r["settings"]), r["n_lineups"], seed=gid)
+    sim = field.ownership(lineups)
+    if any(abs(sim.get(d, 0.0) - v) > 0.051 for d, v in out["own"].items()):
+        lineups = None
+    return dict(out, lineups=lineups)
 
 
 def _connect(sport: str):

@@ -141,7 +141,7 @@ def test_a_spread_that_does_not_beat_the_simple_one_holds_the_card_at_not_yet(nb
 def test_the_api_is_empty_without_scored_days_and_rejects_other_sports(client):
     d = client.get("/api/scorecard", params={"sport": "nba"}).json()
     assert d["slates"] == 0 and all(a["level"] == "Not enough data" for a in d["areas"])
-    assert client.get("/api/scorecard", params={"sport": "nfl"}).json()["areas"] == []
+    assert client.get("/api/scorecard", params={"sport": "nfl"}).json()["contests"] == []
     assert client.get("/api/scorecard", params={"sport": "mlb"}).status_code == 400
 
 

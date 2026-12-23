@@ -17,4 +17,4 @@ The Owner wants a very strict standard for the projections ("Vegas level", 2026-
 - The NFL volume and rates levels start as the NBA rates levels (2%, 1%, 0.5%). The Owner confirms or changes them after the first NFL props-off numbers.
 - The minutes, rates and ownership levels were set by judgment from the first gaps measured. They are not published industry standards.
 - The price copies are about 0.03 MB (odds) to 0.5 MB (props) each, about 10 MB on a full NBA game day. Days before 2026-12-23 cannot be replayed.
-- `cash_eval`'s NBA "today" re-run used prices that the refreshes had already replaced, so its published number is unreliable. It is removed with the ownership and Cash % part of the scorecard.
+- `cash_eval`'s NBA "today" re-run used prices that the refreshes had already replaced, so its published number is unreliable. It is removed.

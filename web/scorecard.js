@@ -1,7 +1,7 @@
 // "How close are we?" on the Backtest page: /api/scorecard (ADR 0033)
 (function () {
   const root = document.getElementById("score");
-  if (!root || window.fpSport !== "nba") return;
+  if (!root) return;
   const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const CLS = { Met: "met", Pro: "pro", Solid: "solid", "Not yet": "not" };
   const chip = l => '<span class="lvl ' + (CLS[l] || "none") + '">' + esc(l) + '</span>';
@@ -21,8 +21,9 @@
       esc(p.label) + ' ' + esc(p.text) + ' (n ' + p.n + ')' + (p.worst ? ', worst' : '')).join('<br>') + '</small></details>' : "";
     return '<div class="sline"><div>' + esc(m.label) + small(m.target && "Should be " + esc(m.target)) + parts + '</div>' +
       '<div><b>' + esc(m.text || "-") + '</b>' + small(m.range_text && "95% range " + esc(m.range_text)) +
+      small(m.tuning && "Tuning contests: " + esc(m.tuning) + " (doesn't count)") +
       small(m.last && "Last 10 slates: " + esc(m.last)) + small(m.simple && esc(m.simple.label) + ": " + esc(m.simple.text)) + '</div>' +
-      '<div>' + chip(level) + small(m.slates + " slates, n " + m.n) + small(m.set_on !== setOn && "Level set " + esc(m.set_on)) + '</div><div>' + bar(m) + '</div></div>';
+      '<div>' + chip(level) + small(m.slates + (m.level === "Not enough data" ? " of " + m.min_slates : "") + " slates" + (m.n ? ", n " + m.n : "")) + small(m.set_on !== setOn && "Level set " + esc(m.set_on)) + '</div><div>' + bar(m) + '</div></div>';
   }
   function tenths(t) {
     const top = Math.max(20, ...t.bars) * 1.12;
@@ -41,6 +42,17 @@
     });
     return h + '</div>';
   }
+  // every uploaded contest, with the reason when it doesn't count
+  function contests(list) {
+    if (!list.length) return "";
+    const v = (c, k, u) => c.values[k] == null ? "-" : c.values[k].toFixed(1) + u;
+    return '<div class="panel"><details><summary>Uploaded contests (' + list.length + ')</summary><div style="overflow-x:auto"><table class="ctab small"><tr><th>Contest</th><th>Entries</th><th>Counts?</th>' +
+      '<th>Cash % error from ownership</th><th>Field strength gap</th><th>Miss, 10%+ owned</th><th>Error score vs guessing</th></tr>' + list.map(c =>
+      '<tr><td>' + esc(c.name || "?") + small(esc(c.date)) + '</td><td>' + esc(c.entries) + '</td><td>' + esc(c.why || "Yes") + small(c.read != null && c.read < c.entries && "Read " + c.read + " of " + c.entries + " lineups") +
+      small(c.no_projection.length && "No projection for " + c.no_projection.map(p => esc(p[0]) + " (" + p[1] + "% owned)").join(", ")) + '</td><td>' +
+      v(c, "own.cash_err", " points") + '</td><td>' + v(c, "own.strength", " points") + '</td><td>' + v(c, "own.popular", " points") + '</td><td>' +
+      (c.values["cash.better"] == null ? "-" : Math.abs(c.values["cash.better"]).toFixed(1) + "% " + (c.values["cash.better"] >= 0 ? "better" : "worse")) + '</td></tr>').join("") + '</table></div></details></div>';
+  }
   async function load() {
     let d;
     try {
@@ -50,10 +62,13 @@
     } catch (e) { root.innerHTML = '<div class="msg">Could not load the scorecard (server older or offline).</div>'; return; }
     setOn = (d.areas[0] && d.areas[0].measures[0] || {}).set_on;
     let h = '<h2>How close are we?</h2>';
-    if (!d.slates) h += '<div class="msg">' + (d.running ? "Finished game days are being scored. Come back in a few minutes." : "No scored game days yet.") + '</div>';
-    else h += '<p class="mut explain">' + d.slates + ' game days, ' + esc(d.first) + ' to ' + esc(d.last) + (d.running ? ', more being scored now' : "") +
+    const any = d.slates || d.contests.length;
+    if (!any) h += '<div class="msg">' + (d.running ? "Finished slates are being scored. Come back in a few minutes." : "Nothing scored yet. Upload contest results on the Contests page to score ownership and Cash %.") + '</div>';
+    else h += '<p class="mut explain">' + (d.slates ? d.slates + ' game days, ' + esc(d.first) + ' to ' + esc(d.last) + '. ' : "") +
+      d.contest_slates + ' contest slates that count' + (d.running ? '. More being scored now' : "") +
       '. Solid: good enough to rely on, with known weak spots. Pro: what a serious paid service should reach. Met: the strict final standard, only when the whole 95% range is inside it. ' +
-      'A card shows its lowest level. Levels set ' + esc(setOn) + '. Days through 2026-12-22 were re-run on the prices from before each tip-off, with the method in use when they were scored.</p>' + d.areas.map(area).join("");
+      'A card shows its lowest level. Levels set ' + esc(setOn) + '. ' + (d.sport === "nba" ? 'Days through 2026-12-22 were re-run on the prices from before each tip-off, with the method in use when they were scored. ' : "") +
+      'Ownership and Cash % are scored when you upload a double-up\'s results: 50 or more entries, only numbers saved before lock. The first 10 uploads were used to tune the ownership settings, so they never count.</p>' + d.areas.map(area).join("") + contests(d.contests);
     root.innerHTML = h;
   }
   load();

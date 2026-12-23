@@ -512,12 +512,17 @@ def nba_settings():
 @app.get("/api/scorecard")
 def scorecard_view(sport: str = "nba"):
     """How close each measure is to its goals (ADR 0033): fp.scorecard.summary, plus running = slates are being scored
-    in the background right now. Read-only."""
+    in the background right now. Uploaded contests of both sports count for ownership and Cash %. Read-only."""
     from fp import scorecard, scorecard_job
     sport = _sport(sport)
     con = nba_db.connect() if sport == "nba" else _con()
     try:
-        return dict(scorecard.summary(con, sport), running=scorecard_job.running(sport))
+        fcon = _con() if sport == "nba" else con      # uploaded contests of both sports are in fp.db
+        try:
+            return dict(scorecard.summary(con, sport, fcon),
+                        running=scorecard_job.running(sport) or scorecard_job.running("contests"))
+        finally:
+            fcon.close()
     finally:
         con.close()
 
@@ -1192,11 +1197,13 @@ def contest_save_settings(body: ContestSettings):
 @app.post("/api/contests/history")
 async def contest_import_history(request: Request):
     """Body = DK's entry history CSV (My Contests > History > Download Entry History), Content-Type text/csv."""
-    from fp import contests
+    from fp import contests, scorecard_job
     text = await _csv_body(request)
     con = _con()
     try:
-        return contests.import_history(con, text)
+        out = contests.import_history(con, text)
+        scorecard_job.start("contests")     # it may bring the size and places paid of a results file already here
+        return out
     except ValueError as e:
         raise HTTPException(400, str(e))
     finally:
@@ -1207,11 +1214,13 @@ async def contest_import_history(request: Request):
 async def contest_import_results(request: Request, file_name: Optional[str] = None,
                                  contest_key: Optional[str] = None, sport: Optional[str] = None):
     """Body = DK's full results CSV of one finished contest (contest-standings-<id>.csv)."""
-    from fp import contests
+    from fp import contests, scorecard_job
     text = await _csv_body(request)
     con = _con()
     try:
-        return contests.import_results(con, text, file_name=file_name, contest_key=contest_key, sport_hint=sport)
+        out = contests.import_results(con, text, file_name=file_name, contest_key=contest_key, sport_hint=sport)
+        scorecard_job.start("contests")
+        return out
     except ValueError as e:
         raise HTTPException(400, str(e))
     finally:
@@ -1298,8 +1307,7 @@ def _auto_refresh():
 
     def loop(sport):
         ownership_job.start(sport)  # run_week.py refreshed just before serving
-        if sport == "nba":
-            scorecard_job.start(sport)
+        scorecard_job.start("nba" if sport == "nba" else "contests")
         while True:
             time.sleep(30)
             try:
