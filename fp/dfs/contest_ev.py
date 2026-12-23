@@ -6,11 +6,12 @@ players were drafted together, is in it exactly; no simulated field is needed. T
 Cash % (fp.dfs.cash): each player's saved simulated DK points from the last projection before his own game started,
 players of one real game moving together. The actual scores are never used.
 
-Share of a prize per simulated night, with g entries ahead, e others tied and k places paid: (k - g) / (e + 1),
-between 0 and 1, as DraftKings splits tied places. EV = prize x that share's average - entry fee.
+Money per simulated night: tied entries add up the prizes of the places they take and split them evenly, as DraftKings
+does. EV = the average of that - entry fee.
 
-Only contests where every paid place wins the same: DraftKings' files hold the prize pool and the places paid, not
-the prize of each place, so a GPP cannot be worked out from them.
+DraftKings' files hold the prize pool and the places paid, not the prize of each place. For double-ups, 50/50s and
+contests paying one place that is enough; for any other contest the Owner types the payouts in first
+(fp.contests.save_payouts).
 """
 from __future__ import annotations
 
@@ -29,18 +30,29 @@ from fp.names import search_name
 # A run from before simulated numbers were saved is simulated again from its stat means. If the result is further than
 # this many DK points from the mean or Ceiling the site showed, the rebuild is wrong and is refused.
 MAX_REBUILD_GAP = 1.5
+# Contests with typed payouts hang on rare big wins and need more simulated nights; fewer in a huge field, for time.
+N_PRIZE_SIMS = 20000
+MAX_WORK = 200_000_000      # entries x nights
 
 
 # --------------------------------------------------------------------------- the simulation (pure)
-def prize_shares(draws: np.ndarray, lineups: Sequence[Sequence[int]], mine: Sequence[int], paid: int) -> np.ndarray:
-    """[mine]: average share of one prize. draws [players + 1, n], the last row all 0 for an empty spot; lineups: row
-    numbers in draws, one lineup per entry of the contest; mine: which entries to judge, each against all others."""
+def prize_money(draws: np.ndarray, lineups: Sequence[Sequence[int]], mine: Sequence[int],
+                prizes: Sequence[float]) -> dict:
+    """draws [players + 1, n], the last row all 0 for an empty spot; lineups: row numbers in draws, one lineup per entry
+    of the contest; mine: which entries to judge, each against all others; prizes: dollars of 1st, 2nd, ... place.
+    {won [mine] average dollars, cash [mine] average share of a paid place, error [mine] and total_error: the standard
+    error of won, and of all of mine together, from the limited number of simulated nights}."""
     size = max(len(lu) for lu in lineups)
     empty = draws.shape[0] - 1
     idx = np.array([sorted(list(lu) + [empty] * (size - len(lu))) for lu in lineups])
     mine = np.asarray(mine, dtype=int)
     entries, n = len(lineups), draws.shape[1]
-    total = np.zeros(len(mine))
+    pay = np.zeros(entries)
+    k = min(entries, len(prizes))
+    pay[:k] = prizes[:k]
+    money = np.concatenate([[0.0], np.cumsum(pay)])                         # won by the first 0, 1, 2, ... places
+    paid = np.minimum(np.arange(entries + 1), k)
+    won, squares, cash, night = np.zeros(len(mine)), np.zeros(len(mine)), np.zeros(len(mine)), np.zeros(n)
     for a in range(0, n, 200):      # in blocks: a big field times every night does not fit in memory
         block = draws[:, a:a + 200]
         score = np.zeros((entries, block.shape[1]))
@@ -51,8 +63,15 @@ def prize_shares(draws: np.ndarray, lineups: Sequence[Sequence[int]], mine: Sequ
             me = score[mine, s]
             hi = np.searchsorted(order[:, s], me, side="right")
             tied = hi - np.searchsorted(order[:, s], me, side="left")       # himself included
-            total += np.clip((paid - (entries - hi)) / tied, 0.0, 1.0)
-    return total / n
+            ahead = entries - hi
+            got = (money[ahead + tied] - money[ahead]) / tied
+            won += got
+            squares += got ** 2
+            cash += (paid[ahead + tied] - paid[ahead]) / tied
+            night[a + s] = got.sum()
+    won, cash = won / n, cash / n
+    return {"won": won, "cash": cash, "error": np.sqrt(np.maximum(squares / n - won ** 2, 0.0) / n),
+            "total_error": float(night.std() / np.sqrt(n))}
 
 
 # --------------------------------------------------------------------------- from the databases
@@ -123,14 +142,15 @@ def field_lineups(entries: List[dict], sport: str, players: List[dict]) -> List[
     return out
 
 
-def work_out(fcon, con, key: str, n: int = cash.N_SIMS, everyone: bool = False) -> dict:
+def work_out(fcon, con, key: str, n: Optional[int] = None, everyone: bool = False) -> dict:
     """The actual EV of the Owner's entries in one contest; ValueError with a plain reason when it can't be done.
     fcon = fp.db (the contests), con = the sport's database. everyone: judge every entry (for checking the method).
-    {entries {entry_key: {cash 0-1, ev $}}, prize, break_even, field, draft_group_id, run_id, rebuilt, missing}."""
+    n: simulated nights (None = the usual number). {entries {entry_key: {cash 0-1, ev $, error $}}, error (of the
+    entries' total), typed (payouts typed in), prize and break_even (None when places pay different prizes), nights, field, draft_group_id, run_id, rebuilt, missing}."""
     info = contests.ev_contest(fcon, key)
     if info["problem"]:
         raise ValueError(info["problem"])
-    sport, paid = info["sport"], info["paid"]
+    sport, prizes = info["sport"], info["prizes"]
     entries = [dict(r) for r in fcon.execute("SELECT entry_key, lineup FROM dk_contest_standings WHERE contest_key=?"
                                              " ORDER BY entry_key", (key,))]
     if len(entries) != info["entries"]:
@@ -150,18 +170,22 @@ def work_out(fcon, con, key: str, n: int = cash.N_SIMS, everyone: bool = False) 
         raise ValueError("None of your entries are in the results file.")
     if not any(p["q"] is not None for p in players):
         raise ValueError("This slate's projections were saved without the simulated numbers this needs.")
+    if n is None:
+        n = max(cash.N_SIMS, min(N_PRIZE_SIMS, MAX_WORK // len(entries))) if info["typed"] else cash.N_SIMS
     draws, _ = cash.slate_draws(sport, players, (gid, run_id), n)
-    share = prize_shares(draws, lineups, mine, paid)
-    prize = info["prize"]
+    got = prize_money(draws, lineups, mine, prizes)
+    prize = prizes[0] if prizes[0] == prizes[-1] else None
     drafted = {i for lu in lineups for i in lu}
     missing = [{"name": players[i]["name"], "own": round(real.get(search_name(players[i]["name"]), 0.0), 1)}
                for i in drafted if players[i]["q"] is None or players[i]["out"]]
     fee = info["fee"]
     return {"entries": {entries[i]["entry_key"]: {
-                "cash": round(float(s), 4),
-                "ev": round(float(prize * s - info["fees"].get(entries[i]["entry_key"], fee)), 4)}
-                for i, s in zip(mine, share)},
-            "prize": round(prize, 2), "break_even": round(fee / prize, 4), "field": len(entries),
+                "cash": round(float(c), 4),
+                "ev": round(float(w - info["fees"].get(entries[i]["entry_key"], fee)), 4), "error": round(float(e), 4)}
+                for i, w, c, e in zip(mine, got["won"], got["cash"], got["error"])},
+            "error": round(got["total_error"], 4), "typed": info["typed"], "nights": n,
+            "prize": round(prize, 2) if prize else None, "break_even": round(fee / prize, 4) if prize else None,
+            "field": len(entries),
             "draft_group_id": gid, "run_id": run_id, "rebuilt": rebuilt,
             "missing": sorted(missing, key=lambda m: (-m["own"], m["name"]))}
 

@@ -309,24 +309,115 @@ def set_username(con: sqlite3.Connection, name: str) -> str:
 
 # --------------------------------------------------------------------------- actual EV (fp.dfs.contest_ev, ADR 0033)
 EV_METHOD = 1       # raise it when the calculation changes: saved numbers of an older method are worked out again
-_FLAT = re.compile(r"double[\s-]*up|50\s*/\s*50", re.I)
+_FLAT = re.compile(r"double[\s-]*up|50\s*[/-]\s*50", re.I)
+NEEDS_PAYOUTS = "DraftKings' files don't say what each place of this contest pays. Open the contest and add its payouts."
+_PLACES = r"(\d[\d,]*)(?:st|nd|rd|th)?(?:\s*(?:-|to)\s*(\d[\d,]*)(?:st|nd|rd|th)?)?"
+_PRIZE = r"\$?\s*(\d[\d,]*(?:\.\d+)?|\.\d+)"
+
+
+def parse_payouts(text: str) -> List[list]:
+    """The payouts as typed or pasted from DraftKings, one row per line: "1st $100", "2nd - 5th $20", "6-10 5". A place
+    and its prize may also be on two lines. -> [[first place, last place, dollars each], ...] covering 1st to the last
+    paid place without gaps; ValueError with a plain reason otherwise."""
+    rows, places = [], None         # places: a line with only places, waiting for its prize
+    num = lambda s: float(s.replace(",", ""))  # noqa: E731
+    for line in (text or "").splitlines():
+        t = re.sub(r"[\u2010-\u2015\u2212]", "-", line).strip().lower()
+        if not t or re.fullmatch(r"(places?|positions?|ranks?|prizes?|payouts?|\s)+", t):       # empty, or a heading
+            continue
+        prize = re.fullmatch(_PRIZE, t) if places else None
+        if prize is None:
+            if places:
+                raise ValueError('No prize after "%s".' % places[2])
+            whole = re.fullmatch(_PLACES + r"(?:\s*[:=]\s*|\s+|\s*-\s*(?=\$)|(?=\$))" + _PRIZE, t)
+            only = None if whole else re.fullmatch(_PLACES, t)
+            if not whole and not only:
+                raise ValueError('Couldn\'t read "%s". Write each line like "1st $100" or "2nd - 5th $20", with a '
+                                 "ticket as its dollar value." % line.strip())
+            m = whole or only
+            first = int(num(m.group(1)))
+            places = (first, int(num(m.group(2))) if m.group(2) else first, line.strip())
+            if only:
+                continue
+            prize = whole
+        rows.append([places[0], places[1], num(prize.group(prize.lastindex))])
+        places = None
+    if places:
+        raise ValueError('No prize after "%s".' % places[2])
+    if not rows:
+        raise ValueError("No payouts given.")
+    rows.sort()
+    expect, last = 1, None
+    for a, b, d in rows:
+        if a != expect or b < a or b > 1000000:
+            raise ValueError("The places must run from 1st to the last paid place, each one once. Check place %d." % expect)
+        if d <= 0 or (last is not None and d > last):
+            raise ValueError("Place %d pays $%s: every prize must be more than $0 and no more than the place above it."
+                             % (a, format(d, ",.2f")))
+        expect, last = b + 1, d
+    return rows
+
+
+def check_payouts(rows: List[list], pool: Optional[float], paid: Optional[int]) -> None:
+    """Typing mistakes: the payouts must have the entry history's places paid and add up to its prize pool."""
+    places, total = rows[-1][1], sum((b - a + 1) * d for a, b, d in rows)
+    if paid and places != paid:
+        raise ValueError("These payouts pay %s places, DraftKings says %s." % (format(places, ","), format(paid, ",")))
+    if pool and abs(total - pool) > min(0.5, 0.01 * pool):
+        raise ValueError("These payouts add up to $%s, DraftKings' prize pool is $%s. Count a ticket as its dollar value."
+                         % (format(total, ",.2f"), format(pool, ",.2f")))
+
+
+def saved_payouts(con: sqlite3.Connection) -> Dict[str, List[list]]:
+    return {r[0]: json.loads(r[1]) for r in con.execute("SELECT contest_key, payouts FROM dk_contest_payouts")}
+
+
+def save_payouts(con: sqlite3.Connection, key: str, text: str) -> List[list]:
+    """Save what the Owner typed; empty text removes it. The saved EV was worked out without it, so it goes."""
+    e = con.execute("SELECT prize_pool, places_paid FROM dk_entries WHERE contest_key=? ORDER BY entry_key",
+                    (key,)).fetchone()
+    if e is None:
+        raise ValueError("Upload your entry history first: this contest is not in it.")
+    rows: List[list] = []
+    if (text or "").strip():
+        rows = parse_payouts(text)
+        check_payouts(rows, e["prize_pool"], e["places_paid"])
+        con.execute("INSERT OR REPLACE INTO dk_contest_payouts (contest_key, payouts, saved_at) VALUES (?, ?, ?)",
+                    (key, json.dumps(rows), _now()))
+    else:
+        con.execute("DELETE FROM dk_contest_payouts WHERE contest_key=?", (key,))
+    con.execute("DELETE FROM contest_ev WHERE contest_key=?", (key,))
+    con.commit()
+    return rows
+
+
+def _like_payouts(con: sqlite3.Connection, key: str) -> Optional[List[list]]:
+    """The payouts saved last for another contest with this one's name, prize pool and places paid: DraftKings runs the
+    same contest every slate. Only a suggestion, the Owner still saves it."""
+    r = con.execute(
+        "SELECT p.payouts FROM dk_contest_payouts p JOIN dk_entries o ON o.contest_key=p.contest_key "
+        "JOIN dk_entries e ON e.contest_name=o.contest_name AND e.prize_pool=o.prize_pool AND "
+        "e.places_paid=o.places_paid AND e.sport=o.sport WHERE e.contest_key=? AND p.contest_key<>? "
+        "ORDER BY p.saved_at DESC LIMIT 1", (key, key)).fetchone()
+    return json.loads(r[0]) if r else None
 
 
 def ev_problem(sport: str, game_type: Optional[str], name: Optional[str], paid: Optional[int], fee: Optional[float],
-               pool: Optional[float]) -> Optional[str]:
-    """Why a contest's actual EV can't be worked out from what DraftKings' files say about it; None = it can."""
+               pool: Optional[float], typed: bool = False) -> Optional[str]:
+    """Why a contest's actual EV can't be worked out from what we know about it; None = it can. typed: the Owner
+    added what each place pays."""
     if sport not in ("nfl", "nba") or (game_type or "Classic") != "Classic":
         return "Only NFL and NBA Classic contests."
-    if not (_FLAT.search(name or "") or paid == 1):
-        return "Only double-ups and 50/50s: DraftKings' files don't say what each place of other contests wins."
-    if not paid or not fee or not pool:
-        return "The entry history has no fee, prize pool or places paid for this contest."
+    if not fee:
+        return "The entry history has no entry fee for this contest."
+    if not typed and not ((_FLAT.search(name or "") or paid == 1) and paid and pool):
+        return NEEDS_PAYOUTS
     return None
 
 
 def ev_contest(con: sqlite3.Connection, key: str) -> dict:
-    """What the EV calculation needs from the uploads: {sport, date, entries, paid, fee, prize (per paid place),
-    fees {the Owner's entry_key: fee}, problem}."""
+    """What the EV calculation needs from the uploads: {sport, date, entries, fee, prizes [dollars of 1st, 2nd, ...],
+    typed (the Owner added the prizes), fees {the Owner's entry_key: fee}, problem}."""
     res = con.execute("SELECT sport, n_entries FROM dk_contest_results WHERE contest_key=?", (key,)).fetchone()
     ents = con.execute("SELECT * FROM dk_entries WHERE contest_key=? ORDER BY entry_key", (key,)).fetchall()
     if not res:
@@ -334,11 +425,18 @@ def ev_contest(con: sqlite3.Connection, key: str) -> dict:
     if not ents:
         return {"problem": "Upload your entry history first: the results file has no fee or prizes."}
     e = ents[0]
+    rows = saved_payouts(con).get(key)
     problem = ev_problem(res["sport"], e["game_type"], e["contest_name"], e["places_paid"], e["entry_fee"],
-                         e["prize_pool"])
+                         e["prize_pool"], rows is not None)
+    if problem:
+        prizes = None
+    elif rows:
+        prizes = [d for a, b, d in rows for _ in range(a, b + 1)]
+    else:
+        prizes = [e["prize_pool"] / e["places_paid"]] * e["places_paid"]
     return {"problem": problem, "sport": res["sport"], "date": e["contest_date"],
-            "entries": e["contest_entries"] or res["n_entries"], "paid": e["places_paid"], "fee": e["entry_fee"],
-            "prize": None if problem else e["prize_pool"] / e["places_paid"],
+            "entries": e["contest_entries"] or res["n_entries"], "fee": e["entry_fee"],
+            "prizes": prizes, "typed": rows is not None,
             "fees": {r["entry_key"]: r["entry_fee"] or 0.0 for r in ents}}
 
 
@@ -412,7 +510,7 @@ def summary(con: sqlite3.Connection, sports: Optional[List[str]] = None, game_ty
     results = {r["contest_key"]: r for r in con.execute("SELECT * FROM dk_contest_results")}
     user = get_username(con).lower()
     gone = deleted_ids(con)
-    evs = saved_ev(con)
+    evs, typed = saved_ev(con), saved_payouts(con)
     needle = (search or "").strip().lower()
     everything = con.execute("SELECT * FROM dk_entries ORDER BY contest_date, entry_key").fetchall()
     live = [r for r in everything if _cid(r) not in gone]
@@ -447,17 +545,27 @@ def summary(con: sqlite3.Connection, sports: Optional[List[str]] = None, game_ty
         mine = [ev["entries"][r["entry_key"]] for r in rs if r["entry_key"] in ev["entries"]] if ev else []
         c["ev"] = round(sum(x["ev"] for x in mine), 2) if mine else None
         c["ev_problem"] = None if mine or not c["has_results"] else ev_problem(
-            r0["sport"], r0["game_type"], r0["contest_name"], r0["places_paid"], r0["entry_fee"], r0["prize_pool"])
+            r0["sport"], r0["game_type"], r0["contest_name"], r0["places_paid"], r0["entry_fee"], r0["prize_pool"],
+            c["contest_key"] in typed)
+        c["needs_payouts"] = c["ev_problem"] == NEEDS_PAYOUTS
+        c["typed_payouts"] = c["contest_key"] in typed
         out_contests.append(c)
     out_contests.sort(key=lambda c: (c["date"] or "", c["id"]), reverse=True)
 
     judged = [c for c in out_contests if c["ev"] is not None]
     slates: Dict[str, set] = {}
     for c in judged:
-        slates.setdefault(c["sport"], set()).add(c["date"])      # contests that start together share their games
-    ev_total = {"slates": {k: len(v) for k, v in sorted(slates.items())}, "contests": len(judged), "ev": round(sum(c["ev"] for c in judged), 2),
-                "profit": round(sum(c["profit"] for c in judged), 2),
-                "fees": round(sum(c["fees"] for c in judged), 2)} if judged else None
+        if not c["typed_payouts"]:       # contests that start together share their games
+            slates.setdefault(c["sport"], set()).add(c["date"])
+
+    def ev_sum(cs: List[dict]) -> Optional[dict]:
+        return {"contests": len(cs), "ev": round(sum(c["ev"] for c in cs), 2),
+                "profit": round(sum(c["profit"] for c in cs), 2),
+                "fees": round(sum(c["fees"] for c in cs), 2)} if cs else None
+    # Contests with typed payouts hang on rare big wins: their own total, so they never hide in the double-ups' one
+    ev_total = {"flat": ev_sum([c for c in judged if not c["typed_payouts"]]),
+                "typed": ev_sum([c for c in judged if c["typed_payouts"]]),
+                "slates": {k: len(v) for k, v in sorted(slates.items())}} if judged else None
 
     def group(keyf):
         g: Dict[str, list] = {}
@@ -559,6 +667,10 @@ def contest(con: sqlite3.Connection, key: str) -> dict:
                          "total_own": round(sum(own), 1) if own else None, "lineup": lineup,
                          "lineup_raw": s["lineup"]})
     out["mine"] = mine
+    out["payouts"] = saved_payouts(con).get(key)
+    out["needs_payouts"] = bool(e0) and ev_problem(sport, e0["game_type"], e0["contest_name"], e0["places_paid"],
+                                                   e0["entry_fee"], e0["prize_pool"], False) == NEEDS_PAYOUTS
+    out["payouts_like"] = _like_payouts(con, key) if out["needs_payouts"] and not out["payouts"] else None
     ev = saved_ev(con, key).get(key)
     out["ev"] = {k: v for k, v in ev.items() if k != "entries"} if ev else None
     for m in mine:

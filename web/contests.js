@@ -175,6 +175,7 @@
   const evTodo = s => s.contests.filter(c => c.has_results && c.ev == null && !c.ev_problem);
   const evCell = c => c.ev != null ? pl(c.ev)
     : !c.has_results ? `<span class="mut" title="Upload this contest's full results first.">–</span>`
+    : c.needs_payouts ? `<span class="addpay" title="${esc(c.ev_problem)}">add payouts</span>`
     : `<span class="mut" title="${esc(c.ev_problem || evFailed[c.contest_key] || "Not worked out yet.")}">–</span>`;
   const evFailed = {};
   let evBusy = false;
@@ -191,6 +192,55 @@
     evBusy = false;
     await load();
     say(`Actual EV worked out for ${plural(todo.length - bad.length)}.` + (bad.length ? " Not possible for " + bad.join(" · ") : ""), bad.length > 0);
+  }
+
+  // Payouts typed in by the Owner: DraftKings' files only have the prize pool and the places paid.
+  const ord = n => n.toLocaleString("en-US") + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
+  const payText = rows => rows.map(([a, b, d]) => `${a === b ? ord(a) : `${ord(a)} - ${ord(b)}`} $${d.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2})}`).join("\n");
+  function payForm(c) {
+    if (!c.has_results || !(c.needs_payouts || c.payouts)) return "";
+    const rows = c.payouts || c.payouts_like;
+    return `<details class="pay" ${c.payouts ? "" : "open"}><summary>${c.payouts ? "Payouts you added" : "Add this contest's payouts to get its actual EV"}</summary>` +
+      `<p class="mut">DraftKings' files don't say what each place pays. Copy the payouts from the contest's details on DraftKings, one line per place or range of places. Write a ticket as its dollar value.` +
+      (c.places_paid && c.prize_pool ? ` They must cover ${c.places_paid.toLocaleString()} places and add up to ${money(c.prize_pool)}.` : "") +
+      (!c.payouts && c.payouts_like ? " Filled in from your last contest with the same name, prize pool and places paid. Check them before you save." : "") + "</p>" +
+      `<textarea rows="${Math.min(12, Math.max(5, rows ? rows.length + 1 : 5))}" aria-label="Payouts" placeholder="1st $100&#10;2nd $50&#10;3rd - 5th $20">${rows ? esc(payText(rows)) : ""}</textarea>` +
+      `<p><button class="primary paysave">Save and work out actual EV</button>${c.payouts ? ` <button class="paydel">Remove payouts</button>` : ""} <span class="paymsg" role="status"></span></p></details>`;
+  }
+  function wirePay(cell, c) {
+    const save = cell.querySelector(".paysave"), del = cell.querySelector(".paydel"), msg = cell.querySelector(".paymsg");
+    if (!save) return;
+    const url = `/api/contests/${encodeURIComponent(c.contest_key)}`;
+    const run = async text => {      // no text = take the payouts away
+      const label = save.textContent;
+      save.disabled = true;
+      if (del) del.disabled = true;
+      msg.textContent = "";
+      try {
+        await api(url + "/payouts", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text})});
+      } catch (e) {
+        msg.textContent = e.message;
+        save.disabled = false;
+        if (del) del.disabled = false;
+        return;
+      }
+      delete evFailed[c.contest_key];
+      if (text) {
+        save.textContent = "Working out...";
+        try { await api(url + "/ev", {method: "POST"}); } catch (e) { evFailed[c.contest_key] = e.message; }
+        save.textContent = label;
+      }
+      await load();
+      const bad = evFailed[c.contest_key];
+      say(!text ? "Payouts removed." : bad ? `Payouts saved, but no actual EV: ${bad}` : `Payouts saved and actual EV worked out for ${c.name}.`, !!bad);
+      const tr = [...document.querySelectorAll("#list tr.clk")].find(r => r.dataset.k === c.contest_key);
+      if (tr) toggle(tr);
+    };
+    save.onclick = () => {
+      const text = cell.querySelector("textarea").value.trim();
+      if (text) run(text); else msg.textContent = "Type the payouts first.";
+    };
+    if (del) del.onclick = () => run("");
   }
 
   let loads = 0, showDeleted = false;
@@ -213,7 +263,9 @@
         .map(([k, v]) => `${esc(k.toUpperCase())} ${pl(v.profit)} on ${v.entries} entries`).join(" · ") : "";
       h += `<div class="tiles">${tile(filtered() ? "Profit (filtered)" : "Profit", pl(t.profit))}${tile("ROI", pct(t.roi))}${tile("Entry fees", money(t.fees))}` +
         `${tile("Won (incl. tickets)", money(t.winnings))}${tile("Contests / entries", `${t.contests} / ${t.entries}`)}${tile("Entries that cashed", pct(t.cash_rate))}</div>`;
-      if (s.ev) h += `<p title="${EV_TIP}"><b>Actual EV ${pl(s.ev.ev)}</b> over ${plural(s.ev.contests)} (${money(s.ev.fees)} in fees). Real profit in the same contests: ${pl(s.ev.profit)}. ` +
+      const evLine = (e, what) => `<b>Actual EV ${pl(e.ev)}</b> over ${plural(e.contests)}${what} (${money(e.fees)} in fees). Real profit in the same contests: ${pl(e.profit)}.`;
+      if (s.ev) h += `<p title="${EV_TIP}">` + (s.ev.flat ? evLine(s.ev.flat, s.ev.typed ? " where every paid place wins the same" : "") + " " : "") +
+        (s.ev.typed ? `${s.ev.flat ? "<br>" : ""}${evLine(s.ev.typed, " with payouts you added")} <span class="mut">Not proven: these depend on rare big wins, so trust them less.</span><br>` : "") +
         `<span class="mut">Actual EV relies on our own projections, so it is too high when they rate your players too high.${Object.values(s.ev.slates).some(n => n < 10) ? ` Not proven yet: ${Object.entries(s.ev.slates).map(([k, n]) => `${k.toUpperCase()} ${n}`).join(", ")} of the 10 slates needed per sport.` : ""}</span></p>`;
       if (t.tickets) h += `<p class="mut small">Won includes ${money(t.tickets)} in tickets.</p>`;
       if (others) h += `<p class="mut">Not shown: ${others}</p>`;
@@ -260,6 +312,7 @@
     try {
       const c = await api(`/api/contests/${encodeURIComponent(tr.dataset.k)}`);
       sub.firstChild.innerHTML = detail(c);
+      wirePay(sub.firstChild, c);
     } catch (e) { sub.firstChild.textContent = e.message; }
   }
 
@@ -268,14 +321,17 @@
       (c.min_cash_score != null ? ` · lowest score that cashed <b>${c.min_cash_score}</b> (${c.places_paid} places paid)` : "") + "</p>";
     if (!c.mine.length) h += `<p class="mut">None of your entries found in this file${c.pl ? "" : " (save your username above, or upload your entry history)"}.</p>`;
     if (c.ev && c.mine.some(m => m.ev)) {
-      h += `<p class="mut">Actual EV: your lineup against the ${(c.ev.field - 1).toLocaleString()} other lineups really entered, in simulated games from our last projections before each game. Break-even is cashing ${pct(c.ev.break_even)} of the time (${money(c.ev.prize)} per paid place).` +
+      h += `<p class="mut">Actual EV: your lineup against the ${(c.ev.field - 1).toLocaleString()} other lineups really entered, in simulated games from our last projections before each game. ` +
+        (c.ev.break_even ? `Break-even is cashing ${pct(c.ev.break_even)} of the time (${money(c.ev.prize)} per paid place).`
+          : `Uses the payouts you added and ${c.ev.nights.toLocaleString()} simulated nights. The ± is how far the EV can be off from the luck of those nights alone.`) +
         (c.ev.missing.length ? ` Counted as 0 points (ruled out, or no projection): ${c.ev.missing.map(p => `${esc(p.name)} ${p.own}% owned`).join(", ")}.` : "") +
         (c.ev.rebuilt ? " These projections are from before simulated numbers were saved, so those were simulated again from the saved averages." : "") + "</p>";
     }
+    h += payForm(c);
     c.mine.forEach(m => {
       h += `<p><b>${esc(m.entry_name)}</b> · place ${m.rank} (top ${m.top_pct}%) · ${m.points} pts` +
         (m.winnings != null ? ` · won ${money(m.winnings)}` : "") + (m.total_own != null ? ` · total ownership ${m.total_own}%` : "") +
-        (m.ev ? ` · <span title="${EV_TIP}">actual EV <b>${pl(m.ev.ev)}</b>, cashes ${pct(m.ev.cash)}</span>` : "") + "</p>";
+        (m.ev ? ` · <span title="${EV_TIP}">actual EV <b>${pl(m.ev.ev)}</b>${c.ev.typed ? ` (± ${money(2 * m.ev.error)})` : ""}, cashes ${pct(m.ev.cash)}</span>` : "") + "</p>";
       h += `<table class="lu"><thead><tr><th class="l">Slot</th><th class="l">Player</th><th>Owned</th><th>DK pts</th></tr></thead><tbody>` +
         m.lineup.map(p => `<tr><td class="l">${esc(p.slot)}</td><td class="l">${esc(p.name)}</td><td>${p.pct_drafted == null ? "" : p.pct_drafted.toFixed(1) + "%"}</td><td>${p.fpts ?? ""}</td></tr>`).join("") +
         "</tbody></table>";

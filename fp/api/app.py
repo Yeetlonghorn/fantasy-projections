@@ -1147,6 +1147,10 @@ class ContestIds(BaseModel):
     ids: List[str]
 
 
+class ContestPayouts(BaseModel):
+    text: str = Field("", max_length=20000)
+
+
 async def _csv_body(request: Request) -> str:
     raw = await request.body()
     if not raw.strip():
@@ -1247,6 +1251,21 @@ def contest_detail(contest_key: str):
         return contests.contest(con, contest_key)
     except KeyError:
         raise HTTPException(404, "no such contest")
+    finally:
+        con.close()
+
+
+@app.put("/api/contests/{contest_key}/payouts")
+def contest_save_payouts(contest_key: str, body: ContestPayouts):
+    """What each place pays, typed in by the Owner; empty text removes it. 422 with a plain reason."""
+    from fp import contests
+    con = _con()
+    try:
+        return {"payouts": contests.save_payouts(con, contest_key, body.text)}
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
     finally:
         con.close()
 
