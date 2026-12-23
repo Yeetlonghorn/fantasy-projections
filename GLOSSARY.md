@@ -197,6 +197,26 @@ _Avoid_: season-weight tuning (the single season-weight list it replaced)
 **Out-of-sample**:
 Judging a strategy on slates it was not tuned on.
 
+## League
+
+**League**:
+One of the Owner's season-long fantasy leagues on ESPN, with its own rosters, lineup slots and scoring rules. NFL only for now.
+_Avoid_: contest, slate (those are DraftKings)
+
+**My player / Taken / Available**:
+Where a player stands in the chosen league: on the Owner's fantasy team, on another fantasy team, or on none (a free agent or on waivers).
+_Avoid_: owned, ownership (that's the share of a DraftKings field)
+
+**League scoring**:
+The league's own scoring rules as read from ESPN, applied to our projected stats. A rule for something we do not project is named on the page, never estimated.
+
+**Optimal lineup**:
+The legal lineup from the Owner's own roster with the most projected points in league scoring for the week. Players whose games have started stay where they are. It never suggests available players.
+_Avoid_: best lineup by win chance (not built); lineup, alone, for DraftKings lineups
+
+**League sync**:
+Reading a league's rosters, lineups and scoring rules from ESPN. It only reads; the Owner makes every move on ESPN.
+
 ## Working on the project
 
 **Owner**:
