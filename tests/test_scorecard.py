@@ -118,6 +118,26 @@ def test_the_worst_group_is_judged_and_small_groups_are_not(nba):
     assert [(p["label"], p["worst"]) for p in m["parts"]] == [("C", True), ("PG", False)]
 
 
+def test_met_needs_the_range_of_every_part(nba):
+    con = nba_db.connect(nba)
+    for i in range(10):
+        day = "2026-12-%02d" % (10 + i)
+        scorecard.save(con, "nba", "day", day, day, {
+            "groups.props.C": (31.0, 40.0, 40), "groups.props.PG": (40.0 if i % 2 else 24.0, 40.0, 40)}, {})
+    m = next(m for a in scorecard.summary(con, "nba")["areas"] for m in a["measures"] if m["key"] == "groups.props")
+    con.close()
+    assert m["text"] == "77.5%" and m["range"] == [77.5, 77.5] and m["level"] == "Pro"
+
+
+def test_a_spread_that_does_not_beat_the_simple_one_holds_the_card_at_not_yet(nba):
+    con = nba_db.connect(nba)
+    _days(con, 10, spread__props__inside=(80.0, 100.0, 100), score__props=(-1.0, 100.0, 100))
+    area = next(a for a in scorecard.summary(con, "nba")["areas"] if a["key"] == "ranges")
+    con.close()
+    assert next(m for m in area["measures"] if m["key"] == "spread.props.inside")["level"] == "Met"
+    assert area["level"] == "Not yet"
+
+
 def test_the_api_is_empty_without_scored_days_and_rejects_other_sports(client):
     d = client.get("/api/scorecard", params={"sport": "nba"}).json()
     assert d["slates"] == 0 and all(a["level"] == "Not enough data" for a in d["areas"])
@@ -127,9 +147,10 @@ def test_the_api_is_empty_without_scored_days_and_rejects_other_sports(client):
 
 # ------------------------------------------------------------------ scoring a day
 def _tables(con):
-    return {t: [tuple(r) for r in con.execute("SELECT * FROM " + t)] for t in ("runs", "projections", "stat_means",
-                                                                              "final_projections", "backtest_rows", "dk_quantiles")
-            if con.execute("SELECT 1 FROM sqlite_master WHERE name=?", (t,)).fetchone()}
+    """Every row of every table but the scorecard's own."""
+    names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'scorecard_%'")]
+    assert {"projection_runs", "fp_projections", "stat_projections", "backtest_rows", "dk_quantiles"} <= set(names)
+    return {t: [tuple(r) for r in con.execute("SELECT * FROM " + t)] for t in names}
 
 
 def _finished_day(nba):
@@ -146,7 +167,7 @@ def test_a_day_is_scored_once_and_changes_no_projection(nba):
     assert nba_scorecard.due(con) == [DAY]
     assert nba_scorecard.score_due(con, now=dt.datetime(2026, 12, 12, tzinfo=dt.timezone.utc)) == [DAY]
     assert nba_scorecard.due(con) == []
-    assert _tables(con) == before and before
+    assert _tables(con) == before and before["fp_projections"]
     rows = {r["measure"]: (r["num"], r["den"], r["n"]) for r in con.execute("SELECT * FROM scorecard_rows")}
     live = {r["player_id"]: r for r in con.execute("SELECT * FROM backtest_rows WHERE variant='live'")}
     con.close()
@@ -171,6 +192,30 @@ def test_a_day_is_scored_again_when_its_source_run_changes(nba):
     con.commit()
     assert nba_scorecard.due(con) == [DAY]
     con.close()
+
+
+def test_a_late_stat_correction_scores_the_day_again(nba):
+    _finished_day(nba)
+    con = nba_db.connect(nba)
+    nba_scorecard.score_due(con)
+    con.execute("UPDATE box_scores SET reb=reb+1 WHERE game_id LIKE ? AND player_id='S1'", (DAY + "%",))
+    con.commit()
+    assert nba_scorecard.due(con) == [DAY]
+    con.close()
+
+
+def test_a_result_that_cannot_be_matched_is_left_out_not_counted_as_zero(nba):
+    _finished_day(nba)
+    con = nba_db.connect(nba)
+    n = lambda: {k: v[2] for k, v in nba_scorecard.measure_day(con, DAY)[0].items()}  # noqa: E731
+    before = n()
+    con.execute("UPDATE box_scores SET player_id=NULL, name='Somebody Else' WHERE game_id LIKE ? AND player_id='N6'", (DAY + "%",))
+    con.commit()
+    after = n()
+    con.close()
+    # X1 (did not play, no box row) is on the same team, so he may be the unmatched man: both are left out
+    assert after["spread.fill.inside"] == before["spread.fill.inside"] - 2
+    assert after["min.miss"] == before["min.miss"]
 
 
 def test_one_broken_day_does_not_stop_the_others(nba, monkeypatch):

@@ -4,7 +4,7 @@ simulator.
 Each game is projected again from its last run before the tip (fp.model.nba_backtest.replay), twice: as the site had
 it, and with every player prop hidden (the props-off test). Games whose inputs changed after that run are left out, as
 in every backtest re-run. Days through BACKFILL_UNTIL ran before today's fill and ranges existed or were final, so they
-are re-run with the settings in force when they are scored; later days keep their own run's settings.
+are re-run with the settings in force when they are scored (raise METHOD to score them again after a settings change); later days keep their own run's settings.
 Nothing here writes a projection.
 """
 from __future__ import annotations
@@ -24,6 +24,7 @@ from fp.model.simulate import unpack_quantiles
 FIRST_DAY = "2026-12-10"            # the first day with projections
 BACKFILL_UNTIL = "2026-12-22"
 _NEW_SETTINGS = ("fill_fit", "play_chance", "ranges")
+METHOD = 1                          # raise it when the scoring below changes: every day is then scored again
 N_TOTALS = 4000
 SIMPLE_GAMES = 10                   # the simple guesses: his last 10 games this season
 SIMPLE_MIN = 5                      # games a simple spread needs
@@ -51,14 +52,18 @@ def _past_games(con, game_day: str) -> Dict[str, List[dict]]:
 
 def _minutes_and_rates(t: scorecard.Tally, on: Dict[str, dict], off: Dict[str, dict], off_stats: dict, cons: dict, rates: dict,
                        box: dict, past: dict) -> None:
-    """Players with props who played: the market's minutes and ours with props off, against the result."""
-    for pid, b in off.items():
-        a, x = on.get(pid), box.get(pid)
-        if x is None or not x["played"] or a is None or a["source"] != "props":
+    """Players with full props (not 'props-thin') who played: the market's minutes and ours with props off, against the
+    result. A player our model leaves out with props off still counts in the market's own rows."""
+    for pid, a in on.items():
+        x = box.get(pid)
+        if x is None or not x["played"] or a["source"] != "props":
             continue
-        real, market, ours = x["minutes"], a["minutes"], b["minutes"]
+        real, market = x["minutes"], a["minutes"]
         t.add("min.miss", abs(market - real))
         t.add("min.bias", market - real)
+        if pid not in off:
+            continue
+        ours = off[pid]["minutes"]
         t.add("min.off_extra", abs(ours - real) - abs(market - real))
         t.add("min.off_gap", abs(ours - market))
         last = [g["minutes"] for g in past.get(pid, ()) if g["played"]][:SIMPLE_GAMES]
@@ -81,9 +86,10 @@ def _size(points: float) -> str:
 
 
 def _spreads(t: scorecard.Tally, on: Dict[str, dict], quantiles: Dict[str, np.ndarray], places: dict, box: dict,
-             past: dict) -> List[dict]:
-    """Every projected player's result on his simulated spread -> the players of the simulated totals. A player with
-    props who did not play is left out: his spread is "if he is active". Without props he keeps his zeros."""
+             unresolved: set, past: dict) -> List[dict]:
+    """Every projected player's result on his simulated spread -> the players for the simulated totals; real None =
+    not counted: a player with props who did not play (his spread is "if he is active"; without props he keeps his
+    zeros), or one whose result is not known."""
     out = []
     for pid, p in on.items():
         q, x = quantiles.get(pid), box.get(pid)
@@ -91,7 +97,10 @@ def _spreads(t: scorecard.Tally, on: Dict[str, dict], quantiles: Dict[str, np.nd
             continue
         src = "props" if (p["source"] or "").startswith("props") else "fill"
         played = x is not None and bool(x["played"])
-        if src == "props" and not played:
+        row = {"dk_player_id": pid, "game_id": p["game_id"], "team": p["team"], "position": p["position"],
+               "proj": p["proj"], "q": q, "real": None, "src": src}
+        out.append(row)
+        if pid in unresolved or (src == "props" and not played):
             continue
         real = nba_backtest._actual_dk(x) if played else 0.0
         at = scorecard.place(q, real)
@@ -101,13 +110,14 @@ def _spreads(t: scorecard.Tally, on: Dict[str, dict], quantiles: Dict[str, np.nd
             t.add("groups.%s.%s" % (src, group), inside)
         for part, spread in places.get(pid, {}).items():
             got = (x[part] or 0) if played else 0
-            t.add("stats.%s.%s" % (src, part), scorecard.part_inside(scorecard.place(spread, got), 0.1, 0.9))
+            at = scorecard.place(spread, got)
+            t.add("stats.%s.%s" % (src, part), scorecard.part_inside(at, 0.1, 0.9))
+            t.add_tenths("%s.%s" % (src, part), at)
         last = [nba_backtest._actual_dk(g) for g in past.get(pid, ()) if g["played"] or src == "fill"][:SIMPLE_GAMES]
         if len(last) >= SIMPLE_MIN:
             simple = scorecard.spread_score(np.array(last), real)
             t.add("score." + src, simple - scorecard.spread_score(q, real), simple)
-        out.append({"dk_player_id": pid, "game_id": p["game_id"], "team": p["team"], "position": p["position"],
-                    "proj": p["proj"], "q": q, "real": real, "src": src})
+        row["real"] = real
     return out
 
 
@@ -116,14 +126,16 @@ def _totals(t: scorecard.Tally, players: List[dict]) -> None:
     n = N_TOTALS
     draws = cash.player_draws(np.array([p["q"] for p in players]), n, np.random.default_rng(1))
     draws = together.move_together("nba", players, draws, seed=1)
-    real = np.array([p["real"] for p in players])
 
     def add(name, idx):
-        at = scorecard.place(draws[idx].sum(axis=0), real[idx].sum())
+        at = scorecard.place(draws[idx].sum(axis=0), sum(players[i]["real"] for i in idx))
         t.add("total." + name, scorecard.part_inside(at, 0.1, 0.9))
-    add("game", list(range(len(players))))
+        t.add_tenths("total." + name, at)
+    known = [i for i, p in enumerate(players) if p["real"] is not None]
+    if known:
+        add("game", known)
     for team in sorted({p["team"] for p in players}):
-        idx = [i for i, p in enumerate(players) if p["team"] == team and p["src"] == "props"]
+        idx = [i for i in known if players[i]["team"] == team and players[i]["src"] == "props"]
         if len(idx) >= 3:
             add("team", idx)
 
@@ -149,8 +161,14 @@ def measure_day(con, game_day: str) -> Tuple[Dict[str, scorecard.Row], Dict[str,
         ids = {g[0] for g in games}
         scored += len(ids)
         settings.add(json.dumps(eff, sort_keys=True))
-        box = {r["player_id"]: r for r in con.execute(
-            "SELECT * FROM box_scores WHERE player_id IS NOT NULL AND game_id IN (%s)" % ",".join("?" * len(ids)), sorted(ids))}
+        box, unresolved = {}, set()
+        for gid in ids:
+            projected = nba_backtest.projected_rows(on_res, gid, names)
+            found, left = nba_backtest.match_boxes(
+                con.execute("SELECT * FROM box_scores WHERE game_id=?", (gid,)).fetchall(), projected)
+            box.update((pid, b) for pid, (b, _how) in found.items())
+            teams = {b["team"] for b in left}
+            unresolved |= {p["player_id"] for p in projected if p["player_id"] not in found and p["team"] in teams}
         on = _by_player(on_res, ids)
         off = _by_player(off_res, ids) if off_res else {}
         _minutes_and_rates(t, on, off, {(r[0], r[1]): r[2] for r in off_res["stat_rows"]} if off_res else {}, cons,
@@ -161,18 +179,22 @@ def measure_day(con, game_day: str) -> Tuple[Dict[str, scorecard.Row], Dict[str,
                 if r["minutes_source"] == "fill" and nba_backtest._in_errors(r):
                     t.add("min.fill_miss", abs(r["proj_minutes"] - r["act_minutes"]))
         q = {pid: unpack_quantiles(b) for pid, b in on_res["quantiles"]}
-        players = _spreads(t, on, q, places, box, past)
+        players = _spreads(t, on, q, places, box, unresolved, past)
         places.clear()
         for gid in sorted(ids):
             of = [p for p in players if p["game_id"] == gid]
             if of:
                 _totals(t, of)
-    return t.rows(), dict(_source(plan), games_scored=scored, left_out=left_out, settings=sorted(settings))
+    return t.rows(), dict(_source(con, plan), games_scored=scored, left_out=left_out, settings=sorted(settings))
 
 
-def _source(plan: dict) -> Dict[str, Any]:
-    """What a day's score depends on; the day is scored again when it changes."""
-    return {"runs": sorted([g[0], g[2]] for g in plan["games"]), "pending": plan["pending"]}
+def _source(con, plan: dict) -> Dict[str, Any]:
+    """What a day's score depends on; the day is scored again when it changes (late stat corrections too)."""
+    box = [con.execute("SELECT count(*), count(player_id), sum(minutes), sum(pts + 1.25 * reb + 1.5 * ast + 0.5 * fg3m"
+                       " + 2.0 * stl + 2.0 * blk - 0.5 * tov) FROM box_scores WHERE game_id=?", (g[0],)).fetchone()
+           for g in sorted(plan["games"])]
+    return {"runs": sorted([g[0], g[2]] for g in plan["games"]), "pending": plan["pending"], "method": METHOD,
+            "box": [[r[0], r[1], round(r[2] or 0, 2), round(r[3] or 0, 2)] for r in box]}
 
 
 def due(con) -> List[str]:
@@ -183,7 +205,7 @@ def due(con) -> List[str]:
     for r in con.execute("SELECT game_day FROM backtest_days WHERE variant='live' AND games_scored>0 AND game_day>=?"
                          " ORDER BY game_day DESC", (FIRST_DAY,)).fetchall():
         old = have.get(r[0])
-        now = _source(nba_backtest._plan(con, r[0]))
+        now = _source(con, nba_backtest._plan(con, r[0]))
         if now["runs"] and (old is None or any(old.get(k) != v for k, v in now.items())):
             out.append(r[0])
     return out

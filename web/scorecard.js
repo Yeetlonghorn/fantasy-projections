@@ -14,6 +14,7 @@
       '<div class="pmarks">' + ["Solid", "Pro", "Met"].map((l, i) => '<span>' + l + '<br>' + esc(m.limits[i]) + '</span>').join("") + '</div>' +
       small(m.next && (/^The/.test(m.next) ? "" : "Next: ") + esc(m.next));
   }
+  let setOn = "";
   function line(m) {
     const level = m.level || (m.beats == null ? "Not enough data" : m.beats ? "Beats it" : "Not yet");
     const parts = m.parts.length ? '<details><summary class="mut small">Each one</summary><small>' + m.parts.map(p =>
@@ -21,7 +22,7 @@
     return '<div class="sline"><div>' + esc(m.label) + small(m.target && "Should be " + esc(m.target)) + parts + '</div>' +
       '<div><b>' + esc(m.text || "-") + '</b>' + small(m.range_text && "95% range " + esc(m.range_text)) +
       small(m.last && "Last 10 slates: " + esc(m.last)) + small(m.simple && esc(m.simple.label) + ": " + esc(m.simple.text)) + '</div>' +
-      '<div>' + chip(level) + small(m.slates + " slates, n " + m.n) + '</div><div>' + bar(m) + '</div></div>';
+      '<div>' + chip(level) + small(m.slates + " slates, n " + m.n) + small(m.set_on !== setOn && "Level set " + esc(m.set_on)) + '</div><div>' + bar(m) + '</div></div>';
   }
   function tenths(t) {
     const top = Math.max(20, ...t.bars) * 1.12;
@@ -47,12 +48,12 @@
       if (!r.ok) throw new Error(r.status);
       d = await r.json();
     } catch (e) { root.innerHTML = '<div class="msg">Could not load the scorecard (server older or offline).</div>'; return; }
-    const set = (d.areas[0] && d.areas[0].measures[0] || {}).set_on;
+    setOn = (d.areas[0] && d.areas[0].measures[0] || {}).set_on;
     let h = '<h2>How close are we?</h2>';
     if (!d.slates) h += '<div class="msg">' + (d.running ? "Finished game days are being scored. Come back in a few minutes." : "No scored game days yet.") + '</div>';
     else h += '<p class="mut explain">' + d.slates + ' game days, ' + esc(d.first) + ' to ' + esc(d.last) + (d.running ? ', more being scored now' : "") +
       '. Solid: good enough to rely on, with known weak spots. Pro: what a serious paid service should reach. Met: the strict final standard, only when the whole 95% range is inside it. ' +
-      'A card shows its lowest level. Levels set ' + esc(set) + '. Days through 2026-12-22 are re-run with the current method on the prices from before each tip-off.</p>' + d.areas.map(area).join("");
+      'A card shows its lowest level. Levels set ' + esc(setOn) + '. Days through 2026-12-22 were re-run on the prices from before each tip-off, with the method in use when they were scored.</p>' + d.areas.map(area).join("");
     root.innerHTML = h;
   }
   load();

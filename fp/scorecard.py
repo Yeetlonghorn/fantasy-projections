@@ -208,7 +208,7 @@ def estimate(rows: Sequence[Row], unit: str = "%") -> dict:
 def _measure(goal: Goal, rows: Dict[str, Dict[str, Row]], order: List[str]) -> dict:
     """One line of the page. rows {measure: {slate: row}}; order = the slates that count, oldest first."""
     of = lambda key: [rows[key][s] for s in order if s in rows.get(key, {})]  # noqa: E731
-    key, parts = goal.key, []
+    key, parts, found = goal.key, [], []
     if goal.parts:
         found = [(k, estimate(of(k), goal.unit)) for k in sorted(rows) if k.startswith(goal.key + ".")]
         found = [(k, e) for k, e in found if e["value"] is not None and e["n"] >= goal.part_min]
@@ -229,6 +229,8 @@ def _measure(goal: Goal, rows: Dict[str, Dict[str, Row]], order: List[str]) -> d
         out.update(level=None, beats=None if e["range"] is None or e["slates"] < MIN_SLATES else e["range"][0] > 0)
     else:
         level = level_of(goal, e["value"], e["range"], e["slates"])
+        if level == "Met" and any(level_of(goal, p["value"], p["range"], p["slates"]) != "Met" for _k, p in found):
+            level = "Pro"       # another part's range still reaches outside
         out.update(level=level, limits=[_limit_text(goal, i) for i in range(3)],
                    progress=None if e["value"] is None else progress(goal, e["value"]),
                    next=None if e["value"] is None or level == NO_DATA else next_step(goal, e["value"], level))
@@ -237,13 +239,15 @@ def _measure(goal: Goal, rows: Dict[str, Dict[str, Row]], order: List[str]) -> d
         out["last"] = text(recent["value"])
     if goal.simple:
         s = estimate(of(goal.simple), goal.unit)
-        out["simple"] = s["value"] is not None and {"label": goal.simple_label, "text": text(s["value"])} or None
+        out["simple"] = s["value"] is not None and {"label": goal.simple_label, "text": text(s["value"]) + " (n %d)" % s["n"]} or None
     return out
 
 
 def _area_level(measures: List[dict]) -> str:
-    """The lowest level among an area's measures that have one, so one good number can't hide a bad one."""
+    """The lowest level among an area's measures that have one, so one good number can't hide a bad one. A spread that
+    has to beat the simple one and doesn't counts as Not yet."""
     have = [m["level"] for m in measures if m["level"] not in (None, NO_DATA)]
+    have += [NOT_YET for m in measures if m.get("beats") is False]
     return min(have, key=((NOT_YET,) + LEVELS).index) if have else NO_DATA
 
 
@@ -309,6 +313,9 @@ class Tally:
         """One result's place in his DraftKings spread: every measure of SPREAD, and the ten bars."""
         for key, _label, lo, hi, _target, _levels in SPREAD:
             self.add("spread.%s.%s" % (name, key), part_inside(at, lo, hi))
+        self.add_tenths(name, at)
+
+    def add_tenths(self, name: str, at: Tuple[float, float]) -> None:
         for i in range(10):
             self.add("tenth.%s.%d" % (name, i), part_inside(at, i / 10, (i + 1) / 10))
 

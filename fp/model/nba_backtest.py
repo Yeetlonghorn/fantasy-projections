@@ -124,10 +124,9 @@ def _live_projected(con, rid, gid) -> List[Dict[str, Any]]:
         "WHERE f.run_id=? AND f.game_id=? AND f.scoring='dk' AND f.frozen_run_id IS NULL", (rid, gid))]
 
 
-def _score_game(con, day, gid, tip, rid, kept_base, projected, variant="live") -> Dict[str, Any]:
-    """-> {'rows': [row dicts], 'unmatched_box': n, 'unmatched_minutes': m} for one game, its source run id and the
-    projected rows (dicts: player_id, team, minutes, minutes_source, status, mean, p10, p50, p90, search_name)."""
-    boxes = con.execute("SELECT * FROM box_scores WHERE game_id=?", (gid,)).fetchall()
+def match_boxes(boxes, projected) -> tuple:
+    """A game's box rows -> ({player_id: (box row, 'id' or 'name')}, the rows with minutes that match nobody). A
+    projected player without a row, on a team of the second list, may have played: his result is unresolved."""
     by_id = {b["player_id"]: b for b in boxes if b["player_id"]}
     loose = [b for b in boxes if not b["player_id"]]
     claimed = set()
@@ -142,7 +141,14 @@ def _score_game(con, day, gid, tip, rid, kept_base, projected, variant="live") -
                 claimed.add(b["espn_player_id"])
                 found[p["player_id"]] = (b, "name")
                 break
-    left = [b for b in loose if b["espn_player_id"] not in claimed and (b["minutes"] or 0) > 0]
+    return found, [b for b in loose if b["espn_player_id"] not in claimed and (b["minutes"] or 0) > 0]
+
+
+def _score_game(con, day, gid, tip, rid, kept_base, projected, variant="live") -> Dict[str, Any]:
+    """-> {'rows': [row dicts], 'unmatched_box': n, 'unmatched_minutes': m} for one game, its source run id and the
+    projected rows (dicts: player_id, team, minutes, minutes_source, status, mean, p10, p50, p90, search_name)."""
+    boxes = con.execute("SELECT * FROM box_scores WHERE game_id=?", (gid,)).fetchall()
+    found, left = match_boxes(boxes, projected)
     left_teams = {b["team"] for b in left}
     bases = {}
     for r in con.execute("SELECT player_id, dk_avg_pts, fetched_at FROM dk_salaries WHERE game_id=? "
