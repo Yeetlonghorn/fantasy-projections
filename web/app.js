@@ -75,7 +75,7 @@ async function load(){
   const [s,w]=st.week.split("-");
   const [r]=await Promise.all([fetch(`/api/projections?season=${s}&week=${w}&scoring=${st.scoring}${st.scoring==="league"?`&league_id=${lg.league.league_id}`:""}&position=${st.pos}${st.from?`&from_kickoff=${encodeURIComponent(st.from)}`:""}`),lg.loadWeek(s,w)]);
   if(n!==st.asked)return;  // a newer choice is already loading
-  if(!r.ok){$("msg").textContent=(r.status===404||r.status===400)?"This position needs the latest server. Close the start.bat window and run start.bat again.":"Error "+r.status;return}
+  if(!r.ok){$("msg").textContent=st.scoring==="league"&&r.status===404?"This league is no longer connected here. Reload the page.":(r.status===404||r.status===400)?"This position needs the latest server. Close the start.bat window and run start.bat again.":"Error "+r.status;return}
   const j=await r.json();st.rows=j.rows;st.run=j.run_id;render();lg.draw(st.scoring);
 }
 // the league tab offers only the positions the league starts

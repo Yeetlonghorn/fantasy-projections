@@ -111,6 +111,15 @@ def test_a_refused_sign_in_is_not_saved(env):
     assert not espn.sign_in_path().exists() and pc.get("/api/leagues").json()["leagues"] == []
 
 
+def test_a_public_league_does_not_replace_the_saved_sign_in(env):
+    pc, _, site, _ = env
+    pc.post("/api/leagues/connect", json=BODY)
+    good = espn.saved_sign_in()
+    site.private = False
+    assert pc.post("/api/leagues/connect", json={**BODY, "espn_s2": "mistyped" * 5}).status_code == 200
+    assert espn.saved_sign_in() == good
+
+
 def test_a_second_league_uses_the_saved_sign_in(env):
     pc, _, _, _ = env
     pc.post("/api/leagues/connect", json=BODY)

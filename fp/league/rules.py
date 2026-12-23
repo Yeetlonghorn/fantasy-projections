@@ -48,6 +48,7 @@ BAND.update({i: ("pts_allowed", lo, hi) for i, (lo, hi) in zip(range(188, 197), 
 TOGETHER = {(19, 26, 44): "two_pt", (93, 101, 102): "kick_td", (107, 108): "tackles"}
 YARDS_ALLOWED = set(range(127, 138))
 FG_50_59, FG_60 = 198, 201
+SIXTY_AS_FIFTY = "60+ yard FG (counted as 50-59 yards)"
 
 LABELS = {
     15: "40+ yard TD pass", 16: "50+ yard TD pass", 19: "2pt pass", 26: "2pt rush", 44: "2pt catch",
@@ -154,6 +155,7 @@ def parse(items: List[Dict[str, Any]], positions: Tuple[str, ...] = POSITIONS) -
         name = label or LABELS.get(stat_id) or "ESPN rule number %d" % stat_id
         unscored.setdefault((name, pts), []).append(pos)
 
+    set_for = {i: item.get("pointsOverrides") or {} for i, item in by_id.items()}
     for pos in positions:
         rules = PositionRules({}, [], [])
         pts_of = {i: _points(item, pos) for i, item in by_id.items()}
@@ -169,6 +171,8 @@ def parse(items: List[Dict[str, Any]], positions: Tuple[str, ...] = POSITIONS) -
                     skip(i, pos, pts)
                 continue
             if pos not in who:
+                if any(set_for[i].get(str(s)) for s in POSITION_SLOTS[pos]):    # the league gives him points for it
+                    skip(i, pos, pts)
                 continue
             if pos == "DST" and i in YARDS_ALLOWED:
                 yards = True
@@ -184,8 +188,7 @@ def parse(items: List[Dict[str, Any]], positions: Tuple[str, ...] = POSITIONS) -
                     rules.linear[stat] = rules.linear.get(stat, 0.0) + pts
             elif i == FG_60:                # we project every FG from 50 yards as one number
                 if pts != pts_of.get(FG_50_59):
-                    skip(i, pos, pts, "60+ yard FG (%s)" % (
-                        "counted as 50-59 yards" if pts_of.get(FG_50_59) else "not counted"))
+                    skip(i, pos, pts, SIXTY_AS_FIFTY if pts_of.get(FG_50_59) else "60+ yard FG (not counted)")
             elif i in LINEAR:
                 rules.linear[LINEAR[i]] = rules.linear.get(LINEAR[i], 0.0) + pts
             elif i in EVERY:
@@ -194,5 +197,7 @@ def parse(items: List[Dict[str, Any]], positions: Tuple[str, ...] = POSITIONS) -
                 rules.band.append(BAND[i] + (pts,))
             else:
                 skip(i, pos, pts)
+        if pos == "K" and pts_of.get(FG_50_59) and not pts_of.get(FG_60):
+            skip(FG_60, pos, 0.0, SIXTY_AS_FIFTY)
         out[pos] = rules
     return LeagueRules(out, [{"rule": n, "positions": p, "points": pts} for (n, pts), p in unscored.items()], yards)

@@ -208,7 +208,7 @@ CREATE TABLE IF NOT EXISTS sim_inputs (
     PRIMARY KEY (run_id, player_id)
 );
 
--- The Owner's ESPN leagues as last read (fp.league). A failed sync only sets last_error and tried_at. The ESPN sign-in
+-- The Owner's ESPN leagues as last read (fp.league). A failed sync only sets last_error. The ESPN sign-in
 -- is never stored here: this database is copied to other computers (/api/snapshot).
 CREATE TABLE IF NOT EXISTS leagues (
     league_id        TEXT PRIMARY KEY,      -- ESPN's league number
@@ -219,7 +219,6 @@ CREATE TABLE IF NOT EXISTS leagues (
     slots            TEXT NOT NULL,         -- JSON {ESPN lineup slot id: count}
     scoring          TEXT NOT NULL,         -- JSON: ESPN's scoringItems
     synced_at        TEXT NOT NULL,
-    tried_at         TEXT NOT NULL,
     last_error       TEXT                   -- of the latest try; NULL = it worked
 );
 CREATE TABLE IF NOT EXISTS league_teams (

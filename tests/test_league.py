@@ -63,6 +63,19 @@ def test_rules_we_do_not_project_are_named_not_estimated():
         {"rule": "ESPN rule number 9999", "positions": ["QB"], "points": 3.0}]
 
 
+def test_points_the_league_gives_a_position_are_named_even_where_unusual():
+    r = rules.parse([item(113, 0, **{"16": 1})], ("QB", "DST"))        # passes defensed, for the DST only
+    assert r.unscored == [{"rule": "pass defensed", "positions": ["DST"], "points": 1.0}]
+    assert not rules.parse([item(113, 1)], ("QB", "DST")).unscored
+
+
+@pytest.mark.parametrize("sixty", [[], [item(201, 0)]])
+def test_long_field_goals_without_a_rule_of_their_own_are_named(sixty):
+    r = rules.parse([item(198, 5)] + sixty, ("QB", "K"))
+    assert r.unscored == [{"rule": "60+ yard FG (counted as 50-59 yards)", "positions": ["K"], "points": 0.0}]
+    assert not rules.parse([item(198, 5), item(201, 5)], ("K",)).unscored
+
+
 def test_numbers_we_project_together_need_equal_points():
     same = rules.parse([item(107, 1), item(108, 1)], ("LB",))
     assert same.by_position["LB"].linear == {"tackles": 1.0} and not same.unscored
@@ -220,7 +233,7 @@ def test_week_lineups(con, site):
     got = store.week_lineups(con, league, db.latest_run_id(con, SEASON, WEEK), BEFORE)
     by = {p["name"]: p for p in got["players"]}
     assert by["Phi WRtwo"]["points"] == 0 and by["Phi WRtwo"]["why"] == "out"
-    assert by["Nobody Known"]["why"] == "no_projection" and by["Nobody Known"]["best_slot"] == 20
+    assert by["Nobody Known"]["why"] == "no_projection" and by["Nobody Known"]["optimal_slot"] == 20
     names = {p["key"]: p["name"] for p in got["players"]}
     assert {names[k] for k in got["start"]} == {"Phi RBone", "Buf WRtwo"} and "Phi WRtwo" in {names[k] for k in got["sit"]}
     assert got["gain"] == pytest.approx(got["optimal_points"] - got["current_points"]) and got["gain"] > 0
@@ -292,6 +305,43 @@ def test_lineups_are_saved_before_each_kickoff_and_then_left_alone(con, site):
     assert now[EARLY.isoformat()] == first[EARLY.isoformat()]
     assert now[LATE.isoformat()]["saved_at"] > first[LATE.isoformat()]["saved_at"]
     assert now[LATE.isoformat()]["current_points"] < first[LATE.isoformat()]["current_points"]
+
+
+def test_an_older_read_never_replaces_a_newer_one(con, site):
+    """A refresh reads ESPN, the Owner presses Sync, the refresh then stores what it read."""
+    connected(con)
+    espn.save_sign_in(SIGN_IN)
+    early = store.download_all(["777"], SEASON)
+    site.raw = fake_espn.answer(name="Newer")
+    store.save_all(con, store.download_all(["777"], SEASON), BEFORE + timedelta(minutes=2), BEFORE)
+    newer = store.get(con, "777")
+    store.save_all(con, early, BEFORE + timedelta(minutes=1), BEFORE)
+    store.save_all(con, {"777": (None, "no answer")}, BEFORE + timedelta(minutes=1), BEFORE)
+    assert store.get(con, "777") == newer and newer["name"] == "Newer"
+
+
+def test_rosters_that_cannot_be_stored_are_said_and_kept(con, site, monkeypatch):
+    before = connected(con)
+    espn.save_sign_in(SIGN_IN)
+    monkeypatch.setattr(store, "match", lambda *a: 1 / 0)
+    store.sync(con, "777", SEASON)
+    after = store.get(con, "777")
+    assert "could not be stored" in after.pop("last_error") and before.pop("last_error") is None and after == before
+
+
+def test_an_old_season_does_not_sync(con, site):
+    connected(con)
+    assert store.league_ids(con, SEASON - 1) == []
+    assert store.league_ids(con, SEASON) == store.league_ids(con, SEASON + 1) == ["777"]
+
+
+def test_no_lineup_from_a_run_without_league_points(con, site):
+    league = connected(con)
+    con.execute("DELETE FROM sim_inputs")
+    con.execute("DELETE FROM league_lineups")
+    con.commit()
+    assert store.week_lineups(con, league, db.latest_run_id(con, SEASON, WEEK), BEFORE) is None
+    assert store.save_lineups(con, "777", BEFORE) == 0
 
 
 def test_owner_picked_team_survives_a_sync_without_sign_in(con, site):

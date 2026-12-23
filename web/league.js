@@ -100,7 +100,8 @@ window.fpLeague = (function () {
     }
     const L = week.lineup;
     if (!L) {
-      box.innerHTML = l.my_team_id != null ? '<div class="mut lgnote">Your fantasy team has no players on ESPN.</div>' :
+      box.innerHTML = l.my_team_id != null && !week.league_points ? '<div class="mut lgnote">No lineup yet: this week has no league points. Refresh data adds them for games that have not started.</div>' :
+        l.my_team_id != null ? '<div class="mut lgnote">Your fantasy team has no players on ESPN.</div>' :
         `<div class="lgnote">Which team is yours? ${canConnect ? teamPicker(l) : "Choose it in a browser on the PC."}</div>`;
       wireTeams(box);
       return;
@@ -110,7 +111,7 @@ window.fpLeague = (function () {
     const open = box.querySelector("details") ? box.querySelector("details").open : !document.documentElement.classList.contains("mobile");
     const none = L.players.filter(p => p.why === "no_projection" && p.slot !== 21).map(p => p.name), um = week.unmatched;
     const moved = L.start.length || L.sit.length;
-    box.innerHTML = `<details class="panel lgp"${open ? " open" : ""}><summary><b>Optimal lineup ${f1(L.optimal_points)}</b> <span class="mut">projected points · your ESPN lineup ${f1(L.current_points)}</span> ${moved ? `<b class="up">+${f1(L.gain)}</b>` : '<span class="up">your lineup is already the best one</span>'}</summary>` +
+    box.innerHTML = `<details class="panel lgp"${open ? " open" : ""}><summary><b>Optimal lineup ${f1(L.optimal_points)}</b> <span class="mut">projected points · your ESPN lineup ${f1(L.current_points)}</span> ${moved ? `<b class="up">+${f1(L.gain)}</b>` : '<span class="up">your ESPN lineup is already optimal</span>'}</summary>` +
       (moved ? `<div class="lgswap">${L.start.length ? `Start <b class="up">${names(L.start)}</b>` : ""}${L.start.length && L.sit.length ? " · " : ""}${L.sit.length ? `Bench <b>${names(L.sit)}</b>` : ""}</div>` : "") +
       `<div class="lgtw"><table><thead><tr><th class="l">Slot</th><th class="l">ESPN lineup</th><th>Proj</th><th class="l">Optimal lineup</th><th>Proj</th></tr></thead><tbody>` +
       L.rows.map(r => `<tr class="${r.current === r.optimal ? "" : "lgchg"}"><td class="l mut">${esc(r.slot)}</td>${cell(by[r.current])}${cell(by[r.optimal])}</tr>`).join("") +
@@ -142,7 +143,7 @@ window.fpLeague = (function () {
       <label>League link or number<input id="lglink" autocomplete="off" placeholder="https://fantasy.espn.com/football/team?leagueId=…"></label>
       <label>espn_s2<input id="lgs2" type="password" autocomplete="off"></label>
       <label>SWID<input id="lgswid" type="password" autocomplete="off"></label>
-      <p class="mut">Private leagues need these two cookies. In a browser signed in to fantasy.espn.com press F12, open Application (Firefox: Storage), then Cookies, then the ESPN site, and copy the values of espn_s2 and SWID. Leave both empty for a public league, or when they are already saved. They stay in a file on this PC and are never shown again. We only read from ESPN.</p>
+      <p class="mut">Private leagues need these two cookies. In a browser signed in to fantasy.espn.com press F12, open Application (Firefox: Storage), then Cookies, then the ESPN site, and copy the values of espn_s2 and SWID. Leave both empty for a public league, or when they are already saved. Once a private league accepts them, they stay in a file on this PC and are never shown again. We only read from ESPN.</p>
       <div class="err" id="lgerr"></div>
       <div class="lgbtns"><button type="button" id="lgcancel">Close</button><button type="button" class="primary" id="lggo">Connect</button></div></form>`;
     wireTeams(d);

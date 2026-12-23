@@ -87,19 +87,21 @@ def match(con: sqlite3.Connection, players: List[Dict[str, Any]]) -> None:
 def _save(con: sqlite3.Connection, league_id: str, league: Dict[str, Any], at: datetime, new: bool) -> None:
     match(con, league["players"])
     with _write, con:
-        old = con.execute("SELECT my_team_id FROM leagues WHERE league_id=?", (league_id,)).fetchone()
+        old = con.execute("SELECT my_team_id, synced_at FROM leagues WHERE league_id=?", (league_id,)).fetchone()
         if old is None and not new:
             return      # removed while it was being read
+        if old is not None and old["synced_at"] > _iso(at):
+            return      # a refresh reads ESPN minutes before it stores; the button was pressed in between
         teams = {t["team_id"] for t in league["teams"]}
         mine = league["my_team_id"]
         if mine is None and old is not None and old["my_team_id"] in teams:
             mine = old["my_team_id"]        # a public league read without a sign-in: the team the Owner picked
         for t in ("leagues", "league_teams", "league_players"):
             con.execute(f"DELETE FROM {t} WHERE league_id=?", (league_id,))
-        con.execute("""INSERT INTO leagues (league_id, season, week, name, my_team_id, slots, scoring, synced_at, tried_at)
-                       VALUES (?,?,?,?,?,?,?,?,?)""",
+        con.execute("""INSERT INTO leagues (league_id, season, week, name, my_team_id, slots, scoring, synced_at)
+                       VALUES (?,?,?,?,?,?,?,?)""",
                     (league_id, league["season"], league["week"], league["name"], mine, json.dumps(league["slots"]),
-                     json.dumps(league["scoring"]), _iso(at), _iso(at)))
+                     json.dumps(league["scoring"]), _iso(at)))
         con.executemany("INSERT INTO league_teams (league_id, team_id, name) VALUES (?,?,?)",
                         [(league_id, t["team_id"], t["name"]) for t in league["teams"]])
         con.executemany("""INSERT OR REPLACE INTO league_players
@@ -109,18 +111,23 @@ def _save(con: sqlite3.Connection, league_id: str, league: Dict[str, Any], at: d
                           p["slot"], json.dumps(p["eligible"]), int(p["locked"])) for p in league["players"]])
 
 
+def _read(league_id: str, season: int, sign_in: Optional[espn.SignIn]) -> Dict[str, Any]:
+    return espn.parse(espn.download(league_id, season, sign_in), sign_in.swid if sign_in else None)
+
+
 def connect_league(con: sqlite3.Connection, league_id: str, season: int, sign_in: Optional[espn.SignIn],
                    now: Optional[datetime] = None) -> None:
     """Read a league for the first time (or again with a new sign-in). Raises LeagueError; nothing is stored then."""
-    raw = espn.download(league_id, season, sign_in)
-    league = espn.parse(raw, sign_in.swid if sign_in else None)
+    league = _read(league_id, season, sign_in)
     at = now or datetime.now(timezone.utc)
     _save(con, league_id, league, at, new=True)
     save_lineups(con, league_id, at)
 
 
-def league_ids(con: sqlite3.Connection) -> List[str]:
-    return [r[0] for r in con.execute("SELECT league_id FROM leagues ORDER BY name COLLATE NOCASE, league_id")]
+def league_ids(con: sqlite3.Connection, season: Optional[int] = None) -> List[str]:
+    """season: only those a refresh of that season may sync. An old season never replaces this year's rosters."""
+    return [r[0] for r in con.execute("SELECT league_id FROM leagues WHERE ? IS NULL OR season<=? "
+                                      "ORDER BY name COLLATE NOCASE, league_id", (season, season))]
 
 
 def download_all(league_numbers: List[str], season: int) -> Dict[str, Tuple[Optional[dict], Optional[str]]]:
@@ -132,7 +139,7 @@ def download_all(league_numbers: List[str], season: int) -> Dict[str, Tuple[Opti
         return {i: (None, str(e)) for i in league_numbers}
     for i in league_numbers:
         try:
-            out[i] = (espn.parse(espn.download(i, season, sign_in), sign_in.swid if sign_in else None), None)
+            out[i] = (_read(i, season, sign_in), None)
         except LeagueError as e:
             out[i] = (None, str(e))
         except Exception as e:  # noqa: BLE001 - one league must not stop the others; the text could hold anything
@@ -146,12 +153,16 @@ def save_all(con: sqlite3.Connection, got: Dict[str, Tuple[Optional[dict], Optio
     failed = []
     for league_id, (league, error) in got.items():
         if league is not None:
-            _save(con, league_id, league, at, new=False)
-            save_lineups(con, league_id, now)
-        else:
+            try:
+                _save(con, league_id, league, at, new=False)
+                save_lineups(con, league_id, now)
+            except Exception as e:  # noqa: BLE001 - said on the page, and the other leagues still get theirs
+                error = f"it was read but could not be stored ({type(e).__name__})."
+        if error:
             failed.append(f"{league_id}: {error}")
             with _write, con:
-                con.execute("UPDATE leagues SET tried_at=?, last_error=? WHERE league_id=?", (_iso(at), error, league_id))
+                con.execute("UPDATE leagues SET last_error=? WHERE league_id=? AND synced_at<=?",
+                            (error, league_id, _iso(at)))
     return f"{len(got) - len(failed)} of {len(got)} leagues" + ("; " + "; ".join(failed) if failed else "")
 
 
@@ -267,8 +278,9 @@ def roster(con: sqlite3.Connection, league: Dict[str, Any], run_id: Optional[int
 
 def week_lineups(con: sqlite3.Connection, league: Dict[str, Any], run_id: Optional[int],
                  now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
-    """Both lineups for the week the rosters are for. None when the Owner's team is not known or has no players."""
-    if league["my_team_id"] is None:
+    """Both lineups for the week the rosters are for. None when the Owner's team is not known or has no players,
+    or the run has no league points (then every total would be a made-up 0)."""
+    if league["my_team_id"] is None or not points.has_games(con, run_id):
         return None
     players = roster(con, league, run_id, now or datetime.now(timezone.utc))
     if not players:
@@ -276,7 +288,7 @@ def week_lineups(con: sqlite3.Connection, league: Dict[str, Any], run_id: Option
     best = lineup.optimize(players, league["slots"])
     current = {p["key"]: p["slot"] for p in players}
     for p in players:
-        p["best_slot"] = best.get(p["key"], p["slot"])
+        p["optimal_slot"] = best.get(p["key"], p["slot"])
     totals = [lineup.total(players, s) for s in (current, best)]
     order = lineup.slot_order(league["slots"])
     order += sorted({p["slot"] for p in players} - set(order) - set(lineup.NOT_STARTING))
@@ -286,7 +298,7 @@ def week_lineups(con: sqlite3.Connection, league: Dict[str, Any], run_id: Option
         out_rows = []
         for s in order:
             a = [p["key"] for p in players if p["slot"] == s]
-            b = [p["key"] for p in players if p["best_slot"] == s]
+            b = [p["key"] for p in players if p["optimal_slot"] == s]
             stay = [k for k in a if k in b]
             a, b = stay + [k for k in a if k not in stay], stay + [k for k in b if k not in stay]
             for i in range(max(len(a), len(b), league["slots"].get(s, 0))):
@@ -298,8 +310,8 @@ def week_lineups(con: sqlite3.Connection, league: Dict[str, Any], run_id: Option
         return p[k] not in lineup.NOT_STARTING
     return {"players": players, "rows": rows(), "current_points": totals[0], "optimal_points": totals[1],
             "gain": totals[1] - totals[0],
-            "start": [p["key"] for p in players if starts(p, "best_slot") and not starts(p, "slot")],
-            "sit": [p["key"] for p in players if starts(p, "slot") and not starts(p, "best_slot")]}
+            "start": [p["key"] for p in players if starts(p, "optimal_slot") and not starts(p, "slot")],
+            "sit": [p["key"] for p in players if starts(p, "slot") and not starts(p, "optimal_slot")]}
 
 
 def save_lineups(con: sqlite3.Connection, league_id: str, now: Optional[datetime] = None) -> int:
@@ -316,7 +328,7 @@ def save_lineups(con: sqlite3.Connection, league_id: str, now: Optional[datetime
         "SELECT kickoff_utc, status FROM games WHERE season=? AND week=?", (league["season"], league["week"]))
         if (r["status"] or "") not in NO_GAME for t in [_utc(r["kickoff_utc"])] if t and t > now}
     body = json.dumps([{"espn_id": p["key"], "player_id": p["player_id"], "name": p["name"], "slot": p["slot"],
-                        "optimal_slot": p["best_slot"], "points": p["points"], "why": p["why"], "started": p["started"]}
+                        "optimal_slot": p["optimal_slot"], "points": p["points"], "why": p["why"], "started": p["started"]}
                        for p in got["players"]])
     with _write, con:
         con.executemany(

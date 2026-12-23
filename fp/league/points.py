@@ -64,11 +64,16 @@ def score(position: str, rules: PositionRules, means: Dict[str, float], games: D
     return summarize(pts, float(rules.linear_points(means)) + extra)
 
 
-def _market_share(rules: PositionRules, means: Dict[str, float], sources: Dict[str, str]) -> Optional[float]:
+def _market_share(rules: PositionRules, means: Dict[str, float], sources: Dict[str, str]) -> float:
     w = {k: abs(v * means.get(k, 0.0)) for k, v in rules.weights().items()}
     src = {**sources, "pass_inc": sources.get("pass_att"), "turnovers": sources.get("pass_int")}
     total = sum(w.values())
     return sum(v for k, v in w.items() if src.get(k) == "market") / total if total > 0 else 0.0
+
+
+def has_games(con: sqlite3.Connection, run_id: Optional[int]) -> bool:
+    """Whether the run saved what league points need. Runs from before league scoring did not."""
+    return con.execute("SELECT 1 FROM sim_inputs WHERE run_id=? LIMIT 1", (run_id,)).fetchone() is not None
 
 
 def league_points(con: sqlite3.Connection, run_id: int, rules: LeagueRules) -> Dict[str, dict]:

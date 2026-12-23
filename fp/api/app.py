@@ -382,8 +382,8 @@ def _league(con, league_id: str) -> dict:
 
 def _league_season(con) -> int:
     from fp import pipeline
-    r = con.execute("SELECT season FROM projection_runs ORDER BY run_id DESC LIMIT 1").fetchone()
-    return r[0] if r else pipeline.STATUS.get("season") or pipeline.current_week()[0]
+    r = con.execute("SELECT MAX(season) FROM projection_runs").fetchone()
+    return r[0] if r[0] else pipeline.STATUS.get("season") or pipeline.current_week()[0]
 
 
 @app.get("/api/leagues")
@@ -402,7 +402,7 @@ def leagues(request: Request):
 @app.post("/api/leagues/connect")
 async def connect_league(request: Request):
     """Body {league: link or number, espn_s2, swid} (both empty = the saved sign-in, or none for a public league). The
-    sign-in is saved only once ESPN has accepted it. The body is read by hand: a validation error would echo it."""
+    sign-in is saved only once a private league has accepted it: a public one answers to a mistyped one too. The body is read by hand: a validation error would echo it."""
     _only_here(request)
     from fp.league import espn, store
     try:
@@ -418,8 +418,9 @@ async def connect_league(request: Request):
         given = espn.clean_sign_in(s2, swid)
         con = _con()
         try:
-            store.connect_league(con, number, _league_season(con), given or espn.saved_sign_in())
-            if given:
+            season = _league_season(con)
+            store.connect_league(con, number, season, given or espn.saved_sign_in())
+            if given and not espn.is_public(number, season):
                 espn.save_sign_in(given)
         finally:
             con.close()
@@ -480,8 +481,8 @@ def remove_league(league_id: str, request: Request):
 def league_week(league_id: str, season: int, week: int):
     """Who is on which fantasy team and the lineups, for the week the rosters are for only: {current: false} for any
     other. owners = player_id -> {status mine/taken/waivers, team}; a player not in it is a free agent. unscored = the
-    league's rules we do not project. lineup = null until the Owner's team is known."""
-    from fp.league import store
+    league's rules we do not project. lineup = null until the Owner's team is known, and when the run has no league points (league_points: false)."""
+    from fp.league import points, store
     con = _con()
     try:
         league = _league(con, league_id)
@@ -491,7 +492,7 @@ def league_week(league_id: str, season: int, week: int):
         if out["current"]:
             run_id = db.latest_run_id(con, season, week)
             out.update(owners=store.owners(con, league), unmatched=store.unmatched(con, league),
-                       lineup=store.week_lineups(con, league, run_id))
+                       league_points=points.has_games(con, run_id), lineup=store.week_lineups(con, league, run_id))
         return out
     finally:
         con.close()

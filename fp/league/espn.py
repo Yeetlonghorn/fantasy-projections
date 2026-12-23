@@ -139,6 +139,15 @@ def download(league_id: str, season: int, sign_in: Optional[SignIn] = None) -> d
     return raw
 
 
+def is_public(league_id: str, season: int) -> bool:
+    """ESPN shows this league to anyone, so reading it says nothing about a sign-in."""
+    try:
+        _get(URL.format(season=season, league_id=league_id), {"view": "mSettings"}, None)
+        return True
+    except LeagueError:
+        return False
+
+
 def _keep_raw(league_id: str, season: int, raw: dict) -> None:
     """The latest raw answer, without the league members' names and ids (the Owner's id is half of the sign-in)."""
     league = {k: v for k, v in raw["league"].items() if k != "members"}

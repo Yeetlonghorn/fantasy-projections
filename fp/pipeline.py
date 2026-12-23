@@ -126,7 +126,7 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
             props = Download(rotowire.download_props, season, week)
             lines = Download(rotowire.download_game_lines, season, week)
             from fp.league import store as leagues
-            mine = leagues.league_ids(con)
+            mine = leagues.league_ids(con, season)
             espn_leagues = Download(leagues.download_all, mine, season)
             if not mine:
                 _plan.remove("espn leagues")
