@@ -27,6 +27,8 @@ from fp.model.dst_fit import PARAMS_PATH, pa_pmf, stat_mean
 from fp.model.scoring import DST_WEIGHTS, dst_points_allowed
 from fp.model.simulate import N_SIMS, quantile_grid, summarize
 
+TD_PARTS = ("int_td", "fum_td", "kick_td")   # interception return, fumble return, kick / punt / blocked-kick return
+
 
 @lru_cache(maxsize=1)
 def params() -> dict:
@@ -97,6 +99,20 @@ def project_dst(ctx: dict, n: int = N_SIMS) -> tuple[dict, dict, dict]:
 
 def dst_draws(m: dict, opp_imp: float, team: str, n: int = N_SIMS) -> tuple[np.ndarray, dict]:
     """(simulated DK points, stat sds) of one DST from its stat means and the opponent's implied points."""
+    draws = dst_stat_draws(m, opp_imp, team, n)
+    pts = sum(w * draws[k] for k, w in DST_WEIGHTS.items()) + dst_points_allowed(draws["pts_allowed"])
+    return pts, {k: float(v.std()) for k, v in draws.items() if k not in TD_PARTS}
+
+
+def td_means(m: dict) -> dict:
+    """The def_td mean split into its TD_PARTS."""
+    td = params()["td"]
+    ints, fr = td["per_int"] * m["def_int"], td["per_fr"] * m["fum_rec"]
+    return {"int_td": ints, "fum_td": fr, "kick_td": max(m["def_td"] - ints - fr, 0.0)}
+
+
+def dst_stat_draws(m: dict, opp_imp: float, team: str, n: int = N_SIMS) -> dict[str, np.ndarray]:
+    """Simulated games of one DST: stat -> n values, with def_td also split into TD_PARTS (they add up to it)."""
     p = params()
     rng = np.random.default_rng(zlib.crc32(("DST" + team).encode()))
     pmf = _pmf(round(opp_imp, 2))
@@ -106,10 +122,10 @@ def dst_draws(m: dict, opp_imp: float, team: str, n: int = N_SIMS) -> tuple[np.n
         mult = np.exp(p["bad_day"][k] * (pa - opp_imp))
         draws[k] = rng.poisson(m[k] * mult / mult.mean()).astype(float)
     td = p["td"]
-    draws["def_td"] = (rng.binomial(draws["def_int"].astype(np.int64), td["per_int"])
-                       + rng.binomial(draws["fum_rec"].astype(np.int64), td["per_fr"])
-                       + rng.poisson(td["other"], n)).astype(float)
+    draws["int_td"] = rng.binomial(draws["def_int"].astype(np.int64), td["per_int"]).astype(float)
+    draws["fum_td"] = rng.binomial(draws["fum_rec"].astype(np.int64), td["per_fr"]).astype(float)
+    draws["kick_td"] = rng.poisson(td["other"], n).astype(float)
+    draws["def_td"] = draws["int_td"] + draws["fum_td"] + draws["kick_td"]
     for k in ("safety", "blocked_kick"):
         draws[k] = rng.poisson(m[k], n).astype(float)
-    pts = sum(w * draws[k] for k, w in DST_WEIGHTS.items()) + dst_points_allowed(pa)
-    return pts, {k: float(v.std()) for k, v in draws.items()}
+    return draws
