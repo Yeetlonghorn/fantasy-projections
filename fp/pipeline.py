@@ -19,7 +19,7 @@ from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 from fp.ingest.sites import ONE_REQUEST, Download, in_background
 
-VERSION = 35  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 36  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}
@@ -42,7 +42,7 @@ def status(sport: str) -> dict:
 # Rough share of total refresh time per step, used for the progress percentage.
 _WEIGHTS = {"sleeper players/injuries": 4, "nflverse history": 18, "espn schedule": 2,
             "draftkings salaries": 8, "rotowire props": 8, "rotowire game lines": 4,
-            "id matching": 8, "projections": 48}
+            "id matching": 8, "projections": 48, "espn leagues": 3}
 
 
 def current_week() -> tuple[int, int]:
@@ -125,7 +125,13 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
                 dk, save_dk = Download(draftkings.download_week_slates, season, week), draftkings.save_week_slates
             props = Download(rotowire.download_props, season, week)
             lines = Download(rotowire.download_game_lines, season, week)
-            threads += [in_background(players), in_background(sched), in_background(dk), in_background(props, lines)]
+            from fp.league import store as leagues
+            mine = leagues.league_ids(con)
+            espn_leagues = Download(leagues.download_all, mine, season)
+            if not mine:
+                _plan.remove("espn leagues")
+            threads += [in_background(players), in_background(sched, *([espn_leagues] if mine else [])),
+                        in_background(dk), in_background(props, lines)]
             _step(log, "sleeper players/injuries", lambda: sleeper.load_players(con, players.get()), dl=players)
             if not odds_only:
                 _step(log, "nflverse history", nflverse.fetch_weekly, con, [season - 1, season])
@@ -140,6 +146,9 @@ def run(season: int | None = None, week: int | None = None, *, sport: str = "nfl
                 log(f"       {t}: {r.get('matched')}/{r.get('total')}")
             from fp.model import project
             run_id = _step(log, "projections", project.run_projections, con, season, week)
+            if mine:  # after the projections, so the saved lineups use them
+                _step(log, "espn leagues", lambda: leagues.save_all(con, espn_leagues.get(), espn_leagues.at),
+                      dl=espn_leagues)
         finally:
             for th in threads:
                 th.join()

@@ -2,6 +2,7 @@ const SCORINGS=[["std","Standard"],["half","Half PPR"],["ppr","PPR"],["dk","Draf
 const POS=["ALL","QB","RB","WR","TE","FLEX","DST","K","LB","DB","IDP"];
 const NON_DK=["K","LB","DB","IDP"];  // DraftKings has no kickers / IDP
 const NO_MKT=["K","LB","DB","IDP"];
+const lg=window.fpLeague;  // the Owner's ESPN leagues (league.js)
 const $=id=>document.getElementById(id);
 // NBA team flag text joins its parts with "; ": name each part by its check. "points fit ..." (ADR 0019) and
 // "points scale ..." (older runs) = the team-total check; "<name> fitted to N min (warning above W)" = a player
@@ -31,7 +32,7 @@ function val(r,k){return k.startsWith("s_")?(r.stats[k.slice(2)]??-1):r[k]}
 function render(){
   head();
   const q=st.q.toLowerCase();
-  let rows=st.rows.filter(r=>!q||(r.name+" "+r.team+" "+r.position).toLowerCase().includes(q));
+  let rows=st.rows.filter(r=>lg.shows(r)&&(!q||(r.name+" "+r.team+" "+r.position).toLowerCase().includes(q)));
   rows.sort((a,b)=>{let x=val(a,st.sort),y=val(b,st.sort);
     if(x==null)x=-1e9;if(y==null)y=-1e9;
     return (typeof x==="string"?x.localeCompare(y):x-y)*st.dir});
@@ -43,9 +44,10 @@ function render(){
       return `<td class="mut" title="No prop: usage model fill-in">${t}</td>`}).join("");
     const ms=r.market_share==null?"–":Math.round(r.market_share*100)+"%";
     const dk=st.scoring==="dk"?`<td>${r.salary?"$"+r.salary.toLocaleString():""}</td><td>${r.value?r.value.toFixed(2):""}</td>`:"";
-    return `<tr><td class="l mut">${r.rank} <small>${r.pos_rank||""}</small></td><td class="l"><span class="pos ${r.position==="DEF"?"DST":r.position}">${esc(r.position)}</span> ${esc(r.name)}${inj}</td>
+    const lc=lg.rowClass(r);
+    return `<tr${lc?` class="${lc}"`:""}><td class="l mut">${r.rank} <small>${r.pos_rank||""}</small></td><td class="l"><span class="pos ${r.position==="DEF"?"DST":r.position}">${esc(r.position)}</span> ${esc(r.name)}${inj}${lg.tag(r,st.scoring)}</td>
     <td class="l">${esc(r.team)}</td><td class="l mut">${esc(r.opp)}</td><td class="proj pl">${f1(r.proj)}${r.frozen_run_id!=null?'<span class="lock" title="Frozen at kickoff">🔒</span>':""}</td><td class="mut">${f1(r.p10)}</td><td class="mut">${f1(r.p90)}</td>${stats}${dk}${NO_MKT.includes(st.pos)?"":`<td>${ms}</td>`}</tr>`}).join("");
-  $("msg").textContent=st.rows.length?(rows.length?"":"No matches."):"No projections for this week yet.";
+  $("msg").textContent=st.rows.length?(rows.length?"":"No matches."):st.scoring==="league"&&st.run?"No league points for this week: its projections were made before league scoring was added. Refresh data adds them for games that have not started.":"No projections for this week yet.";
   $("info").textContent=st.run?`run #${st.run} · ${rows.length} players`:"";
 }
 const GKEY="fp.gamesWindow";
@@ -69,16 +71,22 @@ function setFrom(){
 async function load(){
   if(!st.week)return;
   $("msg").textContent="Loading…";
+  const n=st.asked=(st.asked||0)+1;
   const [s,w]=st.week.split("-");
-  const r=await fetch(`/api/projections?season=${s}&week=${w}&scoring=${st.scoring}&position=${st.pos}${st.from?`&from_kickoff=${encodeURIComponent(st.from)}`:""}`);
+  const [r]=await Promise.all([fetch(`/api/projections?season=${s}&week=${w}&scoring=${st.scoring}${st.scoring==="league"?`&league_id=${lg.league.league_id}`:""}&position=${st.pos}${st.from?`&from_kickoff=${encodeURIComponent(st.from)}`:""}`),lg.loadWeek(s,w)]);
+  if(n!==st.asked)return;  // a newer choice is already loading
   if(!r.ok){$("msg").textContent=(r.status===404||r.status===400)?"This position needs the latest server. Close the start.bat window and run start.bat again.":"Error "+r.status;return}
-  const j=await r.json();st.rows=j.rows;st.run=j.run_id;render();
+  const j=await r.json();st.rows=j.rows;st.run=j.run_id;render();lg.draw(st.scoring);
 }
+// the league tab offers only the positions the league starts
+const inLeague=p=>({ALL:["QB","RB","WR","TE","DST"],FLEX:["RB","WR","TE"],IDP:["LB","DB"]}[p]||[p]).some(x=>lg.league.positions.includes(x));
 function ui(){
-  $("tabs").innerHTML=SCORINGS.map(([k,l])=>`<button data-k="${k}" class="${k===st.scoring?"on":""}">${l}</button>`).join("");
-  const pos=POS.filter(p=>!(st.scoring==="dk"&&NON_DK.includes(p)));
+  if(st.scoring==="league"&&!lg.league)st.scoring="ppr";
+  $("tabs").innerHTML=(lg.league?[["league","My league"],...SCORINGS]:SCORINGS).map(([k,l])=>`<button data-k="${k}" class="${k===st.scoring?"on":""}">${l}</button>`).join("");
+  const pos=POS.filter(p=>!(st.scoring==="dk"&&NON_DK.includes(p))&&(st.scoring!=="league"||inLeague(p)));
+  if(!pos.includes(st.pos))st.pos="ALL";
   $("pills").innerHTML=pos.map(p=>`<button data-k="${p}" class="${p===st.pos?"on":""}">${p}</button>`).join("");
-  $("tabs").querySelectorAll("button").forEach(b=>b.onclick=()=>{st.scoring=b.dataset.k;if(st.scoring==="dk"&&NON_DK.includes(st.pos))st.pos="ALL";if(st.scoring!=="dk"&&["salary","value"].includes(st.sort))st.sort="rank",st.dir=1;ui();load()});
+  $("tabs").querySelectorAll("button").forEach(b=>b.onclick=()=>{st.scoring=b.dataset.k;lg.useTab(st.scoring);if(st.scoring==="dk"&&NON_DK.includes(st.pos))st.pos="ALL";if(st.scoring!=="dk"&&["salary","value"].includes(st.sort))st.sort="rank",st.dir=1;ui();load()});
   $("pills").querySelectorAll("button").forEach(b=>b.onclick=()=>{st.pos=b.dataset.k;ui();load()});
 }
 async function initNba(){
@@ -256,6 +264,8 @@ async function init(){
   $("week").onchange=async()=>{st.week=$("week").value;await loadGames();load()};
   $("games").onchange=()=>{setFrom();load()};
   $("q").oninput=e=>{st.q=e.target.value;render()};
+  await lg.init({changed:()=>{ui();load()},redraw:render,connected:()=>{st.scoring="league";ui();load()},isLatest:()=>$("week").selectedIndex===0});
+  st.scoring=lg.startTab(SCORINGS.map(x=>x[0]))||st.scoring;
   ui();head();if(st.week){await loadGames();load()}else $("msg").textContent="No projection runs yet.";
 }
 init();

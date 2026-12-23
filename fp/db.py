@@ -201,6 +201,61 @@ CREATE TABLE IF NOT EXISTS fp_projections (
     PRIMARY KEY (run_id, player_id, scoring)
 );
 
+-- What a player's simulated games need besides his stat means, so any league's scoring rules can be applied to the same
+-- games later (fp.league.points). JSON: QB/RB/WR/TE {ranges}, K {rates}, DST {opp_implied}. Copied for frozen games.
+CREATE TABLE IF NOT EXISTS sim_inputs (
+    run_id INTEGER NOT NULL, player_id TEXT NOT NULL, inputs TEXT NOT NULL,
+    PRIMARY KEY (run_id, player_id)
+);
+
+-- The Owner's ESPN leagues as last read (fp.league). A failed sync only sets last_error and tried_at. The ESPN sign-in
+-- is never stored here: this database is copied to other computers (/api/snapshot).
+CREATE TABLE IF NOT EXISTS leagues (
+    league_id        TEXT PRIMARY KEY,      -- ESPN's league number
+    season           INTEGER NOT NULL,
+    week             INTEGER NOT NULL,      -- the week the rosters are for (ESPN's scoring period)
+    name             TEXT NOT NULL,
+    my_team_id       INTEGER,               -- the Owner's fantasy team; NULL = not known yet
+    slots            TEXT NOT NULL,         -- JSON {ESPN lineup slot id: count}
+    scoring          TEXT NOT NULL,         -- JSON: ESPN's scoringItems
+    synced_at        TEXT NOT NULL,
+    tried_at         TEXT NOT NULL,
+    last_error       TEXT                   -- of the latest try; NULL = it worked
+);
+CREATE TABLE IF NOT EXISTS league_teams (
+    league_id        TEXT NOT NULL,
+    team_id          INTEGER NOT NULL,
+    name             TEXT NOT NULL,
+    PRIMARY KEY (league_id, team_id)
+);
+-- Every player on a fantasy team (team_id set) and every player on waivers (team_id NULL). Anyone else is a free agent.
+CREATE TABLE IF NOT EXISTS league_players (
+    league_id        TEXT NOT NULL,
+    espn_id          INTEGER NOT NULL,
+    team_id          INTEGER,
+    player_id        TEXT,                  -- NULL if unmatched
+    name             TEXT NOT NULL,
+    position         TEXT,                  -- ESPN's: QB RB WR TE K DST LB DB DL P HC
+    nfl_team         TEXT,
+    slot             INTEGER,               -- ESPN lineup slot id he is in (20 bench, 21 IR)
+    eligible         TEXT NOT NULL,         -- JSON list of slot ids he may fill
+    locked           INTEGER NOT NULL,      -- 1 = ESPN had locked him in his slot
+    PRIMARY KEY (league_id, espn_id)
+);
+-- Both lineups as they stood at the last good sync before each kickoff of the week, to be scored later.
+CREATE TABLE IF NOT EXISTS league_lineups (
+    league_id        TEXT NOT NULL,
+    season           INTEGER NOT NULL,
+    week             INTEGER NOT NULL,
+    kickoff_utc      TEXT NOT NULL,
+    saved_at         TEXT NOT NULL,
+    run_id           INTEGER NOT NULL,      -- projection run the points came from
+    current_points   REAL NOT NULL,         -- projected, the lineup set on ESPN
+    optimal_points   REAL NOT NULL,
+    players          TEXT NOT NULL,         -- JSON: the roster with each player's ESPN slot, optimal slot and points
+    PRIMARY KEY (league_id, season, week, kickoff_utc)
+);
+
 -- DraftKings contest history, both sports (fp.contests; Owner uploads, ADR 0026). Lives here, not in nba.db,
 -- so one file holds the Owner's whole profit/loss. Money in dollars. contest_key / entry_key = DK's ids.
 -- Owner settings for these pages: key -> text (e.g. dk_username).

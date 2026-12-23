@@ -259,11 +259,15 @@ def projections(
     run_id: Optional[int] = None,
     draft_group_id: Optional[int] = None,
     from_kickoff: Optional[str] = None,
+    league_id: Optional[str] = None,
 ):
+    """scoring=league needs league_id: the same players under that ESPN league's rules (fp.league.points)."""
     scoring = scoring.lower()
     position = position.upper()
-    if scoring not in SCORINGS:
-        raise HTTPException(400, f"scoring must be one of {SCORINGS}")
+    if scoring not in SCORINGS + ("league",):
+        raise HTTPException(400, f"scoring must be one of {SCORINGS}, or league")
+    if (scoring == "league") != (league_id is not None):
+        raise HTTPException(400, "scoring=league and league_id go together")
     if position != "ALL" and position not in POSITIONS:
         raise HTTPException(400, "bad position")
     con = _con()
@@ -272,14 +276,22 @@ def projections(
             run_id = db.latest_run_id(con, season, week)
         if run_id is None:
             return {"run_id": None, "draft_group_id": None, "rows": []}
+        league_pts = None
+        if league_id is not None:
+            from fp.league import points, store
+            league_pts = points.league_points(con, run_id, store.league_rules(_league(con, league_id)))
 
         sql = "SELECT * FROM fp_projections WHERE run_id=? AND scoring=?"
-        args: list = [run_id, scoring]
+        args: list = [run_id, "ppr" if league_pts is not None else scoring]
         ps = ALL_POSITIONS if position == "ALL" else POSITIONS[position]
         sql += f" AND position IN ({','.join('?' * len(ps))})"
         args += ps
         sql += " ORDER BY mean DESC, name"
         base = con.execute(sql, args).fetchall()
+        if league_pts is not None:
+            base = [{**dict(r), **league_pts[r["player_id"]], "position": r["position"]}
+                    for r in base if r["player_id"] in league_pts]
+            base.sort(key=lambda r: (-r["mean"], r["name"]))
         if from_kickoff:
             cutoff = _parse_utc(from_kickoff)
             if cutoff is None:
@@ -335,6 +347,152 @@ def projections(
                 "value": round(r["mean"] / (salary / 1000), 3) if salary else None,
             })
         return {"run_id": run_id, "draft_group_id": draft_group_id, "rows": rows}
+    finally:
+        con.close()
+
+
+# --------------------------------------------------------------------------- the Owner's ESPN leagues (NFL)
+def _on_this_computer(request: Request) -> bool:
+    """A browser on the computer that runs the site, at http://localhost. Anything that came through a proxy (Tailscale),
+    from another device, or from another web page is not. The ESPN sign-in is only ever accepted from here."""
+    from urllib.parse import urlsplit
+    local = ("localhost", "127.0.0.1", "::1")
+    if not request.client or request.client.host not in ("127.0.0.1", "::1"):
+        return False
+    if any(h == "forwarded" or h.startswith(("x-forwarded-", "tailscale-")) for h in request.headers.keys()):
+        return False
+    if urlsplit("//" + request.headers.get("host", "")).hostname not in local:
+        return False
+    origin = request.headers.get("origin")
+    return origin is None or urlsplit(origin).netloc == request.headers["host"]
+
+
+def _only_here(request: Request) -> None:
+    if not _on_this_computer(request):
+        raise HTTPException(403, "Do this in a browser on the PC that runs the site, at http://localhost")
+
+
+def _league(con, league_id: str) -> dict:
+    from fp.league import store
+    league = store.get(con, league_id)
+    if league is None:
+        raise HTTPException(404, "no such league here")
+    return league
+
+
+def _league_season(con) -> int:
+    from fp import pipeline
+    r = con.execute("SELECT season FROM projection_runs ORDER BY run_id DESC LIMIT 1").fetchone()
+    return r[0] if r else pipeline.STATUS.get("season") or pipeline.current_week()[0]
+
+
+@app.get("/api/leagues")
+def leagues(request: Request):
+    """{leagues: [{league_id, name, season, week (of the rosters), my_team_id, teams, positions, synced_at, last_error}],
+    can_connect: this browser may connect a league (it runs on the PC itself)}."""
+    from fp.league import store
+    con = _con()
+    try:
+        return {"leagues": [store.summary(con, store.get(con, i)) for i in store.league_ids(con)],
+                "can_connect": _on_this_computer(request)}
+    finally:
+        con.close()
+
+
+@app.post("/api/leagues/connect")
+async def connect_league(request: Request):
+    """Body {league: link or number, espn_s2, swid} (both empty = the saved sign-in, or none for a public league). The
+    sign-in is saved only once ESPN has accepted it. The body is read by hand: a validation error would echo it."""
+    _only_here(request)
+    from fp.league import espn, store
+    try:
+        body = await request.json()
+        text, s2, swid = (body.get(k) or "" for k in ("league", "espn_s2", "swid"))
+        if not all(isinstance(v, str) for v in (text, s2, swid)):
+            raise ValueError
+    except (ValueError, AttributeError):
+        raise HTTPException(400, "send the league link and the sign-in as text") from None
+
+    def work() -> str:
+        number = espn.league_number(text)
+        given = espn.clean_sign_in(s2, swid)
+        con = _con()
+        try:
+            store.connect_league(con, number, _league_season(con), given or espn.saved_sign_in())
+            if given:
+                espn.save_sign_in(given)
+        finally:
+            con.close()
+        return number
+    try:
+        return {"league_id": await run_in_threadpool(work)}
+    except espn.LeagueError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@app.post("/api/leagues/{league_id}/sync")
+def sync_league(league_id: str):
+    """Read the league from ESPN again. A failed try is not an error here: last_error says why, the rosters stay."""
+    from fp.league import store
+    con = _con()
+    try:
+        _league(con, league_id)
+        store.sync(con, league_id, _league_season(con))
+        return store.summary(con, _league(con, league_id))
+    finally:
+        con.close()
+
+
+class LeagueTeam(BaseModel):
+    team_id: int
+
+
+@app.put("/api/leagues/{league_id}/team")
+def set_league_team(league_id: str, body: LeagueTeam, request: Request):
+    """Which fantasy team is the Owner's, for a league read without a sign-in."""
+    _only_here(request)
+    from fp.league import espn, store
+    con = _con()
+    try:
+        _league(con, league_id)
+        store.set_my_team(con, league_id, body.team_id)
+        return {"ok": True}
+    except espn.LeagueError as e:
+        raise HTTPException(400, str(e)) from None
+    finally:
+        con.close()
+
+
+@app.delete("/api/leagues/{league_id}")
+def remove_league(league_id: str, request: Request):
+    _only_here(request)
+    from fp.league import store
+    con = _con()
+    try:
+        _league(con, league_id)
+        store.remove(con, league_id)
+        return {"ok": True}
+    finally:
+        con.close()
+
+
+@app.get("/api/leagues/{league_id}/week")
+def league_week(league_id: str, season: int, week: int):
+    """Who is on which fantasy team and the lineups, for the week the rosters are for only: {current: false} for any
+    other. owners = player_id -> {status mine/taken/waivers, team}; a player not in it is a free agent. unscored = the
+    league's rules we do not project. lineup = null until the Owner's team is known."""
+    from fp.league import store
+    con = _con()
+    try:
+        league = _league(con, league_id)
+        rules = store.league_rules(league)
+        out = {"current": (season, week) == (league["season"], league["week"]), "unscored": rules.unscored,
+               "yards_allowed": rules.yards_allowed}
+        if out["current"]:
+            run_id = db.latest_run_id(con, season, week)
+            out.update(owners=store.owners(con, league), unmatched=store.unmatched(con, league),
+                       lineup=store.week_lineups(con, league, run_id))
+        return out
     finally:
         con.close()
 
