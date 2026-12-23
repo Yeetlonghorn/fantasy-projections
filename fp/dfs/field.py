@@ -1,5 +1,5 @@
-"""Field simulation (GLOSSARY): many double-up lineups built the way the field builds them; the share of lineups
-holding a player is his projected ownership (ADR 0011, 0030). Pure functions, no database.
+"""Field simulation (GLOSSARY): many lineups built the way the field builds them; the share of lineups
+holding a player is his projected ownership (ADR 0011, 0030; settings per contest type: ADR 0033). Pure functions, no database.
 
 Every simulated lineup is one entrant: he believes our projection where betting markets back it and less of it where
 they don't, adds his own noise, and builds the best legal lineup he can. His noise is drawn from (slate, entrant number), so a

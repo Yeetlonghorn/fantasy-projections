@@ -126,6 +126,7 @@ def test_a_saved_field_from_the_same_run_is_used(con):  # noqa: F811
     add_quantiles(con, rid, P)
     before = LOCK - timedelta(hours=1)
     own_id = ownership.update_slate(con, "nba", 77, now=before, n=40)
+    ownership.update_slate(con, "nba", 77, now=before, n=40, contest="gpp_150")   # newer, but not a double-up field
     field = ownership.latest(con, 77)["lineups"]
     res = cash.cash_percent(con, "nba", 77, rid, [field[0]], DU, now=before, save=False)
     share = {d: sum(d in lu for lu in field) / len(field) for d in field[0]}

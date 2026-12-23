@@ -282,10 +282,10 @@ CREATE TABLE IF NOT EXISTS locked_lineups (
 );
 """
 
-# Projected double-up ownership (ADR 0030), the same two tables in both databases; written by fp.dfs.ownership.
+# Projected ownership per contest type (ADR 0030, 0033; types: fp.dfs.settings.CONTESTS), the same two tables in both databases; written by fp.dfs.ownership.
 # ownership_runs: every update of a slate, kept, so the numbers at lock and before each player's own game can be
 # scored. created_at = when its projections were read. own / base = JSON {dk_player_id: percent}: the simulation and
-# the simple baseline. ownership_lineups: the newest simulated lineups per slate, which late swap continues from.
+# the simple baseline. ownership_lineups: the newest simulated lineups per slate and type, which late swap continues from.
 OWNERSHIP_SCHEMA = """
 CREATE TABLE IF NOT EXISTS ownership_runs (
     own_id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -296,15 +296,44 @@ CREATE TABLE IF NOT EXISTS ownership_runs (
     n_lineups        INTEGER NOT NULL,
     settings         TEXT NOT NULL,         -- JSON: field settings and baseline steepness used
     own              TEXT NOT NULL,
-    base             TEXT NOT NULL
+    base             TEXT NOT NULL,
+    contest          TEXT NOT NULL DEFAULT 'double_up'
 );
 CREATE INDEX IF NOT EXISTS ix_ownership_runs ON ownership_runs(draft_group_id, own_id);
 CREATE TABLE IF NOT EXISTS ownership_lineups (
-    draft_group_id   INTEGER PRIMARY KEY,
+    draft_group_id   INTEGER NOT NULL,
     own_id           INTEGER NOT NULL,
-    lineups          TEXT NOT NULL          -- JSON: lists of dk_player_id in lineup-slot order
+    lineups          TEXT NOT NULL,         -- JSON: lists of dk_player_id in lineup-slot order
+    contest          TEXT NOT NULL DEFAULT 'double_up',
+    PRIMARY KEY (draft_group_id, contest)
 );
 """
+
+
+def migrate_ownership_lineups(con: sqlite3.Connection) -> None:
+    """Databases from before contest types (ADR 0033) hold one row per slate, all double-ups. The key gains the contest
+    type, which SQLite only allows by rebuilding the table. All or nothing, and safe when two processes try at once."""
+    def old() -> bool:
+        have = {r[1] for r in con.execute("PRAGMA table_info(ownership_lineups)")}
+        return bool(have) and "contest" not in have
+
+    if not old():
+        return
+    con.commit()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        if old():
+            con.execute("ALTER TABLE ownership_lineups RENAME TO ownership_lineups_old")
+            con.execute("CREATE TABLE ownership_lineups (draft_group_id INTEGER NOT NULL, own_id INTEGER NOT NULL,"
+                        " lineups TEXT NOT NULL, contest TEXT NOT NULL DEFAULT 'double_up',"
+                        " PRIMARY KEY (draft_group_id, contest))")
+            con.execute("INSERT INTO ownership_lineups (draft_group_id, own_id, lineups)"
+                        " SELECT draft_group_id, own_id, lineups FROM ownership_lineups_old")
+            con.execute("DROP TABLE ownership_lineups_old")
+        con.commit()
+    except BaseException:
+        con.rollback()
+        raise
 
 
 # Cash % (ADR 0029), the same two tables in both databases. dk_quantiles: every player's simulated DK points "if he
@@ -344,7 +373,7 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
     return con
 
 
-# Columns added after v1. connect() adds any that an older database is missing.
+# Columns added after v1. connect() adds any that an older database is missing. REAL unless a type is given.
 _ADDED_COLUMNS = {
     "player_week_stats": [
         "fg_att", "fg_made", "fg_made_0_39", "fg_made_40_49", "fg_made_50p", "fg_missed",
@@ -354,6 +383,7 @@ _ADDED_COLUMNS = {
     "team_week_stats": ["fg_att", "fg_made", "xp_att", "xp_made", "def_tackles"],
     "fp_projections": ["frozen_run_id"],
     "injuries": ["news_updated"],
+    "ownership_runs": ["contest TEXT NOT NULL DEFAULT 'double_up'"],
 }
 
 
@@ -361,9 +391,10 @@ def _migrate(con: sqlite3.Connection) -> None:
     for table, cols in _ADDED_COLUMNS.items():
         have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
         for c in cols:
-            if c not in have:
-                con.execute(f"ALTER TABLE {table} ADD COLUMN {c} REAL")
+            if c.split()[0] not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {c if ' ' in c else c + ' REAL'}")
     con.commit()
+    migrate_ownership_lineups(con)
 
 
 def latest_run_id(con: sqlite3.Connection, season: int, week: int) -> int | None:

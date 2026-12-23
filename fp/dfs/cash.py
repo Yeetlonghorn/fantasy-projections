@@ -22,6 +22,7 @@ import numpy as np
 
 from fp import injuries
 from fp.dfs import field, ownership
+from fp.dfs.settings import DOUBLE_UP
 from fp.model import together
 from fp.model.simulate import QUANTILES, unpack_quantiles
 
@@ -136,12 +137,12 @@ _FIELD_CACHE: Dict[tuple, List[List[int]]] = {}
 
 
 def field_for(con, sport: str, gid: int, run_id: int, sl: dict, out_ids=frozenset()) -> tuple:
-    """(field lineups, where they came from): the newest saved ownership update (fp.dfs.ownership, run in the
+    """(field lineups, where they came from): the newest saved double-up ownership update (fp.dfs.ownership, run in the
     background after each refresh) when it was built from this run, or from an earlier one none of whose players is
     now OUT (the field would have swapped him); otherwise the same field simulation run now and kept in memory. That
     can take minutes on a small slate."""
     r = con.execute("SELECT o.own_id, o.run_id, l.lineups FROM ownership_lineups l JOIN ownership_runs o"
-                    " ON o.own_id = l.own_id WHERE l.draft_group_id = ?", (gid,)).fetchone()
+                    " ON o.own_id = l.own_id WHERE l.draft_group_id = ? AND l.contest = ?", (gid, DOUBLE_UP)).fetchone()
     if r:
         saved = json.loads(r["lineups"])
         if r["run_id"] == run_id or not any(d in out_ids for lu in saved for d in lu):

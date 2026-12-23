@@ -12,7 +12,7 @@ from typing import Dict, List, Optional, Set, Tuple
 from fp import db, nba_db
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-TIMEOUT_S = 15 * 60
+TIMEOUT_S = 30 * 60   # about 15 s per slate and contest type
 _lock = threading.Lock()
 _jobs: Dict[str, List[Optional[int]]] = {}   # sport -> the running job, then the waiting ones; None = every slate due
 _failed: Set[Tuple[str, int]] = set()        # slates asked for whose last job failed
