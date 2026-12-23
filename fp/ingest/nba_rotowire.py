@@ -3,7 +3,8 @@
 Props page embeds one `data: [...]` JSON array per market table plus an all-market overview table; every row
 carries all books (`{book}_{mkt}` line, `{book}_{mkt}Over/Under` prices). Game lines come from the
 games-by-market JSON (2 rows per game, one per team). Both endpoints return the current slate (no params).
-Raw responses are saved gzip-compressed under data/raw/rotowire_nba/, overwritten per game day.
+Raw responses are saved gzip-compressed under data/raw/rotowire_nba/, overwritten per game day; every response is also
+kept there under history/ (fp.ingest.price_history).
 Keep rule (nba-plan): a game that has tipped never loses rows; only untipped games are replaced, except that a
 player whose props vanish from a game still on the page keeps his rows with props.pulled_at set (#7).
 
@@ -22,6 +23,7 @@ from typing import Dict, List, Optional, Set
 import requests
 
 from fp import nba_db
+from fp.ingest import price_history
 from fp.ingest.sites import ONE_REQUEST
 from fp.names import search_name
 from fp.nba_teams import norm_team
@@ -398,7 +400,9 @@ def download(asked: str) -> tuple:
     games_text = _get(GAMES_URL)
     rows = json.loads(games_text)
     day = _game_day(rows, asked)  # slate date: names the raw files only
+    price_history.keep(RAW, day, "games", games_text)
     props_html = _get(PROPS_URL)
+    price_history.keep(RAW, day, "props", props_html)
     _save_raw("games_%s.json.gz" % day, games_text)
     _save_raw("props_%s.html.gz" % day, props_html)
     return props_html, rows, day

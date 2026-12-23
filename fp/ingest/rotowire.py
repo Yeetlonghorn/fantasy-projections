@@ -4,6 +4,8 @@ Props page embeds one `data: [...]` JSON array per market; every row carries ALL
 (`{book}_{mkt}` = line, `{book}_{mkt}Over/Under` = prices; anytd: `{book}_anytd` is the yes price).
 The `book=` URL param does not change the data, so one fetch gets every book.
 Game lines come from /betting/nfl/tables/nfl-games-by-market.php?week=N (2 rows per game, one per team).
+Raw responses are saved under data/raw/rotowire/, overwritten per week; every response is also kept there under
+history/ (fp.ingest.price_history).
 
 CLI: python -m fp.ingest.rotowire --season 2026 --week 13
 """
@@ -18,6 +20,7 @@ from typing import Optional
 import requests
 
 from fp.db import connect
+from fp.ingest import price_history
 from fp.ingest.sites import ONE_REQUEST
 from fp.teams import norm_team
 
@@ -45,6 +48,11 @@ _DEC = json.JSONDecoder()
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def period(season: int, week: int) -> str:
+    """The week's folder in the price history."""
+    return f"{season}_{week:02d}"
 
 
 def _get(url: str, name: str, **params) -> str:
@@ -252,6 +260,7 @@ def store_game_lines(con, rows: list, totals: list, season: int, week: int,
 
 def download_props(season: int, week: int) -> list:
     html = _get(PROPS_URL, f"pp_w{week}.html")
+    price_history.keep(RAW, period(season, week), "props", html)
     return parse_props(html, season, week, _now())
 
 
@@ -264,12 +273,17 @@ def fetch_props(con, season: int, week: int, now: Optional[datetime] = None) -> 
     return save_props(con, download_props(season, week), season, week, now)
 
 
+def parse_games_page(data: list[dict], season: int, week: int, fetched_at: str) -> tuple:
+    """(game_lines rows, team_totals rows); no totals are read from a page without game lines."""
+    rows = parse_game_lines(data, season, week, fetched_at)
+    return rows, parse_team_totals(data, season, week, fetched_at) if rows else []
+
+
 def download_game_lines(season: int, week: int) -> tuple:
     """(game_lines rows, team_totals rows)"""
-    _get(GAMES_URL, f"games_w{week}.json", week=week)
-    data = json.loads((RAW / f"games_w{week}.json").read_text())
-    rows = parse_game_lines(data, season, week, _now())
-    return rows, parse_team_totals(data, season, week, rows[0][2]) if rows else []
+    text = _get(GAMES_URL, f"games_w{week}.json", week=week)
+    price_history.keep(RAW, period(season, week), "games", text)
+    return parse_games_page(json.loads(text), season, week, _now())
 
 
 def save_game_lines(con, got: tuple, season: int, week: int, now: Optional[datetime] = None) -> int:
