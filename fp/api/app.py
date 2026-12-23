@@ -1102,6 +1102,8 @@ def _refresh(odds_only: bool = True, sport: str = "nfl", short: bool = False):
             con.close()
     if pipeline.run(season, week, odds_only=odds_only):
         ownership_job.start("nfl")
+        if not odds_only:       # only a full refresh brings new player stats
+            scorecard_job.start("nfl")
 
 
 def _sport(sport: str) -> str:
@@ -1307,7 +1309,8 @@ def _auto_refresh():
 
     def loop(sport):
         ownership_job.start(sport)  # run_week.py refreshed just before serving
-        scorecard_job.start("nba" if sport == "nba" else "contests")
+        for kind in ("nba",) if sport == "nba" else ("nfl", "contests"):
+            scorecard_job.start(kind)
         while True:
             time.sleep(30)
             try:

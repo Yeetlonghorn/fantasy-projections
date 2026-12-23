@@ -6,7 +6,7 @@ range comes from drawing the slates again with repeats: players on one night sha
 The levels in GOALS were set by the Owner on the date they carry (LEVELS_SET). Change one only with the Owner's
 approval, and give it a new date.
 
-python -m fp.scorecard nba           score every finished game day that is not scored yet
+python -m fp.scorecard nba|nfl       score every finished game day (NFL: week) that is not scored yet
 python -m fp.scorecard contests      the same for the uploaded contests, both sports (fp.dfs.contest_score)
 """
 from __future__ import annotations
@@ -34,7 +34,7 @@ class Goal(NamedTuple):
     area: str
     label: str
     # 'max' (at most) | 'min' (at least) | 'within' (plus or minus) | 'band' (low, high) | 'beat' (above 0, no levels) |
-    # 'count' (how many of the last 10 slates are above 0; no range)
+    # 'info' (only shown) | 'count' (how many of the last 10 slates are above 0; no range)
     kind: str
     levels: tuple = ()      # Solid, Pro, Met
     unit: str = "%"
@@ -51,7 +51,7 @@ class Goal(NamedTuple):
 
 _CONTESTS = (("own", "Ownership"), ("cash", "Cash %"))
 AREAS = {"nba": (("minutes", "Player minutes"), ("rates", "Player rates"), ("ranges", "Score ranges and simulator")) + _CONTESTS,
-         "nfl": (("ranges", "Score ranges and simulator"),) + _CONTESTS}
+         "nfl": (("volume", "Player volume"), ("rates", "Player rates"), ("ranges", "Score ranges and simulator"),) + _CONTESTS}
 
 _RATE = (2.0, 1.0, 0.5)
 _INSIDE = ((75, 85), (77, 83), (78, 82))
@@ -61,7 +61,8 @@ _TAIL2 = ((1, 4), (1.25, 3), (1.5, 2.5))
 _TOTAL = ((72, 88), (75, 85), (78, 82))
 _WORST = ((73, 87), (75, 85), (77, 83))
 
-SOURCES = (("props", "Players with props"), ("fill", "Players without props"))
+SOURCES = {"nba": (("props", "Players with props"), ("fill", "Players without props")),
+           "nfl": (("props", "Players mostly from props"), ("fill", "Players mostly from our own numbers"))}
 # name, label, from, to (places in the spread, 0 to 1), what it should be, levels
 SPREAD = (("inside", "Inside Floor to Ceiling", 0.1, 0.9, 80, _INSIDE), ("under", "Under Floor", 0.0, 0.1, 10, _TAIL10),
           ("over", "Over Ceiling", 0.9, 1.0, 10, _TAIL10), ("median", "Under Median", 0.0, 0.5, 50, _HALF),
@@ -69,8 +70,19 @@ SPREAD = (("inside", "Inside Floor to Ceiling", 0.1, 0.9, 80, _INSIDE), ("under"
           ("low2", "Very bad games, lowest 2%", 0.0, 0.02, 2, _TAIL2),
           ("high2", "Very good games, highest 2%", 0.98, 1.0, 2, _TAIL2))
 RATES = (("pts", "Points"), ("reb", "Rebounds"), ("ast", "Assists"), ("fg3m", "Threes"), ("stl", "Steals"), ("blk", "Blocks"))
+NFL_VOLUMES = (("pass_att", "Pass attempts"), ("rush_att", "Carries (from the rushing yards price)"),
+               ("targets", "Targets (from the catches price)"))
+NFL_RATES = (("pass_cmp", "Completions per attempt"), ("pass_yds", "Passing yards per attempt"),
+             ("rec_yds", "Receiving yards per target"), ("pass_tds", "Passing touchdowns per attempt"),
+             ("rec_tds", "Receiving touchdowns per target"))
 OFF_STATS = ("pts", "reb", "ast", "fg3m")
-PART_NAMES = dict(RATES, tov="Turnovers", minutes="Minutes")
+PART_NAMES = dict(RATES, tov="Turnovers", minutes="Minutes", pass_att="Pass attempts", pass_cmp="Completions",
+                  pass_yds="Passing yards", pass_tds="Passing touchdowns", pass_int="Interceptions", rush_att="Carries",
+                  rush_yds="Rushing yards", targets="Targets", rec="Catches", rec_yds="Receiving yards",
+                  rec_tds="Receiving touchdowns")
+N_TOTALS = 4000         # simulated games behind the totals
+SIMPLE_GAMES = 10       # the simple guesses: his last games this season
+SIMPLE_MIN = 5          # games a simple spread needs
 
 
 def _contest_goals() -> List[Goal]:
@@ -103,13 +115,28 @@ def _nba_goals() -> List[Goal]:
                  (2.0, 1.0, 0.0) if s in ("stl", "blk") else _RATE) for s, name in RATES]
     out.append(Goal("off_gap", "rates", "Props off, distance from the closing numbers (worst stat)", "max", (8.0, 5.0, 2.5),
                     parts=True))
-    for src, title in SOURCES:
+    return out + _range_goals("nba")
+
+
+def _nfl_goals() -> List[Goal]:
+    out = [Goal("points.miss", "volume", "DraftKings points, players mostly from props, average miss", "info", unit="points",
+                simple="points.dk_avg", simple_label="DraftKings' own average")]
+    out += [Goal("vol." + s, "volume", name + ", props off, extra miss compared with the market", "max", _RATE)
+            for s, name in NFL_VOLUMES]
+    out += [Goal("rate." + s, "rates", name + ", extra miss compared with the market", "max", _RATE) for s, name in NFL_RATES]
+    return out + _range_goals("nfl")
+
+
+def _range_goals(sport: str) -> List[Goal]:
+    parts = "minutes and of each stat" if sport == "nba" else "each stat"
+    out = []
+    for src, title in SOURCES[sport]:
         out += [Goal("spread.%s.%s" % (src, k), "ranges", label, "band", levels, target=target, section=title)
                 for k, label, _lo, _hi, target, levels in SPREAD]
         out += [
             Goal("groups." + src, "ranges", "Floor to Ceiling, worst position or projection size (300+ games)", "band",
                  _WORST, target=80, section=title, parts=True, part_min=300),
-            Goal("stats." + src, "ranges", "Middle 80% of minutes and of each stat (worst one)", "band", _INSIDE, target=80,
+            Goal("stats." + src, "ranges", "Middle 80%% of %s (worst one)" % parts, "band", _INSIDE, target=80,
                  section=title, parts=True),
             Goal("score." + src, "ranges", "Whole spread, better than one made from his last 10 games", "beat",
                  section=title)]
@@ -120,7 +147,7 @@ def _nba_goals() -> List[Goal]:
              section="Simulator")]
 
 
-GOALS = {"nba": _nba_goals() + _contest_goals(), "nfl": _contest_goals()}
+GOALS = {"nba": _nba_goals() + _contest_goals(), "nfl": _nfl_goals() + _contest_goals()}
 
 
 # --------------------------------------------------------------------------- where a result lands in its spread
@@ -279,7 +306,9 @@ def _measure(goal: Goal, rows: Dict[str, Dict[str, Row]], order: List[str], tuni
            "range_text": e["range"] and "%s to %s" % tuple(_num(goal, x, sign) for x in e["range"]),
            "target": "%g%%" % goal.target if goal.kind == "band" else None, "set_on": goal.set_on,
            "last": None, "simple": None, "tuning": _tuning(goal, rows, list(tuning)), "min_slates": goal.min_slates}
-    if goal.kind == "beat":
+    if goal.kind == "info":
+        out.update(level=None, info=True)
+    elif goal.kind == "beat":
         out.update(level=None, beats=None if e["range"] is None or e["slates"] < MIN_SLATES else e["range"][0] > 0)
     else:
         level = level_of(goal, e["value"], e["range"], e["slates"])
@@ -306,9 +335,9 @@ def _area_level(measures: List[dict]) -> str:
     return min(have, key=((NOT_YET,) + LEVELS).index) if have else NO_DATA
 
 
-def _tenths(rows: Dict[str, Dict[str, Row]], order: List[str]) -> List[dict]:
+def _tenths(sport: str, rows: Dict[str, Dict[str, Row]], order: List[str]) -> List[dict]:
     out = []
-    for src, title in SOURCES:
+    for src, title in SOURCES[sport]:
         bars = [estimate([rows["tenth.%s.%d" % (src, i)][s] for s in order if s in rows.get("tenth.%s.%d" % (src, i), {})])
                 for i in range(10)]
         if bars[0]["value"] is not None:
@@ -352,9 +381,9 @@ def _contests(con, sport: str) -> Tuple[Dict[str, Dict[str, Row]], List[str], Li
 
 
 def summary(con, sport: str, contests_con=None) -> dict:
-    """What the page shows for one sport. con = its database, contests_con = fp.db, where the contests of
-    both sports are (None = without them). Shape: {sport, slates, first, last, contest_slates, areas [{key, title, level, no_data (measures
-    without enough slates), measures [...], tenths}], contests [...]}."""
+    """What the page shows for one sport. con = its database, contests_con = fp.db, where the contests of both sports
+    are (None = without them). Shape: {sport, slates, first, last, contest_slates, areas [{key, title, level, no_data
+    (measures without enough slates), measures [...], tenths}], contests [...]}."""
     order = [r["slate"] for r in con.execute(
         "SELECT slate FROM scorecard_slates WHERE sport=? AND kind='day' AND counted=1 ORDER BY played, slate", (sport,))]
     rows: Dict[str, Dict[str, Row]] = {}
@@ -368,7 +397,7 @@ def summary(con, sport: str, contests_con=None) -> dict:
         ms = [_measure(g, rows, *orders[g.slates]) for g in GOALS[sport] if g.area == key]
         areas.append({"key": key, "title": title, "level": _area_level(ms), "measures": ms,
                       "no_data": sum(m["level"] == NO_DATA for m in ms),
-                      "tenths": _tenths(rows, order) if key == "ranges" else []})
+                      "tenths": _tenths(sport, rows, order) if key == "ranges" else []})
     return {"sport": sport, "slates": len(order), "first": order[0] if order else None,
             "last": order[-1] if order else None, "contest_slates": len(counted), "tuning_slates": len(tuned),
             "min_slates": MIN_SLATES, "areas": areas, "contests": contests}
@@ -414,10 +443,55 @@ class Tally:
         for i in range(10):
             self.add("tenth.%s.%d" % (name, i), part_inside(at, i / 10, (i + 1) / 10))
 
+    def add_part(self, src: str, part: str, spread: np.ndarray, actual: float) -> None:
+        """One stat's (or his minutes') result on its simulated spread."""
+        at = place(spread, actual)
+        self.add("stats.%s.%s" % (src, part), part_inside(at, 0.1, 0.9))
+        self.add_tenths("%s.%s" % (src, part), at)
+
+
+# --------------------------------------------------------------------------- scoring a spread, both sports
+def _size(points: float) -> str:
+    low = 10 * min(4, int(max(points, 0.0) // 10))
+    return "%d+ points" % low if low == 40 else "%d to %d points" % (low, low + 10)
+
+
+def score_player(t: Tally, src: str, position: str, spread: np.ndarray, real: float, last: Sequence[float]) -> None:
+    """A real DraftKings score on the player's simulated spread. last = his last games' scores, for the simple spread."""
+    at = place(spread, real)
+    t.add_place(src, at)
+    for group in (position, _size(float(spread.mean()))):
+        t.add("groups.%s.%s" % (src, group), part_inside(at, 0.1, 0.9))
+    if len(last) >= SIMPLE_MIN:
+        simple = spread_score(np.array(last), real)
+        t.add("score." + src, simple - spread_score(spread, real), simple)
+
+
+def score_totals(t: Tally, sport: str, players: List[dict]) -> None:
+    """The real points of a game's players, and of each team's players with props, on their simulated totals. players =
+    everyone projected for the game (the roles in move_together need them all); real None = left out of the totals."""
+    from fp.dfs import cash
+    from fp.model import together
+    known = [i for i, p in enumerate(players) if p["real"] is not None]
+    if not known:
+        return
+    draws = cash.player_draws(np.array([p["q"] for p in players]), N_TOTALS, np.random.default_rng(1))
+    draws = together.move_together(sport, players, draws, seed=1)
+
+    def add(name, idx):
+        at = place(draws[idx].sum(axis=0), sum(players[i]["real"] for i in idx))
+        t.add("total." + name, part_inside(at, 0.1, 0.9))
+        t.add_tenths("total." + name, at)
+    add("game", known)
+    for team in sorted({p["team"] for p in players}):
+        idx = [i for i in known if players[i]["team"] == team and players[i]["src"] == "props"]
+        if len(idx) >= 3:
+            add("team", idx)
+
 
 def main(argv: List[str]) -> None:
-    if argv not in (["nba"], ["contests"]):
-        raise SystemExit("usage: python -m fp.scorecard nba|contests")
+    if argv not in (["nba"], ["nfl"], ["contests"]):
+        raise SystemExit("usage: python -m fp.scorecard nba|nfl|contests")
     from fp import db, nba_db
     if argv == ["contests"]:
         from fp.dfs import contest_score
@@ -429,13 +503,13 @@ def main(argv: List[str]) -> None:
             ncon.close()
         print("[ok]   contest scorecard: %s" % (", ".join(keys) or "nothing new"))
         return
-    from fp.model import nba_scorecard
-    con = nba_db.connect()
+    from fp.model import nba_scorecard, nfl_scorecard
+    con, scorer = (nba_db.connect(), nba_scorecard) if argv == ["nba"] else (db.connect(), nfl_scorecard)
     try:
-        days = nba_scorecard.score_due(con)
+        days = scorer.score_due(con)
     finally:
         con.close()
-    print("[ok]   nba scorecard: %s" % (", ".join(days) or "nothing new"))
+    print("[ok]   %s scorecard: %s" % (argv[0], ", ".join(days) or "nothing new"))
 
 
 if __name__ == "__main__":

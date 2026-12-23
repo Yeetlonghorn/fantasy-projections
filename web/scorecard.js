@@ -8,6 +8,7 @@
   const small = s => s ? '<small>' + s + '</small>' : "";
 
   function bar(m) {
+    if (m.info) return small("For information, it has no levels.");
     if (!m.limits) return small("No levels. It has to be above 0, range included.");
     const fill = m.progress == null ? "" : '<i style="width:' + (100 * m.progress).toFixed(1) + '%"></i>';
     return '<div class="pbar">' + fill + '<u style="left:33.3%"></u><u style="left:66.7%"></u><u style="left:calc(100% - 2px)"></u></div>' +
@@ -23,7 +24,7 @@
       '<div><b>' + esc(m.text || "-") + '</b>' + small(m.range_text && "95% range " + esc(m.range_text)) +
       small(m.tuning && "Tuning contests: " + esc(m.tuning) + " (doesn't count)") +
       small(m.last && "Last 10 slates: " + esc(m.last)) + small(m.simple && esc(m.simple.label) + ": " + esc(m.simple.text)) + '</div>' +
-      '<div>' + chip(level) + small(m.slates + (m.level === "Not enough data" ? " of " + m.min_slates : "") + " slates" + (m.n ? ", n " + m.n : "")) + small(m.set_on !== setOn && "Level set " + esc(m.set_on)) + '</div><div>' + bar(m) + '</div></div>';
+      '<div>' + (m.info ? "" : chip(level)) + small(m.slates + (m.level === "Not enough data" ? " of " + m.min_slates : "") + " slates" + (m.n ? ", n " + m.n : "")) + small(m.set_on !== setOn && "Level set " + esc(m.set_on)) + '</div><div>' + bar(m) + '</div></div>';
   }
   function tenths(t) {
     const top = Math.max(20, ...t.bars) * 1.12;
@@ -64,10 +65,11 @@
     let h = '<h2>How close are we?</h2>';
     const any = d.slates || d.contests.length;
     if (!any) h += '<div class="msg">' + (d.running ? "Finished slates are being scored. Come back in a few minutes." : "Nothing scored yet. Upload contest results on the Contests page to score ownership and Cash %.") + '</div>';
-    else h += '<p class="mut explain">' + (d.slates ? d.slates + ' game days, ' + esc(d.first) + ' to ' + esc(d.last) + '. ' : "") +
+    else h += '<p class="mut explain">' + (d.slates ? d.slates + (d.sport === "nba" ? ' game days, ' : ' weeks, ') + esc(d.first) + ' to ' + esc(d.last) + '. ' : "") +
       d.contest_slates + ' contest slates that count' + (d.running ? '. More being scored now' : "") +
       '. Solid: good enough to rely on, with known weak spots. Pro: what a serious paid service should reach. Met: the strict final standard, only when the whole 95% range is inside it. ' +
-      'A card shows its lowest level. Levels set ' + esc(setOn) + '. ' + (d.sport === "nba" ? 'Days through 2026-12-22 were re-run on the prices from before each tip-off, with the method in use when they were scored. ' : "") +
+      'A card shows its lowest level. Levels set ' + esc(setOn) + '. ' + (d.sport === "nba" ? 'Days through 2026-12-22 were re-run on the prices from before each tip-off, with the method in use when they were scored. ' :
+        'Each game counts with its last projections from before kickoff. Props off means our own numbers with every player prop hidden, team totals kept. Rushing yards and touchdowns per carry and catches per target are not here: no book we read prices carries or targets, so there is no market number to compare with. ') +
       'Ownership and Cash % are scored when you upload a double-up\'s results: 50 or more entries, only numbers saved before lock. The first 10 uploads were used to tune the ownership settings, so they never count.</p>' + d.areas.map(area).join("") + contests(d.contests);
     root.innerHTML = h;
   }

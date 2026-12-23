@@ -201,6 +201,9 @@ The "How close are we?" section at the top of the Backtest page: every measure w
 **Props-off test**:
 A past slate projected again with every player prop hidden and team totals still on, compared with the closing prices and the results. It shows how good our own minutes and rates are; players with props otherwise get theirs from the sportsbooks.
 
+**Volume (NFL)**:
+A player's chances: pass attempts, carries and targets. The NFL counterpart of NBA minutes; *rates* are yards, catches and touchdowns per chance.
+
 **Closing price / market minutes**:
 Our last stored price before a game starts. *Market minutes* = the minutes those prices imply for a player.
 

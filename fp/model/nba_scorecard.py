@@ -17,17 +17,13 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from fp import nba_db, scorecard
-from fp.dfs import cash
-from fp.model import nba_backtest, nba_props, nba_rates, together
+from fp.model import nba_backtest, nba_props, nba_rates
 from fp.model.simulate import unpack_quantiles
 
 FIRST_DAY = "2026-12-10"            # the first day with projections
 BACKFILL_UNTIL = "2026-12-22"
 _NEW_SETTINGS = ("fill_fit", "play_chance", "ranges")
 METHOD = 1                          # raise it when the scoring below changes: every day is then scored again
-N_TOTALS = 4000
-SIMPLE_GAMES = 10                   # the simple guesses: his last 10 games this season
-SIMPLE_MIN = 5                      # games a simple spread needs
 
 
 def _by_player(res: dict, games: set) -> Dict[str, dict]:
@@ -66,7 +62,7 @@ def _minutes_and_rates(t: scorecard.Tally, on: Dict[str, dict], off: Dict[str, d
         ours = off[pid]["minutes"]
         t.add("min.off_extra", abs(ours - real) - abs(market - real))
         t.add("min.off_gap", abs(ours - market))
-        last = [g["minutes"] for g in past.get(pid, ()) if g["played"]][:SIMPLE_GAMES]
+        last = [g["minutes"] for g in past.get(pid, ()) if g["played"]][:scorecard.SIMPLE_GAMES]
         if last:
             t.add("min.simple_extra", abs(np.mean(last) - real) - abs(market - real))
         rate = (rates.get(pid) or {}).get("rates") or {}
@@ -78,11 +74,6 @@ def _minutes_and_rates(t: scorecard.Tally, on: Dict[str, dict], off: Dict[str, d
             t.add("rate." + s, abs(rate[s] * real - x[s]) - by_market, by_market)
             if s in scorecard.OFF_STATS:
                 t.add("off_gap." + s, abs(off_stats[(pid, s)] - c["mean"]), c["mean"])
-
-
-def _size(points: float) -> str:
-    low = 10 * min(4, int(points // 10))
-    return "%d+ points" % low if low == 40 else "%d to %d points" % (low, low + 10)
 
 
 def _spreads(t: scorecard.Tally, on: Dict[str, dict], quantiles: Dict[str, np.ndarray], places: dict, box: dict,
@@ -103,41 +94,13 @@ def _spreads(t: scorecard.Tally, on: Dict[str, dict], quantiles: Dict[str, np.nd
         if pid in unresolved or (src == "props" and not played):
             continue
         real = nba_backtest._actual_dk(x) if played else 0.0
-        at = scorecard.place(q, real)
-        t.add_place(src, at)
-        inside = scorecard.part_inside(at, 0.1, 0.9)
-        for group in ((p["position"] or "?").split("/")[0], _size(float(q.mean()))):
-            t.add("groups.%s.%s" % (src, group), inside)
+        last = [nba_backtest._actual_dk(g) for g in past.get(pid, ()) if g["played"] or src == "fill"][:scorecard.SIMPLE_GAMES]
+        scorecard.score_player(t, src, (p["position"] or "?").split("/")[0], q, real, last)
         for part, spread in places.get(pid, {}).items():
             got = (x[part] or 0) if played else 0
-            at = scorecard.place(spread, got)
-            t.add("stats.%s.%s" % (src, part), scorecard.part_inside(at, 0.1, 0.9))
-            t.add_tenths("%s.%s" % (src, part), at)
-        last = [nba_backtest._actual_dk(g) for g in past.get(pid, ()) if g["played"] or src == "fill"][:SIMPLE_GAMES]
-        if len(last) >= SIMPLE_MIN:
-            simple = scorecard.spread_score(np.array(last), real)
-            t.add("score." + src, simple - scorecard.spread_score(q, real), simple)
+            t.add_part(src, part, spread, got)
         row["real"] = real
     return out
-
-
-def _totals(t: scorecard.Tally, players: List[dict]) -> None:
-    """The real points of a game's players, and of each team's players with props, on their simulated totals."""
-    n = N_TOTALS
-    draws = cash.player_draws(np.array([p["q"] for p in players]), n, np.random.default_rng(1))
-    draws = together.move_together("nba", players, draws, seed=1)
-
-    def add(name, idx):
-        at = scorecard.place(draws[idx].sum(axis=0), sum(players[i]["real"] for i in idx))
-        t.add("total." + name, scorecard.part_inside(at, 0.1, 0.9))
-        t.add_tenths("total." + name, at)
-    known = [i for i, p in enumerate(players) if p["real"] is not None]
-    if known:
-        add("game", known)
-    for team in sorted({p["team"] for p in players}):
-        idx = [i for i in known if players[i]["team"] == team and players[i]["src"] == "props"]
-        if len(idx) >= 3:
-            add("team", idx)
 
 
 def measure_day(con, game_day: str) -> Tuple[Dict[str, scorecard.Row], Dict[str, Any]]:
@@ -184,7 +147,7 @@ def measure_day(con, game_day: str) -> Tuple[Dict[str, scorecard.Row], Dict[str,
         for gid in sorted(ids):
             of = [p for p in players if p["game_id"] == gid]
             if of:
-                _totals(t, of)
+                scorecard.score_totals(t, "nba", of)
     return t.rows(), dict(_source(con, plan), games_scored=scored, left_out=left_out, settings=sorted(settings))
 
 
