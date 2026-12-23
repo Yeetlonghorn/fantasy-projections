@@ -1,4 +1,5 @@
-"""Runs fp.scorecard in the background: 'nba' after a full refresh (finished game days), 'contests' after an upload.
+"""Runs fp.scorecard in the background: 'nba' and 'nfl' after a full refresh (finished game days and weeks),
+'contests' after an upload.
 Scores what is not scored yet. One at a time per kind; asked again meanwhile, it runs once more afterwards."""
 from __future__ import annotations
 

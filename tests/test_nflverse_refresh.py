@@ -104,7 +104,16 @@ def kept(c, season):
 def tables(c):
     cols = [r[1] for r in c.execute("PRAGMA table_info(player_week_stats)") if r[1] != "player_id"]
     return ([tuple(r) for r in c.execute(f"SELECT {','.join(cols)} FROM player_week_stats ORDER BY season, week, gsis_id")],
-            [tuple(r) for r in c.execute("SELECT * FROM team_week_stats ORDER BY season, week, team")])
+            [tuple(r) for r in c.execute("SELECT * FROM team_week_stats ORDER BY season, week, team")],
+            [tuple(r) for r in c.execute("SELECT * FROM offense_snaps ORDER BY season, week, team, search_name")])
+
+
+def test_offense_snaps_keep_players_without_a_stat_row(site, con):
+    site.edit(sfile(2026), "2026,1,REG,Line Backer", "2026,1,REG,Block Only,HOU,33,0.5,0,0\n2026,1,REG,Line Backer")
+    nflverse.fetch_weekly(con, SEASONS)
+    rows = [tuple(r) for r in con.execute("SELECT season, week, team, search_name, snaps FROM offense_snaps WHERE season=2026"
+                                          " ORDER BY search_name")]
+    assert rows == [(2026, 1, "HOU", "blockonly", 33.0), (2026, 1, "HOU", "wideout", 50.0)]     # no defenders
 
 
 def assert_like_full_rebuild(c, tmp_path, seasons=SEASONS):

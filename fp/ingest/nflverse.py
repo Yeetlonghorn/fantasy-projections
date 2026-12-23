@@ -220,6 +220,7 @@ def team_tackles(pdf: pd.DataFrame) -> dict:
 
 def apply_snaps(con, snaps: pd.DataFrame, season: int) -> int:
     """Snap counts have no gsis id: match on (season, week, team, search_name) to player_week_stats.
+    Everyone with an offensive snap also goes to offense_snaps, with or without a stat row.
     Writes inside the caller's transaction, so the snaps and the record of them are saved together."""
     snaps = snaps[snaps["game_type"].isin(SEASON_TYPES)]
     # Rows kept from the last load: a player no longer in the file has no snaps. First, because this write also locks
@@ -230,15 +231,20 @@ def apply_snaps(con, snaps: pd.DataFrame, season: int) -> int:
     for r in con.execute("SELECT week, team, name, gsis_id FROM player_week_stats WHERE season=?", (season,)):
         idx[(r["week"], r["team"], search_name(r["name"] or ""))] = r["gsis_id"]
     has_def = "defense_snaps" in snaps.columns
-    upd = []
+    upd, played = [], []
     for r in snaps.to_dict("records"):
-        gsis = idx.get((int(r["week"]), norm_team(r["team"]), search_name(str(r["player"]))))
+        key = (int(r["week"]), norm_team(r["team"]), search_name(str(r["player"])))
+        if (_n(r["offense_snaps"]) or 0) > 0:
+            played.append((season,) + key + (float(r["offense_snaps"]),))
+        gsis = idx.get(key)
         if gsis:
             upd.append((_n(r["offense_snaps"]), _n(r["offense_pct"]),
                         _n(r["defense_snaps"]) if has_def else None, _n(r["defense_pct"]) if has_def else None,
                         season, int(r["week"]), gsis))
     con.executemany("UPDATE player_week_stats SET offense_snaps=?, offense_pct=?, defense_snaps=?, defense_pct=? "
                     "WHERE season=? AND week=? AND gsis_id=?", upd)
+    con.execute("DELETE FROM offense_snaps WHERE season=?", (season,))
+    con.executemany("INSERT OR REPLACE INTO offense_snaps (season, week, team, search_name, snaps) VALUES (?,?,?,?,?)", played)
     return len(upd)
 
 

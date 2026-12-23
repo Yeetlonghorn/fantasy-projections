@@ -147,6 +147,15 @@ CREATE TABLE IF NOT EXISTS player_week_stats (
 -- ID matching (fp.ids.resolve_all) updates by gsis_id alone; without this every update scans the table.
 CREATE INDEX IF NOT EXISTS ix_player_week_stats_gsis ON player_week_stats(gsis_id);
 
+-- Everyone with an offensive snap that week, players without a single stat included (they have no row above). Read by
+-- the scorecard only (fp.model.nfl_scorecard): a player who was on the field and did nothing scored a real 0.
+CREATE TABLE IF NOT EXISTS offense_snaps (
+    season INTEGER NOT NULL, week INTEGER NOT NULL, team TEXT NOT NULL,
+    search_name TEXT NOT NULL,              -- the snap file has no player id
+    snaps REAL NOT NULL,
+    PRIMARY KEY (season, week, team, search_name)
+);
+
 -- Team-level weekly totals (for usage shares + DST model).
 CREATE TABLE IF NOT EXISTS team_week_stats (
     season INTEGER NOT NULL, week INTEGER NOT NULL, team TEXT NOT NULL, opp TEXT,
@@ -161,7 +170,7 @@ CREATE TABLE IF NOT EXISTS team_week_stats (
 -- What the nflverse rows above were built from, so unchanged files are not loaded again (fp.ingest.nflverse).
 -- Saved only with the rows they describe; one row per file each part of a season was built from.
 CREATE TABLE IF NOT EXISTS nflverse_loads (
-    part         TEXT NOT NULL,             -- 'player' / 'snaps' (player_week_stats), 'team' (team_week_stats)
+    part         TEXT NOT NULL,             -- 'player' (player_week_stats) / 'snaps' (there too, and offense_snaps), 'team' (team_week_stats)
     season       INTEGER NOT NULL,
     file         TEXT NOT NULL,
     etag         TEXT,                      -- the site's version tag, sent back as If-None-Match
