@@ -78,18 +78,25 @@ def summarize(won: np.ndarray, fee: float, prize: float) -> dict:
     }
 
 
-def simulate(sport: str, players: List[dict], lineups: List[List[int]], field_lineups: List[List[int]],
-             contest: dict, seed: Sequence[int] = (0,), n: int = N_SIMS) -> dict:
-    """players: every projected player of the slate {dk_player_id, game_id, team, position, proj, q (QUANTILES
-    numbers) or None, out}. lineups / field_lineups: lists of dk_player_id. contest: {entries, paid, fee, prize}."""
+def slate_scores(sport: str, players: List[dict], groups: Sequence[List[List[int]]], seed: Sequence[int] = (0,),
+                 n: int = N_SIMS) -> tuple:
+    """([scores [lineups, n] of each group of lineups, all in the same simulated games], the random generator after
+    it). players and lineups as in simulate."""
     rng = np.random.default_rng([abs(int(x)) for x in seed])     # imported slates have negative ids
     at = {p["dk_player_id"]: i for i, p in enumerate(players)}
     q = np.array([np.zeros(QUANTILES) if p.get("out") or p.get("q") is None else p["q"] for p in players])
     draws = together.move_together(sport, players, player_draws(q, n, rng), seed=int(rng.integers(2 ** 31)))
     draws = np.vstack([draws, np.zeros((1, n))])      # anyone not in the slate's projections scores 0
     pick = lambda lus: [[at.get(d, len(players)) for d in lu] for lu in lus]  # noqa: E731
-    mine = lineup_scores(draws, pick(lineups))
-    won = payouts(mine, lineup_scores(draws, pick(field_lineups)), int(contest["entries"]), int(contest["paid"]), rng)
+    return [lineup_scores(draws, pick(g)) for g in groups], rng
+
+
+def simulate(sport: str, players: List[dict], lineups: List[List[int]], field_lineups: List[List[int]],
+             contest: dict, seed: Sequence[int] = (0,), n: int = N_SIMS) -> dict:
+    """players: every projected player of the slate {dk_player_id, game_id, team, position, proj, q (QUANTILES
+    numbers) or None, out}. lineups / field_lineups: lists of dk_player_id. contest: {entries, paid, fee, prize}."""
+    (mine, against), rng = slate_scores(sport, players, [lineups, field_lineups], seed, n)
+    won = payouts(mine, against, int(contest["entries"]), int(contest["paid"]), rng)
     return summarize(won, float(contest["fee"]), float(contest["prize"]))
 
 

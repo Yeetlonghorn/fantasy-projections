@@ -1,5 +1,5 @@
-"""Runs fp.scorecard in the background after a full refresh: scores finished slates that are not scored yet. One at a
-time per sport; asked again meanwhile, it runs once more afterwards."""
+"""Runs fp.scorecard in the background: 'nba' after a full refresh (finished game days), 'contests' after an upload.
+Scores what is not scored yet. One at a time per kind; asked again meanwhile, it runs once more afterwards."""
 from __future__ import annotations
 
 import threading
@@ -9,7 +9,7 @@ from fp import background
 
 TIMEOUT_S = 60 * 60     # the first run scores every day since 2026-12-10, about 4 minutes
 _lock = threading.Lock()
-_again: Dict[str, bool] = {}    # sport -> asked for again; a missing sport is not running
+_again: Dict[str, bool] = {}    # kind -> asked for again; a missing kind is not running
 
 
 def _run(sport: str) -> None:

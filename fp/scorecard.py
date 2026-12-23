@@ -6,7 +6,8 @@ range comes from drawing the slates again with repeats: players on one night sha
 The levels in GOALS were set by the Owner on the date they carry (LEVELS_SET). Change one only with the Owner's
 approval, and give it a new date.
 
-python -m fp.scorecard nba      score every finished slate that is not scored yet
+python -m fp.scorecard nba           score every finished game day that is not scored yet
+python -m fp.scorecard contests      the same for the uploaded contests, both sports (fp.dfs.contest_score)
 """
 from __future__ import annotations
 
@@ -32,7 +33,9 @@ class Goal(NamedTuple):
     key: str                # the measure in scorecard_rows; with parts: the start of their names
     area: str
     label: str
-    kind: str               # 'max' (at most) | 'within' (plus or minus) | 'band' (low, high) | 'beat' (above 0, no levels)
+    # 'max' (at most) | 'min' (at least) | 'within' (plus or minus) | 'band' (low, high) | 'beat' (above 0, no levels) |
+    # 'count' (how many of the last 10 slates are above 0; no range)
+    kind: str
     levels: tuple = ()      # Solid, Pro, Met
     unit: str = "%"
     target: float = 0.0     # 'band' only: what a correct spread would give
@@ -41,11 +44,14 @@ class Goal(NamedTuple):
     part_min: int = 0       # a part needs this many player games
     simple: str = ""        # a simple guess's measure, shown for comparison
     simple_label: str = ""
-    slates: str = "day"
+    slates: str = "day"     # 'day', or 'contest': contests on one slate are one slate
+    min_slates: int = MIN_SLATES
     set_on: str = LEVELS_SET
 
 
-AREAS = {"nba": (("minutes", "Player minutes"), ("rates", "Player rates"), ("ranges", "Score ranges and simulator"))}
+_CONTESTS = (("own", "Ownership"), ("cash", "Cash %"))
+AREAS = {"nba": (("minutes", "Player minutes"), ("rates", "Player rates"), ("ranges", "Score ranges and simulator")) + _CONTESTS,
+         "nfl": (("ranges", "Score ranges and simulator"),) + _CONTESTS}
 
 _RATE = (2.0, 1.0, 0.5)
 _INSIDE = ((75, 85), (77, 83), (78, 82))
@@ -65,6 +71,24 @@ SPREAD = (("inside", "Inside Floor to Ceiling", 0.1, 0.9, 80, _INSIDE), ("under"
 RATES = (("pts", "Points"), ("reb", "Rebounds"), ("ast", "Assists"), ("fg3m", "Threes"), ("stl", "Steals"), ("blk", "Blocks"))
 OFF_STATS = ("pts", "reb", "ast", "fg3m")
 PART_NAMES = dict(RATES, tov="Turnovers", minutes="Minutes")
+
+
+def _contest_goals() -> List[Goal]:
+    """Both sports: the uploaded double-ups (fp.dfs.contest_score)."""
+    c = dict(slates="contest")
+    return [
+        Goal("cash.draws", "ranges", "Change in a lineup's Cash % when only the random draws change", "max", (3, 2, 1),
+             "points", section="Simulator", **c),
+        Goal("own.cash_err", "own", "Cash % error caused by ownership", "max", (5, 3, 1.5), "points", **c),
+        Goal("own.strength", "own", "Simulated field strength, distance from the real field in projected points", "max",
+             (4, 2, 1), "points", **c),
+        Goal("own.popular", "own", "Miss on players 10%+ owned", "max", (12, 8, 5), "points",
+             simple="own.popular_luck", simple_label="A perfect projection would still miss by", **c),
+        Goal("own.beats", "own", "Slates where it beats the simple baseline", "count", (7, 9, 10), "slates", **c),
+        Goal("cash.better", "cash", "Error score, better than guessing the paid share", "min", (2, 5, 10), **c),
+        Goal("cash.beats", "cash", "Slates that beat guessing", "count", (7, 8, 9), "slates", **c),
+        Goal("cash.given60", "cash", "Lineups given 55% to 65% that really cashed", "band", ((50, 70), (55, 65), (57, 63)),
+             target=60, min_slates=100, **c)]
 
 
 def _nba_goals() -> List[Goal]:
@@ -96,7 +120,7 @@ def _nba_goals() -> List[Goal]:
              section="Simulator")]
 
 
-GOALS = {"nba": _nba_goals()}
+GOALS = {"nba": _nba_goals() + _contest_goals(), "nfl": _contest_goals()}
 
 
 # --------------------------------------------------------------------------- where a result lands in its spread
@@ -130,13 +154,17 @@ def reaches(goal: Goal, value: float, level: int) -> bool:
     lim = goal.levels[level]
     if goal.kind == "band":
         return lim[0] <= value <= lim[1]
+    if goal.kind in ("min", "count"):
+        return value >= lim
     return (abs(value) if goal.kind == "within" else value) <= lim
 
 
 def level_of(goal: Goal, value: Optional[float], rng: Optional[Sequence[float]], slates: int) -> str:
     """The label (ADR 0033): Solid and Pro by the number itself, Met only with the whole 95% range inside it."""
-    if value is None or slates < MIN_SLATES:
+    if value is None or slates < goal.min_slates:
         return NO_DATA
+    if goal.kind == "count" and reaches(goal, value, 2):
+        return "Met"
     if reaches(goal, value, 2) and rng is not None and all(reaches(goal, x, 2) for x in rng):
         return "Met"
     return "Pro" if reaches(goal, value, 1) else "Solid" if reaches(goal, value, 0) else NOT_YET
@@ -147,6 +175,8 @@ def _distance(goal: Goal, value: float) -> Tuple[float, List[float]]:
     if goal.kind == "band":
         side = 1 if value >= goal.target else 0
         return abs(value - goal.target), [abs(x[side] - goal.target) for x in goal.levels]
+    if goal.kind in ("min", "count"):
+        return -value, [-x for x in goal.levels]
     return (abs(value) if goal.kind == "within" else value), list(goal.levels)
 
 
@@ -165,7 +195,7 @@ def _num(goal: Goal, x: float, sign: bool = False) -> str:
 
 
 def _signed(goal: Goal) -> bool:
-    return goal.kind in ("within", "beat") or "extra" in goal.label
+    return goal.kind in ("within", "beat", "min") or "extra" in goal.label
 
 
 def next_step(goal: Goal, value: float, level: str) -> Optional[str]:
@@ -177,6 +207,8 @@ def next_step(goal: Goal, value: float, level: str) -> Optional[str]:
         return "The number is at Met. Its whole 95% range must be inside Met too."
     d, marks = _distance(goal, value)
     gap = d - marks[todo[0]]
+    if goal.kind == "count":
+        return "%d more of the last %d to reach %s" % (gap, LAST, LEVELS[todo[0]])
     text = _num(goal, gap)
     word = "points" if goal.unit == "%" else goal.unit
     return "%s %s better to reach %s" % (text if float(text) else "under " + ("0.01" if goal.unit == "min" else "0.1"),
@@ -185,6 +217,8 @@ def next_step(goal: Goal, value: float, level: str) -> Optional[str]:
 
 def _limit_text(goal: Goal, level: int) -> str:
     x = goal.levels[level]
+    if goal.kind in ("min", "count"):
+        return "%g%s" % (x, " of %d" % LAST if goal.kind == "count" else " or more")
     if goal.kind == "band":
         return "%g to %g" % x
     return ("within %g" if goal.kind == "within" else "%g or less") % x
@@ -205,8 +239,27 @@ def estimate(rows: Sequence[Row], unit: str = "%") -> dict:
     return out
 
 
-def _measure(goal: Goal, rows: Dict[str, Dict[str, Row]], order: List[str]) -> dict:
-    """One line of the page. rows {measure: {slate: row}}; order = the slates that count, oldest first."""
+def _counted(goal: Goal, rows: List[Row]) -> dict:
+    """A 'count' measure: how many of its last 10 slates are above 0, as estimate() returns it."""
+    last = rows[-LAST:]
+    return {"value": float(sum(r[0] > 0 for r in last)) if last else None, "range": None, "slates": len(rows),
+            "n": sum(r[2] for r in last)}
+
+
+def _tuning(goal: Goal, rows: Dict[str, Dict[str, Row]], order: List[str]) -> Optional[str]:
+    """What the contests used for tuning gave: shown, never counted."""
+    got = [rows[goal.key][s] for s in order if s in rows.get(goal.key, {})]
+    if not got:
+        return None
+    if goal.kind == "count":
+        return "%d of %d" % (sum(r[0] > 0 for r in got), len(got))
+    e = estimate(got, goal.unit)
+    return "%s%s" % (_num(goal, e["value"], _signed(goal)), "%" if goal.unit == "%" else " " + goal.unit)
+
+
+def _measure(goal: Goal, rows: Dict[str, Dict[str, Row]], order: List[str], tuning: Sequence[str] = ()) -> dict:
+    """One line of the page. rows {measure: {slate: row}}; order = the slates that count, oldest first; tuning = the
+    slates that are shown but never count."""
     of = lambda key: [rows[key][s] for s in order if s in rows.get(key, {})]  # noqa: E731
     key, parts, found = goal.key, [], []
     if goal.parts:
@@ -216,15 +269,16 @@ def _measure(goal: Goal, rows: Dict[str, Dict[str, Row]], order: List[str]) -> d
             key = max(found, key=lambda x: _distance(goal, x[1]["value"])[0])[0]
         parts = [{"label": PART_NAMES.get(k.rsplit(".", 1)[1], k.rsplit(".", 1)[1]), "text": _num(goal, e["value"]) + "%",
                   "n": e["n"], "worst": k == key} for k, e in found]
-    e = estimate(of(key), goal.unit)
+    count = goal.kind == "count"
+    e = _counted(goal, of(key)) if count else estimate(of(key), goal.unit)
     suffix = "%" if goal.unit == "%" else " " + goal.unit
     sign = _signed(goal)
-    text = lambda x: _num(goal, x, sign) + suffix  # noqa: E731
+    text = lambda x: "%d of %d" % (x, min(LAST, e["slates"])) if count else _num(goal, x, sign) + suffix  # noqa: E731
     out = {"key": goal.key, "label": goal.label, "section": goal.section, "slates": e["slates"], "n": e["n"], "parts": parts,
            "value": e["value"], "range": e["range"], "text": None if e["value"] is None else text(e["value"]),
            "range_text": e["range"] and "%s to %s" % tuple(_num(goal, x, sign) for x in e["range"]),
            "target": "%g%%" % goal.target if goal.kind == "band" else None, "set_on": goal.set_on,
-           "last": None, "simple": None}
+           "last": None, "simple": None, "tuning": _tuning(goal, rows, list(tuning)), "min_slates": goal.min_slates}
     if goal.kind == "beat":
         out.update(level=None, beats=None if e["range"] is None or e["slates"] < MIN_SLATES else e["range"][0] > 0)
     else:
@@ -234,9 +288,8 @@ def _measure(goal: Goal, rows: Dict[str, Dict[str, Row]], order: List[str]) -> d
         out.update(level=level, limits=[_limit_text(goal, i) for i in range(3)],
                    progress=None if e["value"] is None else progress(goal, e["value"]),
                    next=None if e["value"] is None or level == NO_DATA else next_step(goal, e["value"], level))
-    recent = estimate(of(key)[-LAST:], goal.unit)
-    if e["slates"] > LAST:
-        out["last"] = text(recent["value"])
+    if e["slates"] > LAST and not count:
+        out["last"] = text(estimate(of(key)[-LAST:], goal.unit)["value"])
     if goal.simple:
         s = estimate(of(goal.simple), goal.unit)
         out["simple"] = s["value"] is not None and {"label": goal.simple_label, "text": text(s["value"]) + " (n %d)" % s["n"]} or None
@@ -261,22 +314,57 @@ def _tenths(rows: Dict[str, Dict[str, Row]], order: List[str]) -> List[dict]:
     return out
 
 
-def summary(con, sport: str) -> dict:
-    """What the page shows for one sport. Shape: {sport, slates, first, last, areas [{key, title, level, no_data (measures
-    without enough slates), measures [...], tenths}]}."""
+def _contests(con, sport: str) -> Tuple[Dict[str, Dict[str, Row]], List[str], List[str], List[dict]]:
+    """(rows, slates that count, slates of the tuning contests, every contest for the page's list, newest first).
+    Contests on one slate share its games, so they are added up into one slate. Deleted contests are left out."""
+    found = [dict(r, info=json.loads(r["info"])) for r in con.execute(
+        "SELECT slate, played, counted, info FROM scorecard_slates WHERE sport=? AND kind='contest'"
+        " AND slate NOT IN (SELECT contest_id FROM dk_deleted_contests) ORDER BY played, slate", (sport,))]
+    raw: Dict[str, Dict[str, Row]] = {}
+    for r in con.execute("SELECT slate, measure, num, den, n FROM scorecard_rows WHERE sport=? AND kind='contest'", (sport,)):
+        raw.setdefault(r["slate"], {})[r["measure"]] = (r["num"], r["den"], r["n"])
+    rows: Dict[str, Dict[str, Row]] = {}
+    order: Dict[bool, List[str]] = {True: [], False: []}
+    contests = []
+    for c in found:
+        info, mine = c["info"], raw.get(c["slate"], {})
+        if "cash.better" in mine:
+            mine["cash.beats"] = mine["cash.better"]
+        contests.append({"name": info["name"], "date": c["played"][:10], "entries": info["entries"], "why": info["why"],
+                         "no_projection": info.get("no_projection", []),
+                         "values": {k: 100 * r[0] / r[1] if k == "cash.better" else r[0] for k, r in mine.items()}})
+        if not c["counted"] and not (info["tuning"] and mine):
+            continue
+        slate = "%s%s" % ("tuning " if info["tuning"] else "", info["gid"])
+        if slate not in order[bool(c["counted"])]:
+            order[bool(c["counted"])].append(slate)
+        for m, r in mine.items():
+            old = rows.setdefault(m, {}).get(slate, (0.0, 0.0, 0))
+            rows[m][slate] = (old[0] + r[0], old[1] + r[1], old[2] + r[2])
+    return rows, order[True], order[False], contests[::-1]
+
+
+def summary(con, sport: str, contests_con=None) -> dict:
+    """What the page shows for one sport. con = its database, contests_con = fp.db, where the contests of
+    both sports are (None = without them). Shape: {sport, slates, first, last, contest_slates, areas [{key, title, level, no_data (measures
+    without enough slates), measures [...], tenths}], contests [...]}."""
     order = [r["slate"] for r in con.execute(
         "SELECT slate FROM scorecard_slates WHERE sport=? AND kind='day' AND counted=1 ORDER BY played, slate", (sport,))]
     rows: Dict[str, Dict[str, Row]] = {}
     for r in con.execute("SELECT slate, measure, num, den, n FROM scorecard_rows WHERE sport=? AND kind='day'", (sport,)):
         rows.setdefault(r["measure"], {})[r["slate"]] = (r["num"], r["den"], r["n"])
+    of_contests, counted, tuned, contests = _contests(contests_con, sport) if contests_con else ({}, [], [], [])
+    rows.update(of_contests)
+    orders = {"day": (order, ()), "contest": (counted, tuned)}
     areas = []
     for key, title in AREAS.get(sport, ()):
-        ms = [_measure(g, rows, order) for g in GOALS[sport] if g.area == key]
+        ms = [_measure(g, rows, *orders[g.slates]) for g in GOALS[sport] if g.area == key]
         areas.append({"key": key, "title": title, "level": _area_level(ms), "measures": ms,
                       "no_data": sum(m["level"] == NO_DATA for m in ms),
                       "tenths": _tenths(rows, order) if key == "ranges" else []})
     return {"sport": sport, "slates": len(order), "first": order[0] if order else None,
-            "last": order[-1] if order else None, "min_slates": MIN_SLATES, "areas": areas}
+            "last": order[-1] if order else None, "contest_slates": len(counted), "tuning_slates": len(tuned),
+            "min_slates": MIN_SLATES, "areas": areas, "contests": contests}
 
 
 # --------------------------------------------------------------------------- storage
@@ -321,9 +409,19 @@ class Tally:
 
 
 def main(argv: List[str]) -> None:
-    if argv != ["nba"]:
-        raise SystemExit("usage: python -m fp.scorecard nba")
-    from fp import nba_db
+    if argv not in (["nba"], ["contests"]):
+        raise SystemExit("usage: python -m fp.scorecard nba|contests")
+    from fp import db, nba_db
+    if argv == ["contests"]:
+        from fp.dfs import contest_score
+        fcon, ncon = db.connect(), nba_db.connect()
+        try:
+            keys = contest_score.score_due(fcon, ncon)
+        finally:
+            fcon.close()
+            ncon.close()
+        print("[ok]   contest scorecard: %s" % (", ".join(keys) or "nothing new"))
+        return
     from fp.model import nba_scorecard
     con = nba_db.connect()
     try:

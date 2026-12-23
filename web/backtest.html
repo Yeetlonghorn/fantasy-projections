@@ -47,13 +47,13 @@ ul.small{margin:8px 0;padding-left:18px}
 .tplot div{flex:1;background:var(--acc);border-radius:4px 4px 0 0;position:relative}
 .tplot div span{position:absolute;bottom:3px;left:0;right:0;text-align:center;font-size:11px;font-weight:700;color:#06131f}
 .tplot hr{position:absolute;left:0;right:0;margin:0;border:0;border-top:2px dashed var(--warn);pointer-events:none}
+.ctab td,.ctab th{text-align:left;padding:5px 12px 5px 0;vertical-align:top}.ctab{border-collapse:collapse}.ctab tr{border-top:1px solid var(--line)}
 .tx{display:flex;gap:2px;font-size:10px;color:var(--mut)}.tx span{flex:1;text-align:center}
 @media(max-width:700px){.sline{grid-template-columns:1fr auto}.sline>div:first-child,.sline>div:last-child{grid-column:1/-1}}
 </style></head><body>
-<header><h1>FANTASY PROJECTIONS</h1><a href="/">Rankings</a><a href="optimizer.html">DK Optimizer</a><a href="backtest.html" class="on nba-only">Backtest</a><a href="contests.html">Contests</a><span class="sp"></span></header>
+<header><h1>FANTASY PROJECTIONS</h1><a href="/">Rankings</a><a href="optimizer.html">DK Optimizer</a><a href="backtest.html" class="on">Backtest</a><a href="contests.html">Contests</a><span class="sp"></span></header>
 <main>
-<div class="msg nfl-only">The backtest is NBA-only for now. Switch to NBA.</div>
-<div class="nba-only sc" id="score"></div>
+<div class="sc" id="score"></div>
 <div class="nba-only" id="root"><div class="mut" id="load">Loading...</div></div>
 </main>
 <script src="sport.js"></script><script src="scorecard.js"></script><script src="backtest.js"></script><script src="refresh.js"></script><script src="align.js"></script>

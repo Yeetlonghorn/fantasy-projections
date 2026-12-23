@@ -304,6 +304,12 @@ CREATE TABLE IF NOT EXISTS ownership_lineups (
     own_id           INTEGER NOT NULL,
     lineups          TEXT NOT NULL          -- JSON: lists of dk_player_id in lineup-slot order
 );
+-- The same, but only the newest from before lock: late swap goes on in the table above (the scorecard, ADR 0033).
+CREATE TABLE IF NOT EXISTS ownership_lock_lineups (
+    draft_group_id   INTEGER PRIMARY KEY,
+    own_id           INTEGER NOT NULL,
+    lineups          TEXT NOT NULL
+);
 """
 
 
@@ -334,7 +340,8 @@ CREATE INDEX IF NOT EXISTS ix_cash_predictions ON cash_predictions(draft_group_i
 
 
 # The scorecard (ADR 0033), the same two tables in both databases; written by fp.scorecard. Each measure of a slate is
-# one ratio num / den over n results; slates are added up when the page is read. kind: 'day' = an NBA game day.
+# one ratio num / den over n results; slates are added up when the page is read. kind: 'day' = a game day,
+# in its sport's database; 'contest' = an uploaded contest, both sports in fp.db.
 SCORECARD_SCHEMA = """
 CREATE TABLE IF NOT EXISTS scorecard_slates (
     sport        TEXT NOT NULL,
