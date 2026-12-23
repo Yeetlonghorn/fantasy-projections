@@ -4,6 +4,11 @@ const POS=["ALL","QB","RB","WR","TE","DST"];
 const SLOTS_NFL=["QB","RB","RB","WR","WR","WR","TE","FLEX","DST"];
 const S={pool:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},slot:{},run:null,dg:null,sort:"proj",dir:-1,lus:[],lusDg:null,kicks:[],swap:null};
 const val=p=>p.salary?p.proj/(p.salary/1000):0;
+// pool columns Floor / Ceiling: header tips, and a sort that keeps players without a number last in both directions
+const RTIP={p10:"Floor: a bad night (10th percentile of simulated DK points)",p90:"Ceiling: a great night (90th percentile of simulated DK points)"};
+const n1=v=>v==null?"–":Number(v).toFixed(1);
+const bySort=(f,dir)=>(a,b)=>{const x=f(a),y=f(b);if(x==null||y==null)return (x==null)-(y==null);
+  return (typeof x==="string"?x.localeCompare(y):x-y)*dir};
 // red ! = little of the projection came from market data (DST market share is only its INT points, so flag only 0)
 const isLowMkt=p=>{const m=p.market_share;return m!=null&&m<(p.position==="DST"?1e-9:0.5)};
 // "Leave out low-market players" setting (checkbox id box): red-! players are excluded unless locked
@@ -40,7 +45,7 @@ function lockBoard(el,slots,St,elig,badge,onChange){
   el.querySelectorAll("[data-u]").forEach(b=>b.onclick=()=>{const id=+b.dataset.u;St.lock.delete(id);delete St.slot[id];onChange()});
 }
 const nflSlots=p=>["RB","WR","TE"].includes(p.position)?[p.position,"FLEX"]:[p.position];
-const col={name:p=>p.name,position:p=>p.position,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val,own:p=>OWN.val(p)};
+const col={name:p=>p.name,position:p=>p.position,team:p=>p.team,salary:p=>p.salary,proj:p=>p.proj,value:val,p10:p=>p.p10,p90:p=>p.p90,own:p=>OWN.val(p)};
 // ---- saved work (localStorage): settings for all slates; locks, excludes, max % and swap time per slate
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}return null};
 const OPK=dg=>"fp.nflOpt."+dg,SETK="fp.nflOptSettings";
@@ -85,17 +90,17 @@ const LL=window.fpSport==="nba"?null:lockedLineups({sport:"nfl",S,pre:"",startKe
   badge:p=>`<span class="pos ${p.position}">${p.position}</span>`,chips:()=>"",changed:()=>{saveOpt();render()}});
 function render(){
   swapUi();
-  const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"],["own","Own %"]];
-  $("thead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}" class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th></tr>';
+  const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"],["p10","Floor"],["p90","Ceiling"],["own","Own %"]];
+  $("thead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}"${RTIP[k]?` title="${RTIP[k]}"`:""} class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th></tr>';
   document.querySelectorAll("#thead th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;
     if(S.sort===k)S.dir*=-1;else{S.sort=k;S.dir=k==="name"||k==="team"?1:-1}render()});
   const q=S.q.toLowerCase();
   const rows=S.pool.filter(p=>(S.pos==="ALL"||p.position===S.pos)&&(!q||(p.name+" "+p.team).toLowerCase().includes(q)));
   const f=col[S.sort];
-  rows.sort((a,b)=>{const x=f(a),y=f(b);return (typeof x==="string"?x.localeCompare(y):x-y)*S.dir});
+  rows.sort(bySort(f,S.dir));
   $("tbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),E=early(p)&&!L,M=lowOut(p,S.lock,"no_low_mkt"),X=S.excl.has(id)||E||M;
     return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game kicks off before the swap time: left out unless locked"':M?' title="Low market share: left out by the setting unless locked"':""}><td class="l"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}${lowMkt(p)}</td>
-    <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${OWN.text(p)}</td>
+    <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${n1(p.p10)}</td><td>${n1(p.p90)}</td><td>${OWN.text(p)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
     <td class="nw"><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button>${L?slotSel(id,nflSlots(p),S.slot[id]):""}</td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
   $("pinfo").textContent=`(${rows.length}/${S.pool.length})`;
