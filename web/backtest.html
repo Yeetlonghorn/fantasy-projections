@@ -26,11 +26,35 @@ h3{font-size:13px;margin:14px 0 6px}
 caption{text-align:left;color:var(--mut,#888);font-size:12px;padding:4px 0}
 #tunestat td.best{font-weight:700}
 ul.small{margin:8px 0;padding-left:18px}
+.sc{margin-bottom:14px}
+.sc>h2{font-size:15px;margin:4px 0}
+.sc .panel{margin-bottom:10px}
+.sc .panel>h3{display:flex;gap:10px;align-items:center;font-size:14px;margin:0 0 4px}
+.sc h4{font-size:12px;color:var(--mut);margin:12px 0 2px}
+.sline{display:grid;grid-template-columns:minmax(210px,1.5fr) minmax(150px,1fr) 104px minmax(190px,1.3fr);gap:4px 14px;padding:7px 0;border-top:1px solid var(--line);align-items:start}
+.sline b{font-size:14px;font-variant-numeric:tabular-nums}
+.sline small{color:var(--mut);display:block;font-size:11px}
+.lvl{display:inline-block;border:1px solid var(--mut);border-radius:10px;padding:1px 9px;font-size:11px;font-weight:700;white-space:nowrap}
+.lvl.met{background:var(--good);border-color:var(--good);color:#06131f}.lvl.pro{border-color:var(--good);color:var(--good)}
+.lvl.solid{border-color:var(--warn);color:var(--warn)}.lvl.not{border-color:var(--bad);color:var(--bad)}.lvl.none{color:var(--mut)}
+.pbar{position:relative;height:8px;background:var(--panel2);border-radius:4px;margin:5px 0 3px}
+.pbar i{position:absolute;left:0;top:0;bottom:0;background:var(--acc);border-radius:4px}
+.pbar u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--fg)}
+.pmarks{display:grid;grid-template-columns:repeat(3,1fr);color:var(--mut);font-size:10px;text-align:right}
+.tenths{display:flex;flex-wrap:wrap;gap:26px;margin:10px 0 4px}
+.tenth{flex:1 1 300px;max-width:480px}
+.tplot{position:relative;display:flex;gap:2px;height:120px;align-items:flex-end;border-bottom:1px solid var(--mut)}
+.tplot div{flex:1;background:var(--acc);border-radius:4px 4px 0 0;position:relative}
+.tplot div span{position:absolute;bottom:3px;left:0;right:0;text-align:center;font-size:11px;font-weight:700;color:#06131f}
+.tplot hr{position:absolute;left:0;right:0;margin:0;border:0;border-top:2px dashed var(--warn);pointer-events:none}
+.tx{display:flex;gap:2px;font-size:10px;color:var(--mut)}.tx span{flex:1;text-align:center}
+@media(max-width:700px){.sline{grid-template-columns:1fr auto}.sline>div:first-child,.sline>div:last-child{grid-column:1/-1}}
 </style></head><body>
 <header><h1>FANTASY PROJECTIONS</h1><a href="/">Rankings</a><a href="optimizer.html">DK Optimizer</a><a href="backtest.html" class="on nba-only">Backtest</a><a href="contests.html">Contests</a><span class="sp"></span></header>
 <main>
 <div class="msg nfl-only">The backtest is NBA-only for now. Switch to NBA.</div>
+<div class="nba-only sc" id="score"></div>
 <div class="nba-only" id="root"><div class="mut" id="load">Loading...</div></div>
 </main>
-<script src="sport.js"></script><script src="backtest.js"></script><script src="refresh.js"></script><script src="align.js"></script>
+<script src="sport.js"></script><script src="scorecard.js"></script><script src="backtest.js"></script><script src="refresh.js"></script><script src="align.js"></script>
 </body></html>

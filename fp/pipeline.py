@@ -19,7 +19,7 @@ from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 from fp.ingest.sites import ONE_REQUEST, Download, in_background
 
-VERSION = 35  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 36  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}

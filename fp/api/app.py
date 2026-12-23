@@ -509,6 +509,19 @@ def nba_settings():
         con.close()
 
 
+@app.get("/api/scorecard")
+def scorecard_view(sport: str = "nba"):
+    """How close each measure is to its goals (ADR 0033): fp.scorecard.summary, plus running = slates are being scored
+    in the background right now. Read-only."""
+    from fp import scorecard, scorecard_job
+    sport = _sport(sport)
+    con = nba_db.connect() if sport == "nba" else _con()
+    try:
+        return dict(scorecard.summary(con, sport), running=scorecard_job.running(sport))
+    finally:
+        con.close()
+
+
 @app.get("/api/nba/backtest")
 def nba_backtest(variant: str = "live", game_day: Optional[str] = None):
     """Daily backtest (#13): scored game days of a variant ('live' = frozen pre-tip projections) vs box scores.
@@ -1066,11 +1079,13 @@ def calculate_ownership(req: OwnershipRequest):
 # --------------------------------------------------------------------------- data refresh
 def _refresh(odds_only: bool = True, sport: str = "nfl", short: bool = False):
     import os
-    from fp import pipeline
+    from fp import pipeline, scorecard_job
     from fp.dfs import ownership_job
     if sport == "nba":
         if pipeline.run(sport="nba", short=short):
             ownership_job.start("nba")
+            if not short:       # only a full refresh brings new box scores
+                scorecard_job.start("nba")
         return
     season = int(os.environ["FP_SEASON"]) if os.environ.get("FP_SEASON") else None
     week = int(os.environ["FP_WEEK"]) if os.environ.get("FP_WEEK") else None
@@ -1276,13 +1291,15 @@ def _auto_refresh():
     The times are in fp.pipeline ("refresh schedule"); FP_REFRESH_MIN=0 turns auto-refresh off."""
     import threading
     import time
-    from fp import pipeline
+    from fp import pipeline, scorecard_job
     from fp.dfs import ownership_job
     if not pipeline.auto_refresh_on():
         return
 
     def loop(sport):
         ownership_job.start(sport)  # run_week.py refreshed just before serving
+        if sport == "nba":
+            scorecard_job.start(sport)
         while True:
             time.sleep(30)
             try:

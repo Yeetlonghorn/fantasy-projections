@@ -2,16 +2,11 @@
 refresh for every slate due, or for one slate the optimizer page asks for. One at a time per sport; the rest wait."""
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 import threading
-from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from fp import db, nba_db
+from fp import background
 
-ROOT = Path(__file__).resolve().parent.parent.parent
 TIMEOUT_S = 15 * 60
 _lock = threading.Lock()
 _jobs: Dict[str, List[Optional[int]]] = {}   # sport -> the running job, then the waiting ones; None = every slate due
@@ -19,18 +14,7 @@ _failed: Set[Tuple[str, int]] = set()        # slates asked for whose last job f
 
 
 def _run(sport: str, gid: Optional[int] = None) -> None:
-    env = dict(os.environ, FP_DB=str(db.DB_PATH), FP_NBA_DB=str(nba_db.DB_PATH))
-    kw: dict = {}
-    cmd = [sys.executable, "-m", "fp.dfs.ownership", sport] + ([] if gid is None else [str(gid)])
-    if os.name == "nt":
-        kw["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW
-    else:
-        cmd = ["nice", "-n", "10"] + cmd
-    r = subprocess.run(cmd, cwd=ROOT, env=env, timeout=TIMEOUT_S, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                       text=True, **kw)
-    if r.returncode:
-        raise RuntimeError((r.stdout or "")[-500:])
-    print("\n".join(x for x in (r.stdout or "").splitlines() if x.startswith("[")))
+    background.run_module(["fp.dfs.ownership", sport] + ([] if gid is None else [str(gid)]), TIMEOUT_S)
 
 
 def _work(sport: str) -> None:
