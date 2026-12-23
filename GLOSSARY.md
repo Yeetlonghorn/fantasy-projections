@@ -191,6 +191,25 @@ A past game day projected again from what the site had before each tip (kept pro
 Per-stat rate settings fitted on past box scores alone: each player-game's stats predicted as per-minute rate × the minutes he actually played, rates from games before that day only, each season scored by settings fitted on the other seasons. Evidence for the Owner; it never changes the settings.
 _Avoid_: season-weight tuning (the single season-weight list it replaced)
 
+**Level (Solid / Pro / Met)**:
+How good a measure on the scorecard is (ADR 0033). *Solid*: good enough to rely on, with known weak spots. *Pro*: what to expect from a serious paid service. *Met*: the strict final standard, given only when the whole 95% range is inside it (measures counted as "so many of 10" have no range and go by the count). Below Solid is "Not yet"; under 10 slates is "Not enough data".
+_Avoid_: Vegas level, Close (a rejected label)
+
+**Scorecard**:
+The "How close are we?" section planned for the Backtest page: every measure with its number, 95% range, level and what is still needed for the next one.
+
+**Props-off test**:
+A past slate projected again with every player prop hidden and team totals still on, compared with the closing prices and the results. It shows how good our own minutes and rates are; players with props otherwise get theirs from the sportsbooks.
+
+**Closing price / market minutes**:
+Our last stored price before a game starts. *Market minutes* = the minutes those prices imply for a player.
+
+**Place in the spread**:
+Where a real result landed among the simulated ones, 0% to 100%. If the simulated spreads are right, every tenth holds 10% of real results.
+
+**Field strength**:
+The average projected points of a field's lineups. The scorecard compares the simulated field's with the real field's; a simulated field that is too strong makes Cash % too low.
+
 **Skill (vs DK average)**:
 1 − our DK-points error ÷ the error of DraftKings' own average points on the same players. Above 0 = better than that naive baseline.
 
