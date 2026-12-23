@@ -142,5 +142,11 @@ html.mobile .bar label select{min-width:0;flex:1;max-width:100%}
 .cashp{margin-top:12px}.cashset{grid-template-columns:repeat(6,minmax(0,1fr))}.cashsum{margin:4px 0}
 .card .cashl{font-size:12px;margin:0 0 4px}.cashl .up{color:var(--good)}.cashl .down{color:var(--bad)}.cashl .tagw{color:var(--warn)}
 html.mobile .cashset{grid-template-columns:1fr 1fr}
+/* Entry plan (entry_plan.js) */
+.ep{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}.ep[hidden]{display:none}.ephead{margin:4px 0 8px;font-size:14px}.epn{display:inline-block;margin-right:10px;white-space:nowrap}
+.settings .epslide{grid-column:span 3}.eprange{display:flex;align-items:center;gap:8px;min-height:30px;white-space:nowrap}.settings .eprange input{flex:1;min-width:60px;width:auto;padding:0;accent-color:var(--acc)}
+.eptw{overflow-x:auto;max-width:860px}.eptab th{position:static;cursor:default;white-space:normal;vertical-align:bottom}.eptab td.epon{font-weight:700}.eptab .up{color:var(--good)}.eptab .down{color:var(--bad)}
+.epnotes{margin:8px 0 0;padding-left:18px;max-width:860px}.epnotes .tagw{color:var(--warn)}.card .epcard{background:var(--acc);color:#06131f;font-weight:700;border-radius:3px;padding:0 6px}
+html.mobile .settings .epslide{grid-column:1/-1}html.mobile .eptab th,html.mobile .eptab td{padding:4px 5px;font-size:12px}html.mobile .eptab td.l{white-space:normal}
 /* Projected ownership (ownership.js) */
 .ownbar:empty{display:none}.ownbar{margin:4px 0 8px}.ownbar .mut{cursor:help}.ownbar .err{margin:0}

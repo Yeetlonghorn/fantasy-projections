@@ -388,6 +388,7 @@ _ADDED_COLUMNS: Dict[str, List[Tuple[str, str]]] = {
     "projection_runs": [("settings", "TEXT"), ("code_version", "INTEGER")],
     "props": [("pulled_at", "TEXT")],
     "team_minutes": [("out_minutes", "REAL")],
+    "cash_predictions": [("plan", "TEXT")],
 }
 
 

@@ -327,7 +327,8 @@ CREATE TABLE IF NOT EXISTS cash_predictions (
     contest          TEXT NOT NULL,         -- JSON: entries, paid, fee, prize
     field            TEXT NOT NULL,         -- JSON: where the opponents came from (saved ownership update or simulated)
     lineups          TEXT NOT NULL,         -- JSON: lists of dk_player_id
-    cash             TEXT NOT NULL          -- JSON: Cash % per lineup, 0-1
+    cash             TEXT NOT NULL,         -- JSON: Cash % per lineup, 0-1
+    plan             TEXT                   -- JSON: entry plans shown (ADR 0033), {way: the last one}, newest last
 );
 CREATE INDEX IF NOT EXISTS ix_cash_predictions ON cash_predictions(draft_group_id, cash_id);
 """
@@ -354,6 +355,7 @@ _ADDED_COLUMNS = {
     "team_week_stats": ["fg_att", "fg_made", "xp_att", "xp_made", "def_tackles"],
     "fp_projections": ["frozen_run_id"],
     "injuries": ["news_updated"],
+    "cash_predictions": ["plan"],
 }
 
 
