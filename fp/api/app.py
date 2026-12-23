@@ -1037,47 +1037,54 @@ def cash_percent(req: CashRequest):
         con.close()
 
 
-# --------------------------------------------------------------------------- projected ownership (ADR 0030)
+# --------------------------------------------------------------------------- projected ownership (ADR 0030, 0035)
 class OwnershipRequest(BaseModel):
     sport: str
     draft_group_id: int
+    contest: str = "double_up"
 
 
-def _ownership_view(sport: str, gid: int) -> dict:
+def _ownership_view(sport: str, gid: int, contest: str) -> dict:
     from fp.dfs import ownership, ownership_job
+    from fp.dfs.settings import CONTESTS
+    if contest not in CONTESTS:
+        raise HTTPException(422, f"contest must be one of {list(CONTESTS)}")
     con = nba_db.connect() if sport == "nba" else _con()
     try:
-        v = ownership.view(con, sport, gid)
+        v = ownership.view(con, sport, gid, contest=contest)
         jobs = ownership_job.pending(sport)
         v["running"] = v["can_update"] and (gid in jobs or (None in jobs and gid in ownership.due(con, sport)))
     except sqlite3.OperationalError:
         raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
     finally:
         con.close()
-    v["problem"] = "The calculation failed." if ownership_job.failed(sport, gid) else None
+    v["problem"] = "The calculation failed." if v["can_update"] and ownership_job.failed(sport, gid) else None
+    v["contest"] = contest
+    v["contests"] = [{"id": k, "label": t} for k, t in CONTESTS.items()]
     return v
 
 
 @app.get("/api/ownership")
-def projected_ownership(sport: str, draft_group_id: int):
-    """Projected double-up ownership of one DK Classic slate: {own {dk_player_id: percent}, created_at, can_update
+def projected_ownership(sport: str, draft_group_id: int, contest: str = "double_up"):
+    """Projected ownership of one DK Classic slate in one contest type: {contest, contests [{id, label}] (all types),
+    guess (this type's field is a guess, not fitted on results), own {dk_player_id: percent}, created_at, can_update
     (newer projections than the numbers, or none yet), running, reason (why there can be none), problem (the last
     calculation asked for failed)}. A player with no projection has no number."""
-    return _ownership_view(_sport(sport), draft_group_id)
+    return _ownership_view(_sport(sport), draft_group_id, contest)
 
 
 @app.post("/api/ownership")
 def calculate_ownership(req: OwnershipRequest):
-    """Calculate one slate's ownership in the background, whatever day it locks; same shape as the GET, which the
+    """Calculate one slate's ownership in the background for every contest type, whatever day it locks; same shape as the GET, which the
     page asks until running is false. 422 = this slate can't have any."""
     from fp.dfs import ownership_job
     sport = _sport(req.sport)
-    v = _ownership_view(sport, req.draft_group_id)
+    v = _ownership_view(sport, req.draft_group_id, req.contest)
     if v["reason"]:
         raise HTTPException(422, v["reason"])
     if v["can_update"]:
         ownership_job.start(sport, req.draft_group_id)
-        v = _ownership_view(sport, req.draft_group_id)
+        v = _ownership_view(sport, req.draft_group_id, req.contest)
     return v
 
 

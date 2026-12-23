@@ -143,8 +143,11 @@ An optimizer setting (NBA): no player of that team appears in any generated line
 DraftKings' main NBA lineup format: 8 slots PG, SG, SF, PF, C, G (PG/SG), F (SF/PF), UTIL (any), $50,000 cap, players from at least two games. A player may fill any slot in his DK roster positions.
 
 **Ownership**:
-The share of one contest's whole field that drafts a player. It depends on the contest type: a double-up field crowds onto the same players more than a GPP field. *Projected* comes from the field simulation and means double-up ownership unless labeled otherwise; *actual* is DraftKings' "% Drafted" after lock. A player's projected ownership stops changing when his game starts; players still to play keep updating with late news.
+The share of one contest's whole field that drafts a player. It depends on the contest type: a double-up field crowds onto the same players more than a GPP field. *Projected* comes from the field simulation, one set per contest type, and means double-up ownership unless labeled otherwise; *actual* is DraftKings' "% Drafted" after lock. A player's projected ownership stops changing when his game starts; players still to play keep updating with late news.
 _Avoid_: exposure (that's our own lineups)
+
+**Contest type** (ownership):
+Which field ownership is projected for: double-up; GPP single entry / 3-max; GPP up to 20 entries each; GPP up to 150 entries each (ADR 0035). GPP numbers are a guess until fitted on uploaded results.
 
 **Small / big slate**:
 Small = 5 games or fewer. Each has its own field settings (ADR 0030).

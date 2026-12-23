@@ -20,7 +20,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from fp.db import CASH_SCHEMA, OWNERSHIP_SCHEMA, SCORECARD_SCHEMA
+from fp.db import CASH_SCHEMA, OWNERSHIP_SCHEMA, SCORECARD_SCHEMA, migrate_ownership_lineups
 
 DB_PATH = Path(os.environ.get("FP_NBA_DB", Path(__file__).resolve().parent.parent / "data" / "nba.db"))
 
@@ -388,6 +388,7 @@ _ADDED_COLUMNS: Dict[str, List[Tuple[str, str]]] = {
     "projection_runs": [("settings", "TEXT"), ("code_version", "INTEGER")],
     "props": [("pulled_at", "TEXT")],
     "team_minutes": [("out_minutes", "REAL")],
+    "ownership_runs": [("contest", "TEXT NOT NULL DEFAULT 'double_up'")],   # ADR 0035
 }
 
 
@@ -395,9 +396,10 @@ def _migrate(con: sqlite3.Connection) -> None:
     for table, cols in _ADDED_COLUMNS.items():
         have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
         for c, typ in cols:
-            if c not in have:
+            if have and c not in have:      # none = this connection was set up without that table
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {c} {typ}")
     con.commit()
+    migrate_ownership_lineups(con)
 
 
 def latest_run_id(con: sqlite3.Connection, game_day: str) -> Optional[int]:

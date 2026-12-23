@@ -23,7 +23,7 @@ import numpy as np
 from fp import scorecard
 from fp.dfs import cash, cash_eval, field, ownership
 from fp.dfs import ownership_tuning as tuning
-from fp.dfs.settings import STEEPNESS
+from fp.dfs.settings import DOUBLE_UP, steepness
 from fp.names import search_name
 
 TUNED = frozenset(("198612516", "198649597", "198675548", "198784129", "198787995", "198793929", "198813326", "198815765",
@@ -104,7 +104,7 @@ def _rebuilt(con, c: dict, sl: dict, run_id: int) -> dict:
     return {"players": players, "simulated": [p for p in players if p["proj"] is not None], "field": lineups,
             "seed": (c["gid"], 0),
             "own": {p["dk_player_id"]: own.get(p["dk_player_id"], 0.0) for p in players if ownership.has_projection(p)},
-            "base": field.baseline(c["sport"], players, STEEPNESS[c["sport"]])}
+            "base": field.baseline(c["sport"], players, steepness(DOUBLE_UP, c["sport"]))}
 
 
 def _saved(con, c: dict, sl: dict, run_id: int) -> dict:

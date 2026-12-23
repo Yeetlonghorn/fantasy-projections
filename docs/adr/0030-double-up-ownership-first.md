@@ -1,5 +1,7 @@
 # Projected ownership is for double-ups first, tuned on the Owner's own contests
 
+> Amended by ADR 0035: GPP ownership is shown too, as a labeled guess.
+
 ADR 0011 planned to calibrate the field simulation on large GPPs, with actuals from STAT-API and a benchmark from Fantasy Team Advice. The Owner plays double-ups: all 10 full results files uploaded by 2026-12-20 are double-ups, and their fields crowd onto the same players far more than GPP fields. So (Owner, 2026-12-20) projected ownership means *double-up* ownership, for NFL and NBA Classic slates, tuned and scored per sport on the contest results the Owner uploads (ADR 0026).
 
 Kept from ADR 0011: the field simulation itself, and only a few broad settings, no per-player tweaks. Each slate is scored with settings fitted on the other slates.

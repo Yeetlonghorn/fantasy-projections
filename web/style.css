@@ -143,4 +143,4 @@ html.mobile .bar label select{min-width:0;flex:1;max-width:100%}
 .card .cashl{font-size:12px;margin:0 0 4px}.cashl .up{color:var(--good)}.cashl .down{color:var(--bad)}.cashl .tagw{color:var(--warn)}
 html.mobile .cashset{grid-template-columns:1fr 1fr}
 /* Projected ownership (ownership.js) */
-.ownbar:empty{display:none}.ownbar{margin:4px 0 8px}.ownbar .mut{cursor:help}.ownbar .err{margin:0}
+.ownbar:empty{display:none}.ownbar{margin:4px 0 8px}.ownbar .mut{cursor:help}.ownbar .err{margin:0}.ownbar .tagw{color:var(--warn);cursor:help}

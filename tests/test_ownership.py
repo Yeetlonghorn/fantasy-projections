@@ -1,4 +1,4 @@
-"""Double-up ownership (ADR 0030): the field simulation, late swap, saved predictions, contest matching, scoring."""
+"""Ownership per contest type (ADR 0030, 0035): the field simulation, late swap, saved predictions, contest matching, scoring."""
 from __future__ import annotations
 
 import itertools
@@ -10,6 +10,7 @@ import pytest
 from fp import db, nba_db
 from fp.dfs import field, ownership, ownership_job
 from fp.dfs import ownership_tuning as tuning
+from fp.dfs import settings as field_settings
 
 LOCK = datetime(2026, 12, 19, 0, 0, tzinfo=timezone.utc)      # 7pm ET on the 18th
 LATE = LOCK + timedelta(hours=2)
@@ -409,7 +410,7 @@ def test_the_page_gets_the_newest_numbers_and_whether_they_can_be_updated(con):
     assert ownership.view(con, "nba", 77, early)["reason"] == "No projections for this slate yet."
     add_run(con, P, early)
     v = ownership.view(con, "nba", 77, early)
-    assert v == {"own": {}, "created_at": None, "can_update": True, "reason": None}
+    assert v == {"own": {}, "created_at": None, "can_update": True, "reason": None, "guess": False}
     ownership.update_slate(con, "nba", 77, early, n=20)
     v = ownership.view(con, "nba", 77, early)
     assert not v["can_update"] and v["created_at"] == ownership._iso(early)
@@ -460,13 +461,143 @@ def test_ownership_endpoints(tmp_path, monkeypatch):
     assert api.post("/api/ownership", json=q).status_code == 200 and len(asked) == 1     # nothing new to work out
     assert api.post("/api/ownership", json=dict(q, draft_group_id=5)).status_code == 422
     assert api.get("/api/ownership", params=dict(q, sport="mlb")).status_code >= 400
+    assert (r["contest"], r["guess"], len(r["contests"])) == ("double_up", False, 4)
+    g = api.get("/api/ownership", params=dict(q, contest="gpp_20")).json()       # only double-ups were worked out
+    assert g["own"] == {} and g["can_update"] and g["guess"] and g["contest"] == "gpp_20"
+    assert api.post("/api/ownership", json=dict(q, contest="gpp_20")).status_code == 200 and len(asked) == 2
+    assert api.get("/api/ownership", params=dict(q, contest="nope")).status_code == 422
 
 
 def test_one_slate_from_the_command_line(monkeypatch, con, capsys):
     monkeypatch.setattr(ownership, "_connect", lambda sport: con)
     asked = []
-    monkeypatch.setattr(ownership, "update_slate", lambda c, sport, gid: asked.append(gid))
-    monkeypatch.setattr(ownership, "view", lambda c, sport, gid: {"can_update": True})
+    monkeypatch.setattr(ownership, "update_slate", lambda c, sport, gid, contest: asked.append((gid, contest)))
+    monkeypatch.setattr(ownership, "view", lambda c, sport, gid, contest: {"can_update": True})
     with pytest.raises(SystemExit):
         ownership.main(["nba", "77"])       # still not done afterwards = a failure, not a quiet success
-    assert asked == [77]
+    assert asked == [(77, c) for c in field_settings.CONTESTS]
+
+
+# --------------------------------------------------------------------------- contest types (ADR 0035)
+GPPS = [c for c in field_settings.CONTESTS if c != "double_up"]
+
+
+def test_each_contest_type_has_its_own_numbers(con, monkeypatch):
+    monkeypatch.setattr(ownership, "due", lambda c, sport: [77])
+    P = nba_players()
+    add_slate(con, P)
+    now = datetime.now(timezone.utc)
+    for t in ("dk_salaries", "dk_slates"):      # the slate starts tomorrow, whatever day the test runs
+        col = "tip_utc" if t == "dk_salaries" else "start_utc"
+        con.execute(f"UPDATE {t} SET {col}=?", (ownership._iso(now + timedelta(days=1)),))
+    add_run(con, P, now - timedelta(minutes=5))
+    order = []
+    real = ownership.update_slate
+    monkeypatch.setattr(ownership, "update_slate",
+                        lambda c, s, g, contest: order.append(contest) or real(c, s, g, n=60, contest=contest))
+    assert ownership.update_due(con, "nba") == 4 and order[0] == "double_up"
+    views = {c: ownership.view(con, "nba", 77, contest=c) for c in field_settings.CONTESTS}
+    assert not any(v["can_update"] for v in views.values())
+    assert [v["guess"] for v in views.values()] == [False, True, True, True]
+    top5 = [sum(sorted(v["own"].values())[-5:]) for v in views.values()]
+    assert top5 == sorted(top5, reverse=True) and top5[0] > top5[-1] + 20   # more entries each = less crowded
+    assert all(sum(v["own"].values()) == pytest.approx(800, abs=3) for v in views.values())
+
+
+def test_a_gpp_late_swaps_from_its_own_lineups(con):
+    P = nba_players()
+    add_slate(con, P)
+    add_run(con, P, LOCK - timedelta(hours=1))
+    for c in ("double_up", "gpp_150"):
+        ownership.update_slate(con, "nba", 77, LOCK - timedelta(hours=1), 20, c)
+    before = {c: ownership.latest(con, 77, c) for c in ("double_up", "gpp_150")}
+    assert before["double_up"]["lineups"] != before["gpp_150"]["lineups"]
+    add_run(con, P, LOCK + timedelta(minutes=30))
+    ownership.update_slate(con, "nba", 77, LOCK + timedelta(hours=1), 20, "gpp_150")
+    assert ownership.latest(con, 77)["lineups"] == before["double_up"]["lineups"]
+    early = {p["dk_player_id"] for p in P if p["start"] == ownership._iso(LOCK)}
+    got = ownership.latest(con, 77, "gpp_150")
+    assert all(b == a for x, y in zip(before["gpp_150"]["lineups"], got["lineups"]) for a, b in zip(x, y) if a in early)
+    scored = ownership.at_lock_and_final(con, 77, "gpp_150")
+    assert scored["lock"]["own"] == before["gpp_150"]["own"]
+    assert ownership.update_slate(con, "nba", 77, LOCK + timedelta(hours=1), 20, "gpp_20") is None   # none before lock
+
+
+@pytest.mark.parametrize("m", [db, nba_db])
+def test_ownership_saved_before_contest_types_becomes_double_up(tmp_path, m):
+    import sqlite3
+    path = tmp_path / "old.db"
+    c = sqlite3.connect(path)
+    c.executescript("""
+        CREATE TABLE ownership_runs (own_id INTEGER PRIMARY KEY AUTOINCREMENT, draft_group_id INTEGER NOT NULL,
+          run_id INTEGER NOT NULL, created_at TEXT NOT NULL, lock_utc TEXT NOT NULL, n_lineups INTEGER NOT NULL,
+          settings TEXT NOT NULL, own TEXT NOT NULL, base TEXT NOT NULL);
+        CREATE TABLE ownership_lineups (draft_group_id INTEGER PRIMARY KEY, own_id INTEGER NOT NULL, lineups TEXT NOT NULL);
+        INSERT INTO ownership_runs VALUES (5, 77, 1, '2026-12-18T20:00:00Z', '2026-12-19T00:00:00Z', 1, '{}', '{"1": 50}', '{"1": 40}');
+        INSERT INTO ownership_lineups VALUES (77, 5, '[[1]]');""")
+    c.close()
+    for _ in range(2):                          # connecting again changes nothing
+        c = m.connect(path)
+        assert ownership.latest(c, 77) == {"own": {1: 50}, "base": {1: 40}, "lineups": [[1]]}
+        assert ownership.latest(c, 77, "gpp_20") is None
+        c.execute("INSERT OR REPLACE INTO ownership_lineups (draft_group_id, contest, own_id, lineups)"
+                  " VALUES (77, 'gpp_20', 6, '[]')")
+        assert c.execute("SELECT COUNT(*) FROM ownership_lineups").fetchone()[0] == 2
+        c.close()
+
+
+def test_every_guess_is_a_setting_the_fitting_tool_can_compare():
+    for c in field_settings.CONTESTS:
+        for sport in ("nfl", "nba"):
+            for games in (3, 9):
+                assert tuning.in_use(c, {"sport": sport, "slate": {"games": games}})
+
+
+def test_a_fitted_gpp_replaces_the_guess(monkeypatch):
+    mine = {"noise": 0.1, "fill_trust": 0.7, "swap_share": 0.0}
+    monkeypatch.setitem(field_settings.FITTED, "gpp_20", {"nba": {"small": mine, "big": mine}})
+    assert ownership.settings_for("nba", 9, "gpp_20") == mine and not field_settings.is_guess("gpp_20", "nba")
+    assert field_settings.is_guess("gpp_20", "nfl") and field_settings.is_guess("gpp_150", "nba")
+
+
+def test_contest_type_from_the_draftkings_name():
+    t = tuning.contest_type
+    assert t("NFL Single Entry $2 Double Up") == "double_up"
+    assert t("NFL $100K Spy [Single Entry]") == t("NBA $15K And-One [3 Entry Max]") == "gpp_single"
+    assert t("NFL $300K Play-Action [20 Entry Max]", 20) == "gpp_20"
+    assert t("NFL $3M Fantasy Football Millionaire [$1M to 1st]", 150) == "gpp_150"
+    assert t("NBA $5 Shot", 3) == "gpp_single" and t("NBA $5 Shot") is None      # no tag, nobody to count
+    for other in ("NFL $1 50-50", "UCL $3 a vs. b", "NBA $5 Triple Up", "NFL $5 Satellite [20 Entry Max]", None):
+        assert t(other, 20) is None
+
+
+def test_the_first_uploaded_gpp_is_scored_against_the_guess(tmp_path, con, monkeypatch):
+    """One slate: nothing to hold out, so it is judged with the guess, and the fit still runs."""
+    f = db.connect(tmp_path / "fp.db")
+    P = nba_players()
+    add_slate(con, P)
+    add_run(con, P, LOCK - timedelta(minutes=5))
+    f.execute("INSERT INTO dk_entries (entry_key, contest_key, sport, game_type, contest_name, contest_date, winnings_cash,"
+              " winnings_ticket, entry_fee, imported_at) VALUES ('e','9','nba','Classic','NBA $5 Shot','2026-12-18 19:00:00',0,0,1,'x')")
+    f.execute("INSERT INTO dk_contest_results (contest_key, sport, n_entries, imported_at) VALUES ('9','nba',500,'x')")
+    f.executemany("INSERT INTO dk_contest_standings (contest_key, entry_key, username) VALUES ('9',?,?)",
+                  [(str(i), "a" if i < 12 else f"u{i}") for i in range(30)])
+    f.execute("INSERT INTO dk_contest_players (contest_key, name, roster_position, pct_drafted) VALUES ('9',?,'PG',30)",
+              (P[1]["name"],))
+    assert tuning.load(f, con)[0] == [] and tuning.load(f, con, "gpp_150")[0] == []
+    data, _ = tuning.load(f, con, "gpp_20")
+    f.close()
+
+    class Pool:                                  # the same work without other processes
+        def __init__(self, workers, init, args):
+            init(*args)
+        __enter__ = lambda self: self
+        __exit__ = lambda self, *a: None
+        imap_unordered = staticmethod(lambda fn, jobs: [fn(j) for j in jobs])
+    monkeypatch.setattr(tuning.mp, "Pool", Pool)
+    res = tuning.tune(data, 5, 1, "gpp_20")
+    s = res["slates"][0]
+    assert s["settings"] == ownership.settings_for("nba", 4, "gpp_20")
+    assert s["in_use"] == pytest.approx(s["miss"]["lock"])
+    assert set(res["fitted"]["nba"]) == {"small", "big"}
+    tuning.report(res, log=lambda *a: None)

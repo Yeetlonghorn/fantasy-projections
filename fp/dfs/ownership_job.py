@@ -7,7 +7,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from fp import background
 
-TIMEOUT_S = 15 * 60
+TIMEOUT_S = 30 * 60   # about 15 s per slate and contest type
 _lock = threading.Lock()
 _jobs: Dict[str, List[Optional[int]]] = {}   # sport -> the running job, then the waiting ones; None = every slate due
 _failed: Set[Tuple[str, int]] = set()        # slates asked for whose last job failed
