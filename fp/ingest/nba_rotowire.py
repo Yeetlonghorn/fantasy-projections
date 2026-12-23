@@ -398,7 +398,11 @@ def _game_day(rows: List[dict], asked: str) -> str:
 def download(asked: str) -> tuple:
     """(props page, games rows, slate day); asked = the day to use when the games carry no date."""
     games_text = _get(GAMES_URL)
-    rows = json.loads(games_text)
+    try:
+        rows = json.loads(games_text)
+    except ValueError:
+        price_history.keep(RAW, asked, "games", games_text)
+        raise
     day = _game_day(rows, asked)  # slate date: names the raw files only
     price_history.keep(RAW, day, "games", games_text)
     props_html = _get(PROPS_URL)
@@ -419,9 +423,12 @@ def fetch(con, game_day: Optional[str] = None, now: Optional[datetime] = None) -
 
 
 def import_files(con, props_path, games_path, now: Optional[datetime] = None) -> dict:
-    rows = json.loads(_read(games_path))
+    games_text, props_html = _read(games_path), _read(props_path)
+    rows = json.loads(games_text)
     day = _game_day(rows, (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d"))
-    return _ingest(con, _read(props_path), rows, day, now)
+    price_history.keep(RAW, day, "games", games_text)
+    price_history.keep(RAW, day, "props", props_html)
+    return _ingest(con, props_html, rows, day, now)
 
 
 def main() -> None:

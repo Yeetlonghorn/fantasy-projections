@@ -6,14 +6,17 @@ it had at its lock. Each response is therefore also saved compressed and time-st
     data/raw/rotowire/history/2026_16/props_20261227T175504.123456Z.html.gz          (NFL: season_week)
     data/raw/rotowire_nba/history/2026-12-27/games_20261227T175503.000120Z.json.gz    (NBA: game day)
 
-replay_nba / replay_nfl put the saved responses of a day or week through the normal ingest again, in order, up to a
-moment. The result is an in-memory database with the props, game lines and team totals the site had stored then.
-Copies start on the day this was added; nothing before it can be replayed.
+NBA pages imported by hand (ADR 0006) are kept the same way. replay_nba / replay_nfl put the saved responses of a day
+or week through the normal ingest again, in order, up to a moment. The result is an in-memory database with the props,
+game lines and team totals the site had stored then. Limits: prices from before the first copy are missing, and start
+times are today's, so a game whose start moved may keep or drop its last prices differently. A copy that cannot be read
+is reported and skipped, as the refresh skipped it.
 """
 from __future__ import annotations
 
 import gzip
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,7 +41,9 @@ def keep(raw: Path, period: str, kind: str, text: str, at: Optional[datetime] = 
     path = Path(raw) / "history" / period / ("%s_%s.%s.gz" % (kind, at.strftime(_STAMP), KINDS[kind]))
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(gzip.compress(text.encode("utf-8")))
+        part = path.with_name(path.name + ".part")      # a full disk leaves this one, never half a copy
+        part.write_bytes(gzip.compress(text.encode("utf-8")))
+        os.replace(part, path)
     except OSError as e:
         print("[FAIL] price history, %s: %r" % (path.name, e))
         return None
@@ -55,6 +60,10 @@ def copies(raw: Path, period: str, upto: Optional[datetime] = None) -> List[Copy
             if upto is None or at <= upto:
                 out.append(Copy(at, kind, p))
     return sorted(out, key=lambda c: (c.at, c.kind))
+
+
+def _bad(c: Copy, e: Exception) -> None:
+    print("[skip] price history, %s cannot be replayed: %r" % (c.path.name, e))
 
 
 def _memory(con, schema: str, migrate, tables: Tuple[str, ...]) -> sqlite3.Connection:
@@ -78,10 +87,14 @@ def replay_nba(con, game_day: str, upto: Optional[datetime] = None) -> sqlite3.C
     mem = _memory(con, nba_db.SCHEMA, nba_db._migrate, ("players", "player_aliases", "games"))
     games = None
     for c in copies(nba_rotowire.RAW, game_day, upto):
-        if c.kind == "games":
-            games = json.loads(c.text())
-        elif games is not None:     # the refresh stores both together, once the props page is in
-            nba_rotowire.save(mem, (c.text(), games, game_day), now=c.at)
+        try:
+            if c.kind == "games":
+                games = None        # an unreadable odds page also cost the refresh its props
+                games = json.loads(c.text())
+            elif games is not None:     # the refresh stores both together, once the props page is in
+                nba_rotowire.save(mem, (c.text(), games, game_day), now=c.at)
+        except (ValueError, OSError, EOFError) as e:
+            _bad(c, e)
     return mem
 
 
@@ -92,10 +105,13 @@ def replay_nfl(con, season: int, week: int, upto: Optional[datetime] = None) -> 
     mem = _memory(con, db.SCHEMA, db._migrate, ("players", "player_aliases", "games"))
     for c in copies(rotowire.RAW, rotowire.period(season, week), upto):
         stamp = c.at.isoformat(timespec="seconds")
-        if c.kind == "props":
-            rotowire.save_props(mem, rotowire.parse_props(c.text(), season, week, stamp), season, week, now=c.at)
-        else:
-            got = rotowire.parse_games_page(json.loads(c.text()), season, week, stamp)
-            rotowire.save_game_lines(mem, got, season, week, now=c.at)
+        try:
+            if c.kind == "props":
+                rotowire.save_props(mem, rotowire.parse_props(c.text(), season, week, stamp), season, week, now=c.at)
+            else:
+                got = rotowire.parse_games_page(json.loads(c.text()), season, week, stamp)
+                rotowire.save_game_lines(mem, got, season, week, now=c.at)
+        except (ValueError, OSError, EOFError) as e:
+            _bad(c, e)
     ids.resolve_all(mem)
     return mem

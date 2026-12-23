@@ -81,6 +81,47 @@ def test_a_copy_that_cannot_be_saved_does_not_stop_the_refresh(site, tmp_path, c
     assert html == NBA_HTML and day == DAY and "[FAIL] price history" in capsys.readouterr().out
 
 
+def test_half_a_copy_is_never_left_behind(site, monkeypatch, capsys):
+    monkeypatch.setattr(price_history.os, "replace", lambda a, b: (_ for _ in ()).throw(OSError("disk full")))
+    nba_rotowire.download(DAY)
+    assert price_history.copies(nba_rotowire.RAW, DAY) == [] and "[FAIL]" in capsys.readouterr().out
+
+
+def test_an_odds_response_that_cannot_be_read_is_kept_too(site):
+    pages, _ = site
+    pages[nba_rotowire.GAMES_URL] = "<html>down</html>"
+    with pytest.raises(ValueError):
+        nba_rotowire.download(DAY)
+    assert [c.text() for c in price_history.copies(nba_rotowire.RAW, DAY)] == ["<html>down</html>"]
+
+
+def test_pages_imported_by_hand_are_kept(site, tmp_path):
+    (tmp_path / "p.html").write_text(NBA_HTML)
+    (tmp_path / "g.json").write_text(json.dumps(NBA_GAMES))
+    con = _nba(tmp_path)
+    nba_rotowire.import_files(con, tmp_path / "p.html", tmp_path / "g.json", now=T0)
+    assert nba_props.consensus(price_history.replay_nba(con, DAY), DAY) == nba_props.consensus(con, DAY) != {}
+
+
+def test_replay_skips_a_copy_the_refresh_could_not_use(site, tmp_path, capsys):
+    pages, clock = site
+    con = _nba(tmp_path)
+    nba_rotowire.save(con, nba_rotowire.download(DAY), now=clock["now"])
+    clock["now"] += timedelta(hours=1)
+    pages[nba_rotowire.PROPS_URL] = "<script>data: [{broken</script>"
+    with pytest.raises(ValueError):
+        nba_rotowire.save(con, nba_rotowire.download(DAY), now=clock["now"])
+    nfl = db.connect(tmp_path / "fp.db")
+    pages[rotowire.GAMES_URL] = "not json"
+    with pytest.raises(ValueError):
+        rotowire.fetch_game_lines(nfl, 2026, 13)
+    cut = price_history.copies(nba_rotowire.RAW, DAY)[-1].path
+    cut.with_name("props_20261210T170000.000000Z.html.gz").write_bytes(cut.read_bytes()[:12])
+    assert nba_props.consensus(price_history.replay_nba(con, DAY), DAY) == nba_props.consensus(con, DAY)
+    price_history.replay_nfl(nfl, 2026, 13)
+    assert capsys.readouterr().out.count("[skip] price history") == 3
+
+
 def test_replaying_nba_copies_gives_the_market_averages_of_that_moment(site, tmp_path):
     pages, clock = site
     con = _nba(tmp_path)
