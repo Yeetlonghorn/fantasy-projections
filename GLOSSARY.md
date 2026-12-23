@@ -129,6 +129,23 @@ _Avoid_: actual profit (that's what was won)
 **Break-even**:
 The Cash % at which a contest's prizes exactly cover its entry fee: 50% for a double-up paying 2x, about 56% for a 50/50 paying 1.8x.
 
+**Entry plan**:
+How many times to play each built lineup in a double-up or 50/50 (ADR 0036). *Single entry*: the best lineup once, or skip. *Multi entry*: decided by the bankroll or by the user's own choice.
+_Avoid_: portfolio, allocation
+
+**Bankroll**:
+The money the user has set aside for DraftKings. Typed in by the user, never guessed.
+
+**Stake setting**:
+How much of the bankroll growth rule's stake an entry plan uses: Cautious (a quarter), Balanced (half, the default) or Aggressive (all).
+
+**Typical swing**:
+How far a night's profit usually lands from the expected profit: the standard deviation over the simulated nights.
+_Avoid_: variance (on the page), risk
+
+**Even split**:
+The same number of entries spread equally over all the built lineups that may be entered; the comparison row for an entry plan.
+
 **Exposure**:
 The share of the Owner's generated lineups that contain a player.
 

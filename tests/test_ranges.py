@@ -37,7 +37,7 @@ def _nba_con(games=40, swing=4):
     """A: steady scorer, B: same average but scores swing far more, C: a player with no games."""
     con = nba_db.sqlite3.connect(":memory:")
     con.row_factory = nba_db.sqlite3.Row
-    con.executescript(nba_db.SCHEMA)
+    con.executescript(nba_db.SCHEMA + nba_db.CASH_SCHEMA)
     nba_db._migrate(con)
     con.executemany("INSERT INTO players (player_id, full_name, search_name, position) VALUES (?,?,?,?)",
                     [(p, p, p.lower(), "SG") for p in "ABC"])

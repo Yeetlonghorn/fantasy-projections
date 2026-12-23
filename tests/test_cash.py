@@ -206,3 +206,121 @@ def test_a_leftover_nfl_out_is_not_scored_as_out(tmp_path):
     old, new = cash.load_players(con, "nfl", 77, rid)
     assert (old["out"], old["tagged"]) == (False, True)
     assert (new["out"], new["tagged"]) == (True, False)
+
+
+# --------------------------------------------------------------------------- the entry plan on the same nights (ADR 0036)
+@pytest.fixture
+def shown(con):  # noqa: F811
+    """A slate with Cash % worked out for four lineups, one of them with an OUT player."""
+    P = nba_players()
+    P[3]["out"] = True
+    add_slate(con, P)
+    rid = add_run(con, P, LOCK - timedelta(hours=3))
+    add_quantiles(con, rid, P)
+    before = LOCK - timedelta(hours=1)
+    ownership.update_slate(con, "nba", 77, now=before, n=40)
+    f = ownership.latest(con, 77)["lineups"]
+    lus = [f[0], f[1], f[2], f[3][:7] + [P[3]["dk_player_id"]]]
+    return con, rid, before, cash.cash_percent(con, "nba", 77, rid, lus, DU, now=before)
+
+
+def test_plan_uses_the_nights_behind_cash_percent(shown, monkeypatch):
+    con, _, before, res = shown  # noqa: F811
+    monkeypatch.setattr(cash, "play", lambda *a, **k: pytest.fail("the slider must not simulate again"))
+    for give_up in (0, .5, 1):
+        p = cash.plan_entries(con, "nba", res["cash_id"], "choice", max_entries=12, give_up=give_up, now=before)
+        assert sum(p["counts"]) == 12 and p["counts"][3] == 0 and p["left_out"] == [3] and p["share"] == pytest.approx(.12)
+        assert p["plan"]["profit"] == pytest.approx(sum(c * r["profit"] for c, r in zip(p["counts"], res["lineups"])))
+    p = cash.plan_entries(con, "nba", res["cash_id"], "single", now=before)
+    best = max(range(4), key=lambda i: res["lineups"][i]["cash"])
+    assert p["counts"] == [int(i == best and res["lineups"][i]["profit"] > 0) for i in range(4)]
+
+
+def test_plan_is_saved_on_the_cash_percent_row(shown):
+    con, _, before, res = shown  # noqa: F811
+    for kw in (dict(way="choice", max_entries=12, give_up=.2), dict(way="single"),
+               dict(way="choice", max_entries=12, give_up=.7)):
+        p = cash.plan_entries(con, "nba", res["cash_id"], now=before, **kw)
+    rows = con.execute("SELECT plan FROM cash_predictions").fetchall()
+    assert len(rows) == 1
+    saved = json.loads(rows[0]["plan"])
+    assert list(saved) == ["single", "choice"]                    # the last one of each way, the one shown last at the end
+    assert saved["choice"]["counts"] == p["counts"] and saved["choice"]["give_up"] == .7
+    assert saved["choice"]["max_entries"] == 12 and saved["choice"]["plan"]["entries"] == 12
+
+
+def test_plan_is_refused_after_lock(shown):
+    con, _, before, res = shown  # noqa: F811
+    with pytest.raises(ValueError, match="before lock"):
+        cash.plan_entries(con, "nba", res["cash_id"], "single", now=LOCK)
+    assert con.execute("SELECT plan FROM cash_predictions").fetchone()["plan"] is None
+
+
+def test_nba_gets_a_bankroll_plan_too(shown):
+    con, _, before, res = shown  # noqa: F811
+    p = cash.plan_entries(con, "nba", res["cash_id"], "bankroll", max_entries=5, bankroll=1e6, now=before)
+    best = max(range(3), key=lambda i: res["lineups"][i]["profit"])          # the fourth has an OUT player
+    good = res["lineups"][best]["profit"] > 0
+    assert p["counts"] == [5 * int(good and i == best) for i in range(4)] and p["skip"] == (None if good else "break_even")
+    saved = json.loads(con.execute("SELECT plan FROM cash_predictions").fetchone()["plan"])["bankroll"]
+    assert saved["bankroll"] == 1e6 and saved["stake"] == "balanced"
+
+
+def test_plan_asks_for_new_cash_percent_when_the_nights_are_gone_or_someone_is_ruled_out(shown):
+    con, rid, before, res = shown  # noqa: F811
+    con.execute("UPDATE fp_projections SET status = 'OUT' WHERE run_id = ? AND player_id ="
+                " (SELECT player_id FROM fp_projections WHERE run_id = ? AND status IS NOT 'OUT' LIMIT 1)", (rid, rid))
+    with pytest.raises(cash.StaleCash, match="OUT"):
+        cash.plan_entries(con, "nba", res["cash_id"], "single", now=before)
+    cash._KEPT.clear()                                          # a server restart
+    with pytest.raises(cash.StaleCash):
+        cash.plan_entries(con, "nba", res["cash_id"], "single", now=before)
+
+
+def test_an_nba_player_ruled_out_in_a_newer_run_stops_the_plan(shown):
+    con, rid, before, res = shown  # noqa: F811
+    lu = json.loads(con.execute("SELECT lineups FROM cash_predictions").fetchone()[0])[0]
+    P = nba_players()
+    add_run(con, P, LOCK - timedelta(hours=2))                    # newer projections, nobody new OUT: the plan stands
+    assert cash.plan_entries(con, "nba", res["cash_id"], "single", now=before)["way"] == "single"
+    p = next(p for p in P if p["dk_player_id"] == lu[0])
+    p["out"] = True
+    add_run(con, P, LOCK - timedelta(minutes=90))
+    with pytest.raises(ValueError, match="Ruled OUT since") as e:
+        cash.plan_entries(con, "nba", res["cash_id"], "single", now=before)
+    assert p["name"] in str(e.value) and not isinstance(e.value, cash.StaleCash)     # new Cash % would not help
+
+
+def test_only_the_last_few_nights_are_kept(shown):
+    con, rid, before, res = shown  # noqa: F811
+    lus = json.loads(con.execute("SELECT lineups FROM cash_predictions").fetchone()[0])
+    for _ in range(cash.NIGHTS_KEPT):
+        cash.cash_percent(con, "nba", 77, rid, lus, DU, now=before)
+    assert len(cash._KEPT) == cash.NIGHTS_KEPT and ("nba", res["cash_id"]) not in cash._KEPT
+
+
+def test_old_databases_get_the_plan_column(tmp_path):
+    from fp import db, nba_db
+    for mod, name in ((db, "fp.db"), (nba_db, "nba.db")):
+        c = mod.connect(tmp_path / name)
+        c.executescript("DROP TABLE cash_predictions; CREATE TABLE cash_predictions (cash_id INTEGER PRIMARY KEY,"
+                        " draft_group_id INTEGER, cash TEXT); INSERT INTO cash_predictions (cash) VALUES ('[0.5]');")
+        c.close()
+        nba_db._ready.clear()                                     # as a new process would open it
+        c = mod.connect(tmp_path / name)
+        c.execute("UPDATE cash_predictions SET plan = ?", ('{"single": 1}',))
+        assert tuple(c.execute("SELECT cash, plan FROM cash_predictions").fetchone()) == ("[0.5]", '{"single": 1}')
+        c.close()
+
+
+def test_the_page_is_told_to_work_out_cash_percent_again(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from fp import db, nba_db
+    from fp.api.app import app
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "fp.db")
+    monkeypatch.setattr(nba_db, "DB_PATH", tmp_path / "nba.db")
+    post = lambda **kw: TestClient(app).post("/api/cash/plan", json=dict(dict(sport="nba", cash_id=987654), **kw))  # noqa: E731
+    assert post(way="single").status_code == 409
+    assert post(way="bankroll", max_entries=5, bankroll=100).status_code == 409
+    assert post(sport="nhl", way="single").status_code == 422

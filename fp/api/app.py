@@ -1020,7 +1020,7 @@ class CashRequest(BaseModel):
 def cash_percent(req: CashRequest):
     """{lineups [{cash 0-1, profit, ownership (total projected %), tagged [names], out [names]}], average, break_even, nights {bad, typical, good}
     (how many of the lineups cash, 10th / 50th / 90th percentile), field {source 'saved'|'simulated', lineups},
-    missing [names without simulated numbers]}. 422 with a plain reason when it cannot be worked out
+    missing [names without simulated numbers], cash_id (for /api/cash/plan)}. 422 with a plain reason when it cannot be worked out
     (after lock, a run without saved simulated numbers, an impossible contest). Saved before lock to be scored."""
     from fp.dfs import cash
     if req.sport not in ("nfl", "nba"):
@@ -1029,6 +1029,42 @@ def cash_percent(req: CashRequest):
     try:
         return cash.cash_percent(con, req.sport, req.draft_group_id, req.run_id, req.lineups,
                                  req.model_dump(include={"entries", "paid", "fee", "prize"}))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        con.close()
+
+
+class EntryPlanRequest(BaseModel):
+    """Entry plan (ADR 0036) for the lineups of one /api/cash answer. way: single | bankroll | choice.
+    max_entries: bankroll and choice. stake: cautious | balanced | aggressive. give_up: the slider, 0 = most profit,
+    1 = smallest swings."""
+    sport: str
+    cash_id: int
+    way: str
+    max_entries: Optional[int] = None
+    bankroll: Optional[float] = Field(None, le=1e9)
+    stake: str = "balanced"
+    give_up: float = 0.0
+
+
+@app.post("/api/cash/plan")
+def cash_plan(req: EntryPlanRequest):
+    """{way, counts [entries per lineup], skip None|'break_even'|'bankroll', limit ($ of expected profit the slider
+    allows giving up), share (of the contest's entries), left_out [lineups with a player who
+    scores 0], plan / best / even {counts, entries, cost, profit, swing, lose, all_miss}}. Does not simulate again.
+    409: call /api/cash again first (server restarted, or the OUT players changed). 422 with a plain reason when
+    there is no plan. Saved before lock to be scored."""
+    from fp.dfs import cash
+    if req.sport not in ("nfl", "nba"):
+        raise HTTPException(422, "sport must be nfl or nba")
+    con = nba_db.connect() if req.sport == "nba" else _con()
+    try:
+        return cash.plan_entries(con, **req.model_dump())
+    except cash.StaleCash as e:
+        raise HTTPException(409, str(e))
     except ValueError as e:
         raise HTTPException(422, str(e))
     except sqlite3.OperationalError:
