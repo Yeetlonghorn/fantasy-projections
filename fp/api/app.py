@@ -1020,7 +1020,7 @@ def cash_percent(req: CashRequest):
 
 
 class EntryPlanRequest(BaseModel):
-    """Entry plan (ADR 0033) for the lineups of one /api/cash answer. way: single | bankroll (NFL only) | choice.
+    """Entry plan (ADR 0033) for the lineups of one /api/cash answer. way: single | bankroll | choice.
     max_entries: bankroll and choice. stake: cautious | balanced | aggressive. give_up: the slider, 0 = most profit,
     1 = smallest swings."""
     sport: str

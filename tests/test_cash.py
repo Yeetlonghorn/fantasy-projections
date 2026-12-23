@@ -248,13 +248,21 @@ def test_plan_is_saved_on_the_cash_percent_row(shown):
     assert saved["choice"]["max_entries"] == 12 and saved["choice"]["plan"]["entries"] == 12
 
 
-def test_plan_is_refused_after_lock_and_for_an_nba_bankroll(shown):
+def test_plan_is_refused_after_lock(shown):
     con, _, before, res = shown  # noqa: F811
     with pytest.raises(ValueError, match="before lock"):
         cash.plan_entries(con, "nba", res["cash_id"], "single", now=LOCK)
-    with pytest.raises(ValueError, match="2 of 6"):
-        cash.plan_entries(con, "nba", res["cash_id"], "bankroll", max_entries=5, bankroll=100, now=before)
     assert con.execute("SELECT plan FROM cash_predictions").fetchone()["plan"] is None
+
+
+def test_nba_gets_a_bankroll_plan_too(shown):
+    con, _, before, res = shown  # noqa: F811
+    p = cash.plan_entries(con, "nba", res["cash_id"], "bankroll", max_entries=5, bankroll=1e6, now=before)
+    best = max(range(3), key=lambda i: res["lineups"][i]["profit"])          # the fourth has an OUT player
+    good = res["lineups"][best]["profit"] > 0
+    assert p["counts"] == [5 * int(good and i == best) for i in range(4)] and p["skip"] == (None if good else "break_even")
+    saved = json.loads(con.execute("SELECT plan FROM cash_predictions").fetchone()["plan"])["bankroll"]
+    assert saved["bankroll"] == 1e6 and saved["stake"] == "balanced"
 
 
 def test_plan_asks_for_new_cash_percent_when_the_nights_are_gone_or_someone_is_ruled_out(shown):
@@ -313,6 +321,5 @@ def test_the_page_is_told_to_work_out_cash_percent_again(tmp_path, monkeypatch):
     monkeypatch.setattr(nba_db, "DB_PATH", tmp_path / "nba.db")
     post = lambda **kw: TestClient(app).post("/api/cash/plan", json=dict(dict(sport="nba", cash_id=987654), **kw))  # noqa: E731
     assert post(way="single").status_code == 409
-    r = post(way="bankroll", max_entries=5, bankroll=100)
-    assert r.status_code == 422 and "NBA" in r.json()["detail"]
+    assert post(way="bankroll", max_entries=5, bankroll=100).status_code == 409
     assert post(sport="nhl", way="single").status_code == 422

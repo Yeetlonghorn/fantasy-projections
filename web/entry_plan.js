@@ -5,9 +5,8 @@
 //   -> {run(), count(i): entries of lineup i or null, clear()}
 function entryPlan(o){
   const KEY="fp.entryPlan."+o.sport,NBA=o.sport==="nba";
-  let P={multi:false,how:NBA?"choice":"bankroll",max:10,bankroll:"",stake:"balanced",give:50};
+  let P={multi:false,how:"bankroll",max:10,bankroll:"",stake:"balanced",give:50};
   try{P=Object.assign(P,JSON.parse(localStorage.getItem(KEY)||"null"))}catch(e){}
-  if(NBA)P.how="choice";
   let R=null,err="",busy=false,seq=0,timer=null,retried=false,waiting=false,again=false;
   const way=()=>P.multi?P.how:"single";
   const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(P))}catch(e){}};
@@ -20,10 +19,10 @@ function entryPlan(o){
   o.el.innerHTML=`<h2>Entry plan</h2><div class="settings cashset epset"></div><div class="epout"></div>`;
   const set=o.el.querySelector(".epset"),out=o.el.querySelector(".epout");
   function controls(){
-    const opt=(v,l,cur,dis)=>`<option value="${v}"${v===cur?" selected":""}${dis?" disabled":""}>${l}</option>`;
+    const opt=(v,l,cur)=>`<option value="${v}"${v===cur?" selected":""}>${l}</option>`;
     set.innerHTML=`<label>Entries allowed<select data-e="multi">${opt("0","Single entry",P.multi?"1":"0")}${opt("1","Multi entry",P.multi?"1":"0")}</select></label>`+
       (!P.multi?"":`<label title="The most entries you will play, over all contests with this fee and payout">Most entries<input type="number" data-e="max" value="${esc(P.max)}" min="1" max="500" step="1"></label>`+
-      `<label>Decide by<select data-e="how">${opt("bankroll",NBA?"My bankroll (not for NBA yet)":"My bankroll",P.how,NBA)}${opt("choice","My own choice",P.how)}</select></label>`+
+      `<label>Decide by<select data-e="how">${opt("bankroll","My bankroll",P.how)}${opt("choice","My own choice",P.how)}</select></label>`+
       (P.how==="bankroll"?`<label title="The money you set aside for DraftKings">Bankroll ($)<input type="number" data-e="bankroll" value="${esc(P.bankroll)}" min="0" step="any" placeholder="Enter yours"></label>`+
         `<label title="How much of the growth rule's stake to use. Balanced leaves room for Cash % being too high.">Stake<select data-e="stake">${opt("cautious","Cautious (quarter)",P.stake)}${opt("balanced","Balanced (half)",P.stake)}${opt("aggressive","Aggressive (full)",P.stake)}</select></label>`
         :`<label class="epslide">Profit against swings<span class="eprange"><span>Most profit</span><input type="range" data-e="give" min="0" max="100" step="5" value="${esc(P.give)}" aria-label="From most profit to smallest swings"><span>Smallest swings</span></span></label>`));
@@ -53,7 +52,7 @@ function entryPlan(o){
     if(R.share>.1)notes.push(`<span class="tagw">⚠ ${lots(n)} is ${pct(R.share)} of the contest's ${o.cash().contest.entries}. Your entries don't compete with each other in these numbers, so above 10% they look better than they are. Spread over several contests this matters less.</span>`);
     if(R.best.entries>1)notes.push("Playing one lineup several times may need several contests with the same fee and payout, if a contest won't accept the same lineup again. DraftKings' rule on this was not checked.");
     if(R.left_out.length)notes.push(`Never entered, because a player is OUT or has no simulated numbers: ${R.left_out.map(i=>"#"+(i+1)).join(", ")}.`);
-    if(NBA)notes.push("There is no bankroll plan for NBA yet: NBA Cash % beat a simple guess in only 2 of 6 past contests. Every number here rests on it.");
+    if(NBA)notes.push('<span class="tagw">⚠ NBA Cash % beat a simple guess in only 2 of 6 past contests, and every number here rests on it.</span>');
     notes.push("Counted over 4,000 simulated nights: Cash % gaps under about 1 point may be noise. Your own entries don't compete with each other. Not proven yet: no plan has been scored against real results.");
     const mine=["This plan",R.plan,true];
     const rows=R.way==="single"?[none?[`Best lineup, #${best+1}, if played`,R.best]:mine]

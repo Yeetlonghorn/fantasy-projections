@@ -234,8 +234,6 @@ def plan_entries(con, sport: str, cash_id: int, way: str, max_entries: Optional[
     Saved on that request's cash_predictions row, the last plan of each way. ValueError with a plain reason when there
     is none; StaleCash when Cash % must be worked out again first."""
     now = now or datetime.now(timezone.utc)
-    if sport == "nba" and way == "bankroll":
-        raise ValueError("No bankroll plan for NBA yet: NBA Cash % beat a simple guess in only 2 of 6 past contests.")
     with _KEPT_LOCK:
         kept = _KEPT.get((sport, cash_id))
     if kept is None:

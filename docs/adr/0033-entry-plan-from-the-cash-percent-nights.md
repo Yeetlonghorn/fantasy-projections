@@ -7,7 +7,7 @@ The Owner asked whether several lineups reduce variance in double-ups and 50/50s
 - **My bankroll**: the counts with the highest expected profit - variance / (2 x stake x bankroll), the Kelly growth rule. Fewer entries than allowed, or none, is a valid answer: a small bankroll calls for fewer entries before it calls for more lineups. It never costs more than the bankroll.
 - **Half stake by default** (a quarter and the full stake are the other settings), because a Cash % that is too high would make the full rule enter too much.
 - **My own choice** ignores the bankroll and plays all the entries: the smallest swing within a limit on the expected profit given up, set with a slider. Its far end is the smallest swing that is not expected to earn less than an even split; without that floor it filled up with the weakest lineup, because one that nearly always misses swings little. The Owner wants someone with a big bankroll to be able to prefer calmer nights. A fixed limit as the only rule was rejected.
-- **No bankroll plan for NBA** until its Cash % shows skill: it beat a simple guess in only 2 of 6 past contests.
+- **NBA gets the bankroll plan too** (Owner, 2026-12-23), although its Cash % beat a simple guess in only 2 of 6 past contests. Holding it back until NBA Cash % shows skill was the first plan; the page warns instead.
 - **Counted, not modeled**: no assumed correlation between lineups. The user's own entries do not compete with each other in the nights, so the page warns above 10% of a contest.
 - **A lineup with a player who scores 0** (OUT, or no simulated numbers) is never entered: it nearly always misses, which looks like a small swing.
 - **It only chooses among built lineups** (ADR 0010, 0029).
