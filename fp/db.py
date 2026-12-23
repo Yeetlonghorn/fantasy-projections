@@ -270,6 +270,22 @@ CREATE TABLE IF NOT EXISTS dk_contest_players (
     PRIMARY KEY (contest_key, name, roster_position)
 );
 
+-- Actual EV per finished contest (fp.dfs.contest_ev, ADR 0034), saved by fp.contests.save_ev. One row per contest,
+-- dropped when its results file is uploaded again. method: fp.contests.EV_METHOD; rows of an older one are ignored.
+CREATE TABLE IF NOT EXISTS contest_ev (
+    contest_key      TEXT PRIMARY KEY,
+    method           INTEGER NOT NULL,
+    created_at       TEXT NOT NULL,
+    detail           TEXT NOT NULL          -- JSON: what fp.dfs.contest_ev.work_out returns
+);
+
+-- What each place of a contest pays, typed in by the Owner: DraftKings' files don't say it (fp.contests.save_payouts).
+CREATE TABLE IF NOT EXISTS dk_contest_payouts (
+    contest_key      TEXT PRIMARY KEY,
+    payouts          TEXT NOT NULL,         -- JSON: [[first place, last place, dollars each], ...]
+    saved_at         TEXT NOT NULL
+);
+
 -- Contests the Owner deleted on the Contests page. Their rows above stay, but every total and list leaves them out,
 -- so uploading the entry history again does not bring them back and a delete can be undone.
 CREATE TABLE IF NOT EXISTS dk_deleted_contests (

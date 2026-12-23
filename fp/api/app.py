@@ -1169,6 +1169,10 @@ class ContestIds(BaseModel):
     ids: List[str]
 
 
+class ContestPayouts(BaseModel):
+    text: str = Field("", max_length=20000)
+
+
 async def _csv_body(request: Request) -> str:
     raw = await request.body()
     if not raw.strip():
@@ -1275,6 +1279,46 @@ def contest_detail(contest_key: str):
         raise HTTPException(404, "no such contest")
     finally:
         con.close()
+
+
+@app.put("/api/contests/{contest_key}/payouts")
+def contest_save_payouts(contest_key: str, body: ContestPayouts):
+    """What each place pays, typed in by the Owner; empty text removes it. 422 with a plain reason."""
+    from fp import contests
+    con = _con()
+    try:
+        return {"payouts": contests.save_payouts(con, contest_key, body.text)}
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        con.close()
+
+
+@app.post("/api/contests/{contest_key}/ev")
+def contest_actual_ev(contest_key: str):
+    """Work out and save the actual EV of the Owner's entries against the contest's real lineups; shape:
+    fp.dfs.contest_ev.work_out. 422 with a plain reason when it can't be. Takes seconds."""
+    from fp import contests
+    from fp.dfs import contest_ev
+    fcon = ncon = None
+    try:
+        fcon = _con()
+        info = contests.ev_contest(fcon, contest_key)
+        if info["problem"]:
+            raise ValueError(info["problem"])
+        if info["sport"] == "nba":
+            ncon = nba_db.connect()
+        return contest_ev.update(fcon, ncon or fcon, contest_key)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        for c in (fcon, ncon):
+            if c is not None:
+                c.close()
 
 
 @app.get("/api/snapshot")

@@ -109,6 +109,15 @@ def test_import_results_and_detail(con, tmp_path):
     assert d["top_owned"][0]["name"] == "Nikola Jokic"
 
 
+def test_ownership_adds_up_a_players_slots(con, tmp_path):
+    rows = NBA_RESULTS.replace("Stephen Curry,G,40.10%,45", "Nikola Jokic,UTIL,10.05%,70.25")
+    contests.import_history(con, HISTORY, raw_dir=tmp_path)
+    contests.import_results(con, rows, file_name="contest-standings-222222.csv", raw_dir=tmp_path)
+    d = contests.contest(con, "222222")
+    assert d["top_owned"][0]["name"] == "Nikola Jokic" and d["top_owned"][0]["pct_drafted"] == pytest.approx(65.25)
+    assert d["mine"][0]["lineup"][0]["pct_drafted"] == pytest.approx(65.25)
+
+
 def test_results_contest_key_from_history(con, tmp_path):
     contests.import_history(con, HISTORY, raw_dir=tmp_path)
     r = contests.import_results(con, NBA_RESULTS, file_name="download.csv", raw_dir=tmp_path)

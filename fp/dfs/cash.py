@@ -81,15 +81,21 @@ def summarize(won: np.ndarray, fee: float, prize: float) -> dict:
     }
 
 
+def slate_draws(sport: str, players: List[dict], seed: Sequence[int], n: int) -> tuple:
+    """([players + 1, n] DK points with players of a game moving together, the random generator to go on with). The
+    last row is 0: anyone not in the slate's projections. OUT players and those without saved numbers score 0."""
+    rng = np.random.default_rng([abs(int(x)) for x in seed])     # imported slates have negative ids
+    q = np.array([np.zeros(QUANTILES) if p.get("out") or p.get("q") is None else p["q"] for p in players])
+    draws = together.move_together(sport, players, player_draws(q, n, rng), seed=int(rng.integers(2 ** 31)))
+    return np.vstack([draws, np.zeros((1, n))]), rng
+
+
 def slate_scores(sport: str, players: List[dict], groups: Sequence[List[List[int]]], seed: Sequence[int] = (0,),
                  n: int = N_SIMS) -> tuple:
     """([scores [lineups, n] of each group of lineups, all in the same simulated games], the random generator after
     it). players and lineups as in simulate."""
-    rng = np.random.default_rng([abs(int(x)) for x in seed])     # imported slates have negative ids
+    draws, rng = slate_draws(sport, players, seed, n)
     at = {p["dk_player_id"]: i for i, p in enumerate(players)}
-    q = np.array([np.zeros(QUANTILES) if p.get("out") or p.get("q") is None else p["q"] for p in players])
-    draws = together.move_together(sport, players, player_draws(q, n, rng), seed=int(rng.integers(2 ** 31)))
-    draws = np.vstack([draws, np.zeros((1, n))])      # anyone not in the slate's projections scores 0
     pick = lambda lus: [[at.get(d, len(players)) for d in lu] for lu in lus]  # noqa: E731
     return [lineup_scores(draws, pick(g)) for g in groups], rng
 
@@ -125,7 +131,8 @@ def load_players(con, sport: str, gid: int, run_id: int) -> List[dict]:
         run = con.execute("SELECT season, week FROM projection_runs WHERE run_id = ?", (run_id,)).fetchone()
         nfl = injuries.week_statuses(con, run["season"], run["week"]) if run else {}
     rows = con.execute(
-        f"""SELECT s.dk_player_id, s.player_id, s.name, s.team, s.position, s.game_id, p.mean AS proj,
+        f"""SELECT s.dk_player_id, s.player_id, s.name, s.team, s.position, s.roster_positions, s.game_id,
+                   p.mean AS proj,
                    {status} AS status, {out_col} AS minutes_source, q.q
             FROM dk_salaries s
             LEFT JOIN fp_projections p ON p.player_id = s.player_id AND p.run_id = ? AND p.scoring = 'dk'
@@ -135,8 +142,9 @@ def load_players(con, sport: str, gid: int, run_id: int) -> List[dict]:
     for r in rows:
         st = r["status"] if sport == "nba" else (nfl.get(r["player_id"]) or {}).get("status")
         is_out = (st == "OUT" or r["minutes_source"] == "out") if sport == "nba" else st in NFL_OUT
-        out.append({"dk_player_id": r["dk_player_id"], "name": r["name"], "team": r["team"],
-                    "position": r["position"], "game_id": r["game_id"], "proj": r["proj"], "out": bool(is_out),
+        out.append({"dk_player_id": r["dk_player_id"], "player_id": r["player_id"], "name": r["name"],
+                    "team": r["team"], "position": r["position"], "roster_positions": r["roster_positions"],
+                    "game_id": r["game_id"], "proj": r["proj"], "out": bool(is_out),
                     "tagged": st in (NBA_TAGGED if sport == "nba" else NFL_TAGGED),
                     "q": unpack_quantiles(r["q"]) if r["q"] is not None and r["proj"] is not None else None})
     return out

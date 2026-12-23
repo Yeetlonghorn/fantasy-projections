@@ -15,9 +15,16 @@
 #chart svg{display:block;width:100%;height:220px}
 #tip{position:absolute;pointer-events:none;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:4px 8px;font-size:12px;white-space:nowrap}
 #list tbody tr.clk{cursor:pointer}
+#list td:nth-child(4){white-space:normal}
 #list tr.sub>td{background:var(--panel2);padding:8px 12px;text-align:left;white-space:normal}
 .lu{width:auto;margin:6px 0 10px}
 .lu td,.lu th{padding:2px 8px}
+.addpay{color:var(--acc);text-decoration:underline}
+.pay{margin:8px 0 12px;max-width:640px}
+html.mobile .pay{position:sticky;left:12px;width:calc(100vw - 48px)} /* the table scrolls sideways, the form stays in view */
+.pay summary{cursor:pointer;color:var(--acc)}
+.pay textarea{width:100%;box-sizing:border-box;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:6px 8px;font:inherit;font-variant-numeric:tabular-nums}
+.paymsg{color:var(--bad)}
 .ok{color:var(--good);font-weight:700}
 #msg{margin:4px 0;min-height:18px}
 #msg.err{color:var(--bad)}
