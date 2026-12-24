@@ -1,7 +1,7 @@
 // Locked lineups (NFL and NBA optimizers): lock a built lineup to save it on the server, late swap from it later.
 // Loaded before optimizer.js; uses its $, esc, LS and lowMkt helpers when called.
 // o: {sport, S (page state), pre (element id prefix), startKey, fmt(utc), next() -> next start time,
-//     badge(p), chips(p), changed() -> save + redraw the page}
+//     badge(p), chips(p), changed() -> save + redraw the page, open(players, words) -> show as your lineup, listed() -> list loaded}
 function lockedLineups(o){
   const {S,pre}=o,el=id=>$(pre+id),ms=t=>new Date(t).getTime();
   const keyOf=ps=>ps.map(p=>p.slot+":"+p.dk_player_id).sort().join(",");
@@ -24,18 +24,20 @@ function lockedLineups(o){
     const g=S.dg;if(g!==dg){dg=g;list=[];sure=null;msg("");err("");draw()}
     if(!g)return;
     const j=await call(`/api/locked_lineups?sport=${o.sport}&draft_group_id=${g}`);
-    if(j&&g===S.dg){list=j;draw()}
+    if(j&&g===S.dg){list=j;draw();if(o.listed)o.listed()}
   }
-  const saved=lu=>S.lusDg===dg?list.find(x=>keyOf(x.players)===keyOf(lu.players)):null;
+  const same=lu=>list.find(x=>keyOf(x.players)===keyOf(lu.players)),saved=lu=>S.lusDg===dg?same(lu):null;
+  const post=(lu,g)=>call("/api/locked_lineups",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sport:o.sport,draft_group_id:g,
+    players:lu.players.map(p=>({dk_player_id:p.dk_player_id,slot:p.slot,proj:p.proj}))})});
   async function toggle(lu){
-    err("");const have=saved(lu),g=S.lusDg;
-    const j=have?await call("/api/locked_lineups/"+have.id,{method:"DELETE"})
-      :await call("/api/locked_lineups",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sport:o.sport,draft_group_id:g,
-        players:lu.players.map(p=>({dk_player_id:p.dk_player_id,slot:p.slot,proj:p.proj}))})});
+    err("");const have=saved(lu);
+    const j=have?await call("/api/locked_lineups/"+have.id,{method:"DELETE"}):await post(lu,S.lusDg);
     if(!j)return;
     if(!have)tab("lineups");
     await load();
   }
+  // the lineup at the top of the page (fast_lineup.js), always of the slate on screen
+  async function keep(lu){err("");const j=await post(lu,S.dg);if(!j)return false;tab("lineups");await load();return true}
   // today's numbers for a saved player: his pool row, else his left-out row (NBA: OUT / no projection), else as saved
   function now(p){
     const q=S.pool.find(x=>x.dk_player_id===p.dk_player_id);if(q)return {...p,...q,slot:p.slot,inPool:true};
@@ -66,22 +68,24 @@ function lockedLineups(o){
     el("lllist").innerHTML=list.length?list.map((x,i)=>{
       const ps=x.players.map(now),miss=ps.filter(p=>!p.inPool).length,pts=ps.reduce((a,p)=>a+(p.proj||0),0);
       return `<div class="ll"><div class="h"><b>${i+1}</b><span title="Projection now; ${x.proj.toFixed(1)} when locked">${pts.toFixed(1)} pts</span><span>$${x.salary.toLocaleString()}</span><span class="sp"></span>
-      <button data-sw="${x.id}" title="Lock the players whose games have started in their slots and leave the rest open for the optimizer">Late swap</button><button data-rm="${x.id}">${sure===x.id?"Sure?":"Remove"}</button></div>
+      <button data-op="${x.id}" title="Show it as your lineup at the top of the page">Open</button><button data-sw="${x.id}" title="Lock the players whose games have started in their slots and leave the rest open for the optimizer">Late swap</button><button data-rm="${x.id}">${sure===x.id?"Sure?":"Remove"}</button></div>
       ${miss?`<div class="err">${miss} player${miss===1?" has":"s have"} no projection now.</div>`:""}<table>`+
       ps.map(p=>{const go=startedBy(p,t);return `<tr class="${go?"go":""}"><td class="mut">${esc(p.slot)}</td><td class="l" title="${esc(p.name)}"><div class="nm">${o.badge(p)}<span class="n">${esc(p.name)}</span>${p.inPool?o.chips(p)+lowMkt(p):`<span class="miss">${esc(p.why)}</span>`}</div></td><td class="mut">${esc(p.team)}</td><td class="mut">${go?'<span title="Game started: he can no longer be swapped">🔒</span>':esc(o.fmt(start(p)))}</td><td>${p.proj==null?"–":p.proj.toFixed(1)}</td></tr>`}).join("")+"</table></div>"}).join("")
       :'<div class="mut">No locked lineups on this slate yet. Press Lock on a lineup below to save it here.</div>';
     el("lllist").querySelectorAll("[data-sw]").forEach(b=>b.onclick=()=>swap(list.find(x=>x.id===+b.dataset.sw)));
+    el("lllist").querySelectorAll("[data-op]").forEach(b=>b.onclick=()=>{const x=list.find(y=>y.id===+b.dataset.op);o.open(x.players,`Opened locked lineup ${list.indexOf(x)+1}.`)});
     el("lllist").querySelectorAll("[data-rm]").forEach(b=>b.onclick=async()=>{const id=+b.dataset.rm;
       if(sure!==id){sure=id;draw();return} // second press removes
       sure=null;err("");if(await call("/api/locked_lineups/"+id,{method:"DELETE"}))await load();else draw()});
     marks();
   }
   // Lock buttons on the lineup cards (data-lk = index into S.lus)
-  const btn=i=>`<button class="tg lock" data-lk="${i}"></button>`;
+  const btn=i=>`<button class="tg lock" data-lk="${i}"></button> <button class="tg" data-op="${i}" title="Show it as your lineup at the top of the page">Open</button>`;
   function marks(){el("cards").querySelectorAll("[data-lk]").forEach(b=>{const lu=S.lus[+b.dataset.lk];if(!lu)return;
     const on=!!saved(lu);b.classList.toggle("on",on);b.textContent=on?"Locked":"Lock";
     b.title=on?"Saved in Locked lineups. Press to remove it.":"Save this lineup in Locked lineups, to late swap from it later";
     b.onclick=async()=>{b.disabled=true;await toggle(lu);b.disabled=false}})}
+  el("cards").addEventListener("click",e=>{const b=e.target.closest("[data-op]");if(b)o.open(S.lus[+b.dataset.op].players,`Opened lineup #${+b.dataset.op+1}.`)});
   tab(LS(TAB)==="lineups"?"lineups":"players");
-  return {load,btn,marks,draw};
+  return {load,btn,marks,draw,keep,saved:same,get list(){return S.dg===dg?list:[]}};
 }

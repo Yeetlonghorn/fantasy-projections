@@ -1,4 +1,4 @@
-// Column alignment for every table on the page: a column whose widest value
+// Column alignment for every table on the page (class "fixed" = the table sets its own): a column whose widest value
 // fits under its header is centered under it; a column with a value wider
 // than its header is left-aligned. Re-runs whenever a table is redrawn or
 // shown (sport switch, tabs, hidden toggles) and on resize.
@@ -34,7 +34,7 @@
   function run() {
     if (queued) return;
     queued = true;
-    requestAnimationFrame(() => { queued = false; document.querySelectorAll("table").forEach(alignTable); });
+    requestAnimationFrame(() => { queued = false; document.querySelectorAll("table:not(.fixed)").forEach(alignTable); });
   }
   new MutationObserver(run).observe(document.documentElement, {
     childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class", "data-sport"],

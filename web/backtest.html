@@ -1,57 +1,58 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Backtest</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"><script>document.documentElement.dataset.sport=localStorage.getItem("fp.sport")==="nba"?"nba":"nfl"</script><script src="mobile.js"></script><link rel="stylesheet" href="style.css">
 <style>
-.banner{background:var(--warn);color:#000;font-weight:700;font-size:15px;padding:10px 14px;border-radius:4px;margin-bottom:8px}
+.banner{background:var(--lock);font-weight:700;font-size:15px;padding:10px 14px;margin-bottom:8px}
 .explain{margin:0 0 12px;max-width:900px}
 .bcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;margin-bottom:12px}
-.bcards .panel h2{margin:0 0 6px;font-size:13px}
+.bcards .panel h2{margin:0 0 6px}
 .bcards p{margin:3px 0}
 .bcards b{font-variant-numeric:tabular-nums}
 .splits{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px}
 .splits table{width:auto}
-#days tr.sel{background:var(--panel2)}
+#days tr.sel td{background:#FFE6A3}
 #days tbody tr{cursor:pointer}
 td.out-of-band{color:var(--bad);font-weight:700}
 .small{font-size:12px}
-h3{font-size:13px;margin:14px 0 6px}
-.bsec{margin-top:26px;padding-top:6px;border-top:1px solid var(--line,#333)}
-.bsec h2{font-size:15px;margin:10px 0 6px}
-.small-banner{display:inline-block;white-space:normal;max-width:170px;text-align:left;background:var(--warn);color:#000;font-weight:700;font-size:11px;padding:2px 6px;border-radius:3px}
+h3{margin:16px 0 6px}
+.bsec{margin-top:26px;padding-top:6px;border-top:3px solid var(--fg)}
+.bsec h2{margin:10px 0 6px}
+.small-banner{display:inline-block;white-space:normal;max-width:170px;text-align:left;background:var(--lock);font-weight:700;font-size:11px;padding:2px 6px}
 #cmp th:last-child{white-space:normal}#cmp tr.clk{cursor:pointer}
 #cmp td.l:last-child{white-space:normal}
 #cmp tr.sub>td{background:var(--panel2);padding:6px 10px}
 .subt{width:auto;margin:4px 0}
 #tune tr.best td{font-weight:700}
-.good{color:var(--good,#3fb950)}.bad{color:var(--bad)}
-caption{text-align:left;color:var(--mut,#888);font-size:12px;padding:4px 0}
+.good{color:var(--good)}.bad{color:var(--bad)}
+caption{text-align:left;color:var(--mut);font-size:12px;padding:4px 0}
 #tunestat td.best{font-weight:700}
 ul.small{margin:8px 0;padding-left:18px}
 .sc{margin-bottom:14px}
-.sc>h2{font-size:15px;margin:4px 0}
+.sc>h2{font-size:clamp(34px,3.6vw,46px);margin:4px 0}
 .sc .panel{margin-bottom:10px}
-.sc .panel>h3{display:flex;gap:10px;align-items:center;font-size:14px;margin:0 0 4px}
-.sc h4{font-size:12px;color:var(--mut);margin:12px 0 2px}
+.sc .panel>h3{display:flex;gap:10px;align-items:center;font:800 24px/1 var(--head);margin:0 0 4px}
+.sc .panel>h3 .mut,.sc .panel>h3 small{font:500 13px "Libre Franklin",sans-serif}
+.sc h4{font-size:14px;margin:12px 0 2px}
 .sline{display:grid;grid-template-columns:minmax(210px,1.5fr) minmax(150px,1fr) 104px minmax(190px,1.3fr);gap:4px 14px;padding:7px 0;border-top:1px solid var(--line);align-items:start}
 .sline b{font-size:14px;font-variant-numeric:tabular-nums}
-.sline small{color:var(--mut);display:block;font-size:11px}
-.lvl{display:inline-block;border:1px solid var(--mut);border-radius:10px;padding:1px 9px;font-size:11px;font-weight:700;white-space:nowrap}
-.lvl.met{background:var(--good);border-color:var(--good);color:#06131f}.lvl.pro{border-color:var(--good);color:var(--good)}
+.sline small{color:var(--mut);display:block;font-size:12px}
+.lvl{display:inline-block;font-family:"Libre Franklin",sans-serif;line-height:1.5;border:1px solid var(--mut);padding:1px 9px;font-size:11px;font-weight:700;white-space:nowrap}
+.lvl.met{background:var(--ok);border-color:var(--ok);color:#fff}.lvl.pro{border-color:var(--ok);color:var(--ok)}
 .lvl.solid{border-color:var(--warn);color:var(--warn)}.lvl.not{border-color:var(--bad);color:var(--bad)}.lvl.none{color:var(--mut)}
-.pbar{position:relative;height:8px;background:var(--panel2);border-radius:4px;margin:5px 0 3px}
-.pbar i{position:absolute;left:0;top:0;bottom:0;background:var(--acc);border-radius:4px}
+.pbar{position:relative;height:8px;background:var(--line);margin:5px 0 3px}
+.pbar i{position:absolute;left:0;top:0;bottom:0;background:var(--acc)}
 .pbar u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--fg)}
-.pmarks{display:grid;grid-template-columns:repeat(3,1fr);color:var(--mut);font-size:10px;text-align:right}
+.pmarks{display:grid;grid-template-columns:repeat(3,1fr);color:var(--mut);font-size:11px;text-align:right}
 .tenths{display:flex;flex-wrap:wrap;gap:26px;margin:10px 0 4px}
 .tenth{flex:1 1 300px;max-width:480px}
 .tplot{position:relative;display:flex;gap:2px;height:120px;align-items:flex-end;border-bottom:1px solid var(--mut)}
-.tplot div{flex:1;background:var(--acc);border-radius:4px 4px 0 0;position:relative}
-.tplot div span{position:absolute;bottom:3px;left:0;right:0;text-align:center;font-size:11px;font-weight:700;color:#06131f}
-.tplot hr{position:absolute;left:0;right:0;margin:0;border:0;border-top:2px dashed var(--warn);pointer-events:none}
+.tplot div{flex:1;background:var(--acc);position:relative}
+.tplot div span{position:absolute;bottom:3px;left:0;right:0;text-align:center;font-size:11px;font-weight:700;color:#fff}
+.tplot hr{position:absolute;left:0;right:0;margin:0;border:0;border-top:2px dashed var(--fg);pointer-events:none}
 .ctab td,.ctab th{text-align:left;padding:5px 12px 5px 0;vertical-align:top}.ctab{border-collapse:collapse}.ctab tr{border-top:1px solid var(--line)}
-.tx{display:flex;gap:2px;font-size:10px;color:var(--mut)}.tx span{flex:1;text-align:center}
+.tx{display:flex;gap:2px;font-size:11px;color:var(--mut)}.tx span{flex:1;text-align:center}
 @media(max-width:700px){.sline{grid-template-columns:1fr auto}.sline>div:first-child,.sline>div:last-child{grid-column:1/-1}}
 </style></head><body>
-<header><h1>FANTASY PROJECTIONS</h1><a href="/">Rankings</a><a href="optimizer.html">DK Optimizer</a><a href="backtest.html" class="on">Backtest</a><a href="contests.html">Contests</a><span class="sp"></span></header>
+<header><h1>Fantasy Projections</h1><nav aria-label="Pages"><a href="team.html">My team</a><a href="/">Rankings</a><a href="optimizer.html">DK Optimizer</a><a href="backtest.html" class="on" aria-current="page">Backtest</a><a href="contests.html">Contests</a></nav><span class="sp"></span></header>
 <main>
 <div class="sc" id="score"></div>
 <div class="nba-only" id="root"><div class="mut" id="load">Loading...</div></div>

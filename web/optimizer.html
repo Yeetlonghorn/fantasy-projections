@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>DK Optimizer</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"><script>document.documentElement.dataset.sport=localStorage.getItem("fp.sport")==="nba"?"nba":"nfl"</script><script src="mobile.js"></script><link rel="stylesheet" href="style.css"></head><body>
-<header><h1>FANTASY PROJECTIONS</h1><a href="/">Rankings</a><a href="optimizer.html" class="on">DK Optimizer</a><a href="backtest.html">Backtest</a><a href="contests.html">Contests</a><span class="sp"></span>
+<header><h1>Fantasy Projections</h1><nav aria-label="Pages"><a href="team.html">My team</a><a href="/">Rankings</a><a href="optimizer.html" class="on" aria-current="page">DK Optimizer</a><a href="backtest.html">Backtest</a><a href="contests.html">Contests</a></nav><span class="sp"></span>
 <label class="mut nfl-only">Week <select id="week"></select></label>
 <label class="mut nfl-only">Slate <select id="slate"></select></label>
 <button id="imp" class="nfl-only" title="Upload the salary CSV exported from draftkings.com">Import DK salaries (CSV)</button>
@@ -11,7 +11,7 @@
 <input type="file" id="nimpfile" class="nba-only" accept=".csv,text/csv" hidden></header>
 <div class="notice" id="notice" hidden></div>
 <div class="notice nba-only" id="nnotice" hidden></div>
-<main class="nfl-only"><div class="grid">
+<main class="nfl-only"><section class="vsp" id="fast" aria-label="Your lineup against the best one" hidden></section><div class="grid">
  <div class="panel"><h2>Player pool <span class="mut" id="pinfo"></span></h2>
   <div class="bar"><div class="pills" id="pills"></div><input id="q" placeholder="Search" size="16">
    <button id="clear">Clear locks / excludes</button></div>
@@ -33,7 +33,7 @@
     <label>Min salary ($, 0 = none)<input type="number" id="min_salary" value="0" min="0" max="50000" step="100"></label>
     <label>Global max exposure %<input type="number" id="max_exposure" value="100" min="1" max="100"></label>
     <label class="chk"><input type="checkbox" id="no_opp_dst"> No DST vs own offense</label>
-    <label class="chk" title="Leave out players marked with a red ! (under half the projection from betting markets; DST: none). Locked players stay in."><input type="checkbox" id="no_low_mkt"> Leave out low-market players (<span class="lowmkt">!</span>)</label>
+    <label class="chk" title="Leave out players marked with a red ! (under half the projection from betting markets; DST: none). Locked players stay in."><input type="checkbox" id="no_low_mkt"> <span>Leave out low-market players (<span class="lowmkt">!</span>)</span></label>
    </div>
    <button class="primary" id="go">Optimize</button> <button id="csv" disabled>Download DK CSV</button>
    <span class="mut" id="status"></span><div class="err" id="err"></div>
@@ -42,7 +42,7 @@
  </div>
 </div>
 <div class="panel cashp" id="cash"></div>
-<div class="cards" id="cards"></div></main><main class="nba-only"><div class="grid">
+<div class="cards" id="cards"></div></main><main class="nba-only"><section class="vsp" id="nfast" aria-label="Your lineup against the best one" hidden></section><div class="grid">
  <div class="panel"><h2>Player pool <span class="mut" id="npinfo"></span></h2>
   <div class="bar"><div class="pills" id="npills"></div><input id="nq" placeholder="Search" size="16">
    <button id="nclear">Clear locks / excludes</button></div>
@@ -62,7 +62,7 @@
     <label>Randomness (0-1)<input type="number" id="nrandomness" value="0.15" min="0" max="1" step="0.05"></label>
     <label>Min salary ($, 0 = none)<input type="number" id="nmin_salary" value="0" min="0" max="50000" step="100"></label>
     <label>Global max exposure %<input type="number" id="nmax_exposure" value="100" min="1" max="100"></label>
-    <label class="chk" title="Leave out players marked with a red ! (under half the projection from betting markets). Locked players stay in."><input type="checkbox" id="nno_low_mkt"> Leave out low-market players (<span class="lowmkt">!</span>)</label>
+    <label class="chk" title="Leave out players marked with a red ! (under half the projection from betting markets). Locked players stay in."><input type="checkbox" id="nno_low_mkt"> <span>Leave out low-market players (<span class="lowmkt">!</span>)</span></label>
    </div>
    <button class="primary" id="ngo">Optimize</button> <button id="ncsv" disabled>Download DK CSV</button>
    <span class="mut" id="nstatus"></span><div class="err" id="nerr"></div>
@@ -72,5 +72,5 @@
 </div>
 <div class="panel cashp" id="ncash"></div>
 <div class="cards" id="ncards"></div></main>
-<script src="sport.js"></script><script src="locked_lineups.js"></script><script src="entry_plan.js"></script><script src="cash.js"></script><script src="ownership.js"></script><script src="optimizer.js"></script><script src="nba_optimizer.js"></script><script src="refresh.js"></script><script src="align.js"></script>
+<script src="sport.js"></script><script src="locked_lineups.js"></script><script src="fast_solver.js"></script><script src="fast_lineup.js"></script><script src="entry_plan.js"></script><script src="cash.js"></script><script src="ownership.js"></script><script src="optimizer.js"></script><script src="nba_optimizer.js"></script><script src="refresh.js"></script><script src="align.js"></script>
 </body></html>

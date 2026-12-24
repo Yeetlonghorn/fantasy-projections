@@ -69,7 +69,7 @@ const startChip=p=>{if(LTpool!==S.pool){LTpool=S.pool;LT=new Set(S.pool.filter(x
     :p.status!=="OUT"&&lt.has(p.team)?`<span class="st no" title="Not in the starting five (RotoWire lineups)">S</span>`:""};
 function render(){
   const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"],["p10","Floor"],["p90","Ceiling"],["own","Own %"]];
-  $("nthead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}"${RTIP[k]?` title="${RTIP[k]}"`:""} class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th></tr>';
+  $("nthead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}"${RTIP[k]?` title="${RTIP[k]}"`:""} class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th><th>Yours</th></tr>';
   document.querySelectorAll("#nthead th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;
     if(S.sort===k)S.dir*=-1;else{S.sort=k;S.dir=k==="name"||k==="team"?1:-1}render()});
   const q=S.q.toLowerCase();
@@ -83,18 +83,21 @@ function render(){
     return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game tips before the swap time: left out unless locked"':M?' title="Low market share: left out by the setting unless locked"':""}><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}${sc}${lowMkt(p)}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${n1(p.p10)}</td><td>${n1(p.p90)}</td><td>${OWN.text(p)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
-    <td class="nw"><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button>${L?slotSel(id,nbaSlots(p),S.slot[id]):""}</td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
+    <td class="nw"><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button>${L?slotSel(id,nbaSlots(p),S.slot[id]):""}</td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td><td>${FAST.poolBtn(id)}</td></tr>`}).join("");
   $("npinfo").textContent=`(${rows.length}/${S.pool.length})`;
   document.querySelectorAll("#ntbody [data-l]").forEach(b=>b.onclick=()=>{const id=+b.dataset.l;S.lock.has(id)?(S.lock.delete(id),delete S.slot[id]):(S.lock.add(id),S.excl.delete(id));saveOpt();render()});
   document.querySelectorAll("#ntbody [data-x]").forEach(b=>b.onclick=()=>{const id=+b.dataset.x;S.excl.has(id)?S.excl.delete(id):(S.excl.add(id),S.lock.delete(id),delete S.slot[id]);saveOpt();render()});
   document.querySelectorAll("#ntbody select.slot").forEach(e=>e.onchange=()=>{const id=e.dataset.s;if(e.value)S.slot[id]=e.value;else delete S.slot[id];saveOpt();render()});
   lockBoard($("nlockboard"),NSLOTS,S,nbaSlots,p=>posBadge(p.position),()=>{saveOpt();render()});
   document.querySelectorAll("#ntbody input.ex").forEach(i=>i.onchange=()=>{const v=i.value===""?null:Math.max(0,Math.min(100,+i.value));
-    if(v==null)delete S.exp[i.dataset.id];else S.exp[i.dataset.id]=v;saveOpt()});
+    if(v==null)delete S.exp[i.dataset.id];else S.exp[i.dataset.id]=v;saveOpt();FAST.draw()});
+  FAST.wire($("ntbody"));FAST.draw();
 }
 
 const LL=lockedLineups({sport:"nba",S,pre:"n",startKey:"tip_utc",fmt:t=>tipFmt(t),next:defSwap,
-  badge:p=>posBadge(p.position),chips:injChip,changed:()=>{saveOpt();render()}});
+  badge:p=>posBadge(p.position),chips:injChip,changed:()=>{saveOpt();render()},open:(ps,t)=>FAST.open(ps,t),listed:()=>FAST.listed()});
+const FAST=fastLineup({sport:"nba",S,pre:"n",slots:nbaSlots,startKey:"tip_utc",early,low:p=>lowOut(p,S.lock,"nno_low_mkt"),chips:p=>injChip(p)+startChip(p)+lowMkt(p),LL,
+  settings:()=>({minSalary:+$("nmin_salary").value||0}),changed:()=>{saveOpt();render()}});
 
 // ---- optimize
 function body(){
@@ -188,7 +191,7 @@ $("nimpfile").onchange=async()=>{
   finally{b.disabled=false;b.textContent="Import DK salaries (CSV)";$("nimpfile").value=""}
 };
 (async()=>{
-  restoreSettings();$("nno_low_mkt").addEventListener("change",render);pillUi();
+  restoreSettings();$("nno_low_mkt").addEventListener("change",render);$("nmin_salary").addEventListener("change",FAST.draw);pillUi();
   try{
     const days=await (await fetch("/api/nba/game_days")).json();
     if(!days.length){$("ngameday").innerHTML="<option>None yet</option>";$("ngameday").disabled=true;
