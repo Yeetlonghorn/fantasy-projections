@@ -59,7 +59,8 @@ DAY = "2026-12-20"
 
 def test_a_player_whose_points_swing_gets_a_wider_range_only_from_past_games():
     con = _nba_con()
-    r = nba_ranges.PlayerRanges(con, DAY, nba_db.DEFAULT_SETTINGS)
+    settings = dict(nba_db.DEFAULT_SETTINGS, ranges=nba_db.RANGES_DEC21)
+    r = nba_ranges.PlayerRanges(con, DAY, settings)
     assert r.factor("B", "pts") > r.factor("C", "pts") == 1.0 > r.factor("A", "pts")
     assert r.factor("B", "fg3m") == 1.0                       # threes: his own history adds nothing (k None)
     # a wild game on the day itself changes nothing
@@ -67,14 +68,14 @@ def test_a_player_whose_points_swing_gets_a_wider_range_only_from_past_games():
                 "VALUES ('x',?,'BOS','NYK',2027,2,'final')", (DAY,))
     con.execute("INSERT INTO box_scores (game_id, espn_player_id, player_id, name, team, starter, played, minutes, pts) "
                 "VALUES ('x','A','A','A','NYK',1,1,30,70)")
-    assert nba_ranges.PlayerRanges(con, DAY, nba_db.DEFAULT_SETTINGS).factor("A", "pts") == r.factor("A", "pts")
+    assert nba_ranges.PlayerRanges(con, DAY, settings).factor("A", "pts") == r.factor("A", "pts")
 
 
 @pytest.mark.parametrize("stat,line,p", [("pts", 24.5, 0.5), ("pts", 24.5, 0.58), ("reb", 7.5, 0.5), ("ast", 6.5, 0.45),
                                          ("fg3m", 2.5, 0.5), ("blk", 1.5, 0.4)])
 @pytest.mark.parametrize("pid,minutes", [("B", 34.0), ("C", 18.0)])
 def test_nba_simulated_games_land_over_the_line_as_often_as_the_price_says(stat, line, p, pid, minutes):
-    r = nba_ranges.PlayerRanges(_nba_con(), DAY, nba_db.DEFAULT_SETTINGS)
+    r = nba_ranges.PlayerRanges(_nba_con(), DAY, dict(nba_db.DEFAULT_SETTINGS, ranges=nba_db.RANGES_DEC21))
     single = {pid: {stat: {"mean": line, "n_books": 1, "books": {"x": line}, "quotes": {"x": (line, p)}}}}
     mean = r.resolve(single, {pid: minutes})[pid][stat]["mean"]
     mine = r.for_player(pid, minutes, True)

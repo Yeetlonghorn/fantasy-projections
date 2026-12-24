@@ -11,7 +11,8 @@ surrounding games (5 either side): box scores hold no prop lines, and this stand
 
 Judged before the game, as the site projects it: the log likelihood of what happened, minutes unknown, new range
 against the old one at the same expected value. A stat is adopted only when the gain is more than 2 standard errors
-(clustered by player); otherwise it keeps the old range.
+(clustered by player); otherwise it keeps the old range. Points built from shots (fp.model.nba_shots, ADR 0038) are
+judged the same way against the one points curve fitted on the same seasons, and replace it when they win.
 
 CLI (reads the live database, writes nothing): python -m fp.model.nba_ranges_fit [--db PATH] [--json PATH]
 """
@@ -24,16 +25,17 @@ from pathlib import Path
 from typing import Any, Dict
 
 import numpy as np
-from scipy import special
+from scipy import optimize, special
 
 from fp import nba_db
-from fp.model import nba_props, nba_ranges, ranges
+from fp.model import nba_props, nba_ranges, nba_shots, ranges
 from fp.model.nba_simulate import MINUTES_SD as OLD_MINUTES_SD
-from fp.model.ranges_fit import clustered_se, fit_blend, fit_count_shape, surrounding_average
+from fp.model.ranges_fit import DECAYS, clustered_se, fit_blend, fit_count_shape, surrounding_average
 
 EVAL_SEASONS = (2025, 2026, 2027)
 MIN_PROJECTED = 10.0       # judged on players expected to play at least this much
 CENTRED = 5
+MIX_PRIORS = (10.0, 25.0, 50.0, 100.0, 200.0)      # points everyone's mix of threes, twos and free throws counts for
 STATS = list(nba_db.STATS)
 
 
@@ -89,6 +91,44 @@ def fit_stat(hist, j, train_season):
     return dict(part, phi=phi, tau=tau), factor
 
 
+def shot_mix(hist, shots):
+    """[games, 2]: every player's mix of points before each game."""
+    before = ranges.past_sums(hist.player, hist.season, hist.point_sources(), shots["season_decay"])[0]
+    return nba_shots.player_mix(before, shots)
+
+
+def fit_shots(hist, train_season):
+    """How threes, twos and free throws spread given his minutes and his rate and mix before the game."""
+    source = hist.point_sources()
+    mu = hist.rate[:, STATS.index("pts")] * hist.minutes
+    _z, ok = hist.stat_misses(STATS.index("pts"), 1.0, 0.0)
+    tr = ok & train_season
+    total = source[train_season].sum(0)
+    league = [round(float(x), 3) for x in total[1:] / total[0]]
+    counts = [source[:, 1] / 3.0, (source[:, 0] - source[:, 1] - source[:, 2]) / 2.0, source[:, 2]]
+    best = None
+    for decay in DECAYS:
+        for prior in MIX_PRIORS:
+            part = {"mix": league, "prior": prior, "season_decay": decay}
+            mix = shot_mix(hist, part)
+            shares = (mix[:, 0] / 3.0, (1.0 - mix.sum(1)) / 2.0, mix[:, 1])
+            loss, spread = 0.0, []
+            for y, share in zip(counts, shares):
+                m, k = np.maximum((mu * share)[tr], 1e-6), y[tr]
+                o = optimize.minimize_scalar(lambda s: -float(ranges.nb_logpmf(k, m, m / s).mean()), bounds=(0.002, 4.0),
+                                             method="bounded", options={"xatol": 1e-4})
+                loss, spread = loss + o.fun, spread + [round(1.0 + float(o.x), 3)]
+            if best is None or loss < best[0] - 1e-9:
+                best = (loss, dict(part, spread=spread))
+    return best[1]
+
+
+def shots_loglik(y, mean, expected, sd, mix, spread):
+    mu = mean[:, None] * _scales(expected, sd)
+    p = nba_shots.Curves(y, mix, spread)(mu) - nba_shots.Curves(y - 1, mix, spread)(mu)
+    return np.log(np.maximum(p.mean(1), 1e-12))
+
+
 def _scales(expected, sd):
     m = np.clip(expected[:, None] + np.asarray(sd).reshape(-1, 1) * nba_ranges._Z[None, :], 0.0, nba_ranges.MAX_MINUTES)
     return m / m.mean(1, keepdims=True)
@@ -124,7 +164,7 @@ def fit(con) -> Dict[str, Any]:
         & (hist.recent >= MIN_PROJECTED)
     centre = around(hist)
     known = judged & np.isfinite(centre)      # the 'props' curve is judged around the surrounding games' average
-    parts = ["minutes", "minutes_props"] + STATS
+    parts = ["minutes", "minutes_props"] + STATS + ["pts_shots"]      # pts_shots: against the fitted points curve
     gain = {p: np.full(len(ev), np.nan) for p in parts}
     folds: Dict[str, Dict[int, dict]] = {p: {} for p in parts}
     for s in EVAL_SEASONS:
@@ -146,6 +186,11 @@ def fit(con) -> Dict[str, Any]:
             y, mean = hist.stats[te, j], np.maximum(hist.rate[te, j] * hist.recent[te], 1e-4)
             gain[stat][te] = (new_stat_loglik(y, mean, hist.recent[te], sd, f[te], part["phi"], part["tau"])
                               - old_stat_loglik(stat, y, mean, hist.recent[te]))
+            if stat == "pts":
+                one_curve = new_stat_loglik(y, mean, hist.recent[te], sd, f[te], part["phi"], part["tau"])
+                shots = folds["pts_shots"][s] = fit_shots(hist, train)
+                gain["pts_shots"][te] = shots_loglik(y, mean, hist.recent[te], sd, shot_mix(hist, shots)[te],
+                                                     shots["spread"]) - one_curve
     report = {}
     for p in parts:
         rows = np.isfinite(gain[p])
@@ -162,6 +207,8 @@ def fit(con) -> Dict[str, Any]:
     for j, stat in enumerate(STATS):
         if report[stat]["adopted"]:
             stats[stat], _ = fit_stat(hist, j, ev)
+    if report["pts"]["adopted"] and report["pts_shots"]["adopted"]:
+        stats["pts"] = {"shots": fit_shots(hist, ev)}
     return {"ranges": {"minutes": minutes, "stats": stats}, "report": report}
 
 

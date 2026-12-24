@@ -16,7 +16,8 @@ is WIDER than the prop distribution (minutes variance sits on top of it).
 
 Player ranges (ADR 0029, setting `ranges`): simulate_player(ranges=...) replaces the minutes sd and, for the stats
 listed there, draws the stat given minutes with its own fitted variance (fp.model.ranges), the same one the price
-solver used. Stats not listed, and runs without the setting, work as above. Seeded per player and game day, so reruns give identical numbers.
+solver used. With ranges["shots"] (ADR 0038) points are his threes, twos and free throws (fp.model.nba_shots), in the
+solver too. Stats not listed, and runs without the setting, work as above. Seeded per player and game day, so reruns give identical numbers.
 
 Chance to play (ADR 0032, setting `play_chance`): simulate_player(split=...) for a player without props. In 1 - chance
 of the draws he never enters and scores exactly 0. In the rest his minutes come from a Beta on 0-48 around his minutes
@@ -31,7 +32,7 @@ from typing import Callable, Dict, Optional
 import numpy as np
 
 from fp import nba_markets
-from fp.model import nba_play_chance, nba_props
+from fp.model import nba_play_chance, nba_props, nba_shots
 from fp.model import ranges as range_math
 from fp.model.simulate import quantile_grid, summarize
 
@@ -100,8 +101,8 @@ def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int
     with the 0 of every game he never enters when split is given)} for one player's stat means and projected minutes.
     play_chance < 1: that share of draws (after the playing draws, so they are unchanged) score 0; sd, p10, p50
     and p90 come from the mix, while mean, bonus and stat_sd stay as if he plays.
-    ranges: {"minutes_sd": x, "stats": {stat: (factor, phi, tau)}} (nba_ranges.PlayerRanges.for_player); None = the
-    old ranges.
+    ranges: {"minutes_sd": x, "stats": {stat: (factor, phi, tau)}, "shots": {"spread", "mix"} or None}
+    (nba_ranges.PlayerRanges.for_player); None = the old ranges.
     split: {"chance", "minutes" (if he plays), "variance"} (fp.model.nba_play_chance): means and minutes are averages
     over entering the game or not, and so are the reported mean, bonus and stat_sd; None = no such split.
     keep_draws(minutes, {stat: draws}): handed the draws behind the result (0 where he never enters; minutes None
@@ -119,8 +120,12 @@ def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int
         m = np.clip(rng.normal(minutes, sd, n), 0.0, MAX_MINUTES)
         scale = m / m.mean()
     fitted = {} if ranges is None else ranges["stats"]
+    shots = None if ranges is None else ranges.get("shots")
     draws = {s: _draw_range(rng, float(v), scale, *fitted[s]) if s in fitted else _draw(rng, s, float(v), scale)
-             for s, v in means.items() if s in nba_markets.DK_SCORING}
+             for s, v in means.items() if s in nba_markets.DK_SCORING and not (s == "pts" and shots)}
+    if shots and "pts" in means:
+        draws["pts"] = nba_shots.draw_points(rng, float(means["pts"]), scale, shots["spread"], shots["mix"],
+                                             draws.get("fg3m"), float(means.get("fg3m") or 0.0))
     pts = np.zeros(n)
     for s, d in draws.items():
         pts += nba_markets.DK_SCORING[s] * d
