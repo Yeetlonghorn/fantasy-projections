@@ -20,12 +20,16 @@
     const by = {}; L.players.forEach(p => { by[p.key] = p; });
     st.starters = L.rows.filter(r => r.current != null).map(r => by[r.current]).filter(p => p.points != null);
     const hist = st.starters.map(p => { const h = H0.points[p.player_id] || [];
-      return h.some(v => v != null) ? h : H0.runs.map(() => p.why ? 0 : null); });   // bye or out all week: 0, as in today's total
+      const last = h.reduce((a, v, i) => v == null ? a : i, -1);          // bye or ruled out: no projection from then on, which counts 0, as in today's total
+      return H0.runs.map((r, i) => h[i] == null && p.why && i > last ? 0 : h[i] ?? null); });
     line = H0.runs.map((r, i) => { const miss = st.starters.filter((p, k) => hist[k][i] == null).map(p => p.name);
       return { t: new Date(r.created_at).getTime(), run: r.run_id, each: hist.map(h => h[i]), miss, v: miss.length ? null : hist.reduce((a, h) => a + h[i], 0) }; });
     const end = { t: line.length ? line[line.length - 1].t : Date.now(), run: lg.week.run_id, each: st.starters.map(p => p.points), miss: [], v: L.current_points };
-    if (line.length) line[line.length - 1] = end; else line = [end];           // today's points: out and bye count 0
+    const run = line[line.length - 1], since = run && st.starters.some((p, k) => p.why && Math.abs((run.each[k] || 0) - p.points) >= 0.05);
+    if (since) { end.t = Date.now(); end.now = true; line.push(end); }         // ruled out after the last update: that drop is a step of its own
+    else if (run) line[line.length - 1] = end; else line = [end];
   }
+  const at = p => p.now ? "Now" : time(p.t);
   // Where the change is counted from: the last run a day ago (or before the week's Monday), else the first one that has every starter.
   function base() {
     const end = line[line.length - 1], d = new Date(end.t); let from = end.t - DAY;
@@ -58,7 +62,7 @@
       const d = b.v - a.v; if (Math.abs(d) >= 0.5 && (!top || Math.abs(d) > Math.abs(top.d))) top = { a, b, d }; }
     if (!top) return null;
     const each = st.starters.map((p, k) => ({ p, d: top.b.each[k] - top.a.each[k] })).sort((x, y) => (y.d - x.d) * Math.sign(top.d));
-    return { pt: top.b, text: `${time(top.b.t)}: ${each[0].p.name} ${sign(each[0].d)}` };
+    return { pt: top.b, text: `${at(top.b)}: ${each[0].p.name} ${sign(each[0].d)}` };
   }
   function chart(pts) {
     const box = $("chart"), known = pts.filter(p => p.v != null);
@@ -86,16 +90,16 @@
       (j ? `<span class="tmdot j" style="left:${jx}%;top:${jy}px"></span><span class="tmj" style="${left ? "right:" + (101.5 - jx) : "left:" + (jx + 1.5)}%;${jy > H - 44 ? `bottom:${H - jy + 8}px` : `top:${jy + 10}px`}">${esc(j.text)}</span>` : "") +
       `<span class="tmcur" hidden></span><span class="tmtip" hidden></span></div>` +
       `<div class="tmnote">${about}${notes}<details><summary>Every update as a table</summary><div class="scroll" style="max-height:40vh"><table class="fixed"><thead><tr><th class="l">Update</th><th>Total</th><th>Change</th></tr></thead><tbody>` +
-      pts.slice().reverse().map((p, i, a) => { const b = a[i + 1]; return `<tr><td class="l">${time(p.t)}</td><td>${f1(p.v)}</td><td>${p.v == null || !b || b.v == null ? "–" : sign(p.v - b.v)}</td></tr>`; }).join("") + `</tbody></table></div></details></div>`;
+      pts.slice().reverse().map((p, i, a) => { const b = a[i + 1]; return `<tr><td class="l">${at(p)}</td><td>${f1(p.v)}</td><td>${p.v == null || !b || b.v == null ? "–" : sign(p.v - b.v)}</td></tr>`; }).join("") + `</tbody></table></div></details></div>`;
     const plot = box.querySelector(".tmplot"), bar = plot.querySelector(".tmcur"), tip = plot.querySelector(".tmtip");
     plot.onpointermove = ev => { const r = plot.getBoundingClientRect(), t = t0 + (ev.clientX - r.left) / r.width * (t1 - t0);
       const p = pts.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a), px = x(p.t) / 10;
-      bar.hidden = tip.hidden = false; bar.style.left = px + "%"; tip.textContent = `${time(p.t)}: ${p.v == null ? "no projection for " + p.miss.join(", ") : p.v.toFixed(1)}`;
+      bar.hidden = tip.hidden = false; bar.style.left = px + "%"; tip.textContent = `${at(p)}: ${p.v == null ? "no projection for " + p.miss.join(", ") : p.v.toFixed(1)}`;
       tip.style.left = px > 55 ? "auto" : px + 1 + "%"; tip.style.right = px > 55 ? 101 - px + "%" : "auto"; };
     plot.onpointerleave = () => { bar.hidden = tip.hidden = true; };
   }
 
-  // ---- ESPN lineup against the best one
+  // ---- ESPN lineup against the optimal one
   const WHY = { bye: "no game", out: "out", no_projection: "no projection" };
   const inj = s => s ? `<span class="inj ${esc(s)}" title="${esc(s)}">${esc(s.slice(0, 4).toUpperCase())}</span>` : "";
   function slots() {
@@ -105,10 +109,10 @@
     const big = Math.max(1, ...rows.map(r => Math.abs(r.d))), names = ks => ks.map(k => esc(by[k].name)).join(", ");
     const first = L.rows.map(r => by[r.current]).filter(p => p && !p.started && p.kickoff_utc).map(p => new Date(p.kickoff_utc).getTime()).filter(t => t > Date.now()).sort((a, b) => a - b)[0];
     const mins = first ? Math.round((first - Date.now()) / 6e4) : 0, moved = L.start.length || L.sit.length;
-    $("slots").innerHTML = `<div class="vsh"><div><h2>${moved && !flat(L.gain) ? f1(L.gain) + " points short of the best lineup" : "Your ESPN lineup is the best one"}</h2>` +
+    $("slots").innerHTML = `<div class="vsh"><div><h2>${moved && !flat(L.gain) ? f1(L.gain) + " points short of the optimal lineup" : "Your ESPN lineup is already optimal"}</h2>` +
       `<div>${moved ? `${L.start.length ? `Start <b>${names(L.start)}</b>. ` : ""}${L.sit.length ? `Bench <b>${names(L.sit)}</b>. ` : ""}Change it in ESPN: this page only reads your league.` : "Nothing to change on ESPN."}</div></div>` +
       (first ? `<div><b>${mins >= 60 ? Math.floor(mins / 60) + "h " : ""}${mins % 60}m</b> to your first lock, ${time(first)}</div>` : "") + `</div>` +
-      `<table class="vs fixed team"><thead><tr><th class="s">Slot</th><th class="y">ESPN lineup, ${f1(L.current_points)}</th><th class="g">${document.documentElement.classList.contains("mobile") ? "Gain" : "Points gained or given up"}</th><th>Best lineup, ${f1(L.optimal_points)}</th></tr></thead><tbody>` +
+      `<table class="vs fixed team"><thead><tr><th class="s">Slot</th><th class="y">ESPN lineup, ${f1(L.current_points)}</th><th class="g">${document.documentElement.classList.contains("mobile") ? "Gain" : "Points gained or given up"}</th><th>Optimal lineup, ${f1(L.optimal_points)}</th></tr></thead><tbody>` +
       rows.map(r => { const same = r.a === r.b, w = flat(r.d) ? 0 : Math.abs(r.d) / big * 30, side = r.d < 0 && w ? "right" : "left";
         return `<tr><td class="s">${esc(r.slot)}</td><td>${who(r.a)}</td><td><span class="gain ${w ? (r.d < 0 ? "dn" : "") : "eq"}">${w ? `<i style="width:${w}%;${side}:50%"></i>` : ""}<strong style="${side}:${52 + w}%">${same ? "Same" : w ? sign(r.d) : "Even"}</strong></span></td><td class="${same ? "same" : "new"}">${who(r.b)}</td></tr>`; }).join("") +
       `</tbody></table><div class="vsn">${lg.lineupNotes(L)}</div>`;
@@ -122,6 +126,9 @@
     const got = await Promise.all(["ALL", ...["K", "LB", "DB"].filter(p => pos.includes(p))].map(p => json(url(p), "the player list")));
     if (n !== asked) return;
     const seen = new Set(); st.rows = got.flatMap(j => j.rows).filter(r => !seen.has(r.player_id) && seen.add(r.player_id));
+    L.players.filter(p => p.why && seen.has(p.player_id)).forEach(p => Object.assign(st.rows.find(r => r.player_id === p.player_id), { proj: p.points, why: WHY[p.why] }));   // the same 0 as in his lineup
+    L.players.filter(p => !seen.has(p.player_id)).forEach(p => st.rows.push({ player_id: p.player_id || "", mine: true, name: p.name, team: p.team, position: p.position,   // on the roster, but not projected
+      proj: p.points, why: WHY[p.why] || "no projection", injury: p.injury ? { status: p.injury } : null }));
     list();
   }
   async function loadWas(run) {                              // everyone's points at the run the change is counted from
@@ -134,7 +141,7 @@
   }
   let busy = false;
   async function loadTrends(ids) {                           // the lines of the rows on screen, one request at a time
-    ids = ids.filter(i => !(i in st.trend)).slice(0, SHOW);
+    ids = ids.filter(i => i && !(i in st.trend)).slice(0, SHOW);
     if (busy || !ids.length || H0.runs.length < 2) return;
     busy = true; const n = asked, every = Math.ceil(H0.runs.length / TREND_RUNS), last = H0.runs.length - 1;
     const runs = H0.runs.filter((r, i) => (last - i) % every === 0).map(r => r.run_id);
@@ -160,11 +167,11 @@
     $("thead").innerHTML = "<tr>" + heads.map(([k, t, c]) => `<th data-k="${k}" class="${c} ${k && k === st.sort ? "on" : ""}">${t}${k && k === st.sort ? (st.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("") + "</tr>";
     $("thead").querySelectorAll("th").forEach(h => { if (h.dataset.k) h.onclick = () => { const k = h.dataset.k; if (st.sort === k) st.dir *= -1; else { st.sort = k; st.dir = k === "name" ? 1 : -1; } list(); }; });
     const s = st.q.toLowerCase(), val = r => st.sort === "chg" ? chg(r) : r[st.sort];
-    const rows = st.rows.filter(r => lg.shows(r) && (st.pos === "ALL" || (st.pos === "FLEX" ? flex(posOf(r)) : posOf(r) === st.pos)) && (!s || (r.name + " " + r.team).toLowerCase().includes(s)));
+    const rows = st.rows.filter(r => (r.mine ? !lg.filter || lg.filter === "mine" : lg.shows(r)) && (st.pos === "ALL" || (st.pos === "FLEX" ? flex(posOf(r)) : posOf(r) === st.pos)) && (!s || (r.name + " " + r.team).toLowerCase().includes(s)));
     rows.sort((a, b) => { const x = val(a), y = val(b); if (x == null || y == null) return (x == null) - (y == null); return (typeof x === "string" ? x.localeCompare(y) : x - y) * st.dir; });
-    const shown = rows.slice(0, st.show), mixed = new Set(rows.map(lg.rowClass)).size > 1, ready = (st.was[st.base.run] || {}).ready;
-    $("tbody").innerHTML = shown.map(r => { const d = chg(r), o = lg.status(r);
-      return `<tr class="${mixed ? lg.rowClass(r) : ""}"><td class="l"><b>${esc(r.name)}${r.injury ? inj(r.injury.status) : ""}</b><small>${esc(posOf(r))}, ${esc(r.team)}${r.opp ? " vs " + esc(r.opp) : ""}${lg.yaNote(r)}</small></td><td class="tr">${spark(r)}</td>` +
+    const shown = rows.slice(0, st.show), kind = r => r.mine ? "lg-mine" : lg.rowClass(r), mixed = new Set(rows.map(kind)).size > 1, ready = (st.was[st.base.run] || {}).ready;
+    $("tbody").innerHTML = shown.map(r => { const d = chg(r), o = r.mine ? { kind: "mine" } : lg.status(r);
+      return `<tr class="${mixed ? kind(r) : ""}"><td class="l"><b>${esc(r.name)}${r.injury ? inj(r.injury.status) : ""}</b><small>${esc(posOf(r))}, ${esc(r.team)}${r.opp ? " vs " + esc(r.opp) : ""}${r.why ? ", " + r.why : ""}${lg.yaNote(r)}</small></td><td class="tr">${spark(r)}</td>` +
         `<td class="chg ${tone(d)}">${d == null ? (ready ? "–" : "…") : sign(d)}</td><td class="proj">${f1(r.proj)}</td><td class="l own hidem">${!o ? "" : o.kind === "mine" ? "Yours" : o.waivers ? "On waivers" : o.kind === "available" ? "Available" : esc(o.team)}</td></tr>`; }).join("");
     $("info").textContent = `${rows.length} player${rows.length === 1 ? "" : "s"}`;
     $("msg").innerHTML = !rows.length ? "No players match. Clear the search or pick another position." : rows.length > st.show ? `<button id="more">Show ${Math.min(SHOW, rows.length - st.show)} more</button>` : "";
@@ -183,6 +190,7 @@
     if (!lg.league) {
       $("team").hidden = true;
       $("lgbar").hidden = true; $("lgpanel").innerHTML = "";
+      if (lg.failed) return state("Could not load your leagues", [esc(lg.failed) + " Check that the site is still running on the PC, then reload this page."]);
       return state("Connect your ESPN league to see your team", ["This page shows how your fantasy team's projected points move through the week, who moved them, and who to start and bench, in your league's own scoring.",
         lg.canConnect ? "You need the link of your league. For a private league you also need two cookies from ESPN; the window tells you where to find them." : "Connecting only works in a browser on the PC the site runs on. Open this page there, at localhost, and it will show a Connect button."], lg.canConnect ? "Connect ESPN league" : "");
     }

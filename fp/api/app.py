@@ -498,6 +498,43 @@ def league_week(league_id: str, season: int, week: int):
         con.close()
 
 
+MAX_PLAYERS = 200       # players of one history request (SQLite takes a limited number of values)
+
+
+@app.get("/api/leagues/{league_id}/history")
+def league_history(league_id: str, season: int, week: int, players: Optional[str] = None, runs: Optional[str] = None):
+    """League points at every projection run of the rosters' week, oldest first ({current: false} for another week):
+    runs [{run_id, created_at}], points {player_id: [points or null, one per run]}. null = that run had no projection
+    for him. without_points = runs of the week from before league scoring, which have no league points and are not in
+    runs. players: ids with commas between them, or all; not given = the Owner's roster. runs: only these run ids."""
+    from fp.league import points, store
+    try:
+        only = None if runs is None else {int(x) for x in runs.split(",")}
+    except ValueError:
+        raise HTTPException(400, "runs must be run ids with commas between them") from None
+    con = _con()
+    try:
+        league = _league(con, league_id)
+        if (season, week) != (league["season"], league["week"]):
+            return {"current": False}
+        week_runs = con.execute("SELECT run_id, created_at FROM projection_runs WHERE season=? AND week=? ORDER BY run_id",
+                                (season, week)).fetchall()
+        scored = [r for r in week_runs if points.has_games(con, r["run_id"])]
+        use = [r for r in scored if only is None or r["run_id"] in only]
+        if players is None:
+            ids = [r[0] for r in con.execute("SELECT player_id FROM league_players WHERE league_id=? AND team_id=? AND "
+                                             "player_id IS NOT NULL", (league_id, league["my_team_id"]))]
+        else:
+            ids = None if players == "all" else [x for x in players.split(",") if x][:MAX_PLAYERS]
+        got = points.run_means(con, [r["run_id"] for r in use], store.league_rules(league), ids)
+        if ids is None:
+            ids = sorted({p for g in got.values() for p in g})
+        return {"current": True, "runs": [dict(r) for r in use], "without_points": len(week_runs) - len(scored),
+                "points": {p: [got[r["run_id"]].get(p) for r in use] for p in ids}}
+    finally:
+        con.close()
+
+
 # --------------------------------------------------------------------------- NBA (own database, ADR 0014)
 @app.get("/api/nba/game_days")
 def nba_game_days():
@@ -840,43 +877,6 @@ async def nba_import_slate(request: Request, label: Optional[str] = None):
 
 
 # --------------------------------------------------------------------------- optimizer
-MAX_PLAYERS = 200       # players of one history request (SQLite takes a limited number of values)
-
-
-@app.get("/api/leagues/{league_id}/history")
-def league_history(league_id: str, season: int, week: int, players: Optional[str] = None, runs: Optional[str] = None):
-    """League points at every projection run of the rosters' week, oldest first ({current: false} for another week):
-    runs [{run_id, created_at}], points {player_id: [points or null, one per run]}. null = that run had no projection
-    for him. without_points = runs of the week from before league scoring, which have no league points and are not in
-    runs. players: ids with commas between them, or all; not given = the Owner's roster. runs: only these run ids."""
-    from fp.league import points, store
-    try:
-        only = None if runs is None else {int(x) for x in runs.split(",")}
-    except ValueError:
-        raise HTTPException(400, "runs must be run ids with commas between them") from None
-    con = _con()
-    try:
-        league = _league(con, league_id)
-        if (season, week) != (league["season"], league["week"]):
-            return {"current": False}
-        week_runs = con.execute("SELECT run_id, created_at FROM projection_runs WHERE season=? AND week=? ORDER BY run_id",
-                                (season, week)).fetchall()
-        scored = [r for r in week_runs if points.has_games(con, r["run_id"])]
-        use = [r for r in scored if only is None or r["run_id"] in only]
-        if players is None:
-            ids = [r[0] for r in con.execute("SELECT player_id FROM league_players WHERE league_id=? AND team_id=? AND "
-                                             "player_id IS NOT NULL", (league_id, league["my_team_id"]))]
-        else:
-            ids = None if players == "all" else [x for x in players.split(",") if x][:MAX_PLAYERS]
-        got = points.run_means(con, [r["run_id"] for r in use], store.league_rules(league), ids)
-        if ids is None:
-            ids = sorted({p for g in got.values() for p in g})
-        return {"current": True, "runs": [dict(r) for r in use], "without_points": len(week_runs) - len(scored),
-                "points": {p: [got[r["run_id"]].get(p) for r in use] for p in ids}}
-    finally:
-        con.close()
-
-
 class OptimizeRequest(BaseModel):
     run_id: int
     draft_group_id: int

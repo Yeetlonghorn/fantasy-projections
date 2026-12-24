@@ -11,7 +11,7 @@ function fastLineup(o) {
   const sign = d => (d > 0.049 ? "+" : d < -0.049 ? "−" : "") + Math.abs(d).toFixed(1);
   const total = a => a.reduce((x, p) => x + (p && p.proj || 0), 0), names = a => a.map(p => esc(p.name)).join(", ");
   // mine: one dk_player_id or null per slot; known: their names, for one who leaves the pool; hist: steps Undo takes back
-  let dg = null, mine = SLOTS.map(() => null), known = {}, own = false, hist = [], say = "", pool = null, by = new Map(), games = 0, memo = {};
+  let dg = null, mine = SLOTS.map(() => null), known = {}, own = false, hist = [], say = "", pool = null, by = new Map(), games = 0, memo = {}, live = false;
 
   function readPool() {
     if (pool === S.pool) return;
@@ -23,11 +23,18 @@ function fastLineup(o) {
   const isBegun = p => !!p.start && new Date(p.start).getTime() <= Date.now();
   const kept = id => S.lock.has(id), zero = id => S.exp[id] != null && +S.exp[id] === 0;
   // why the page's settings leave him out ("" = they do not); a locked player always stays in
-  const outWhy = p => kept(p.id) ? "" : S.excl.has(p.id) ? "excluded" : zero(p.id) ? "Max % is 0" : o.early(p.row) ? "his game starts before the swap time" : o.low(p.row) ? "low-market players are left out" : "";
-  const opts = () => ({ ...o.settings(), locks: new Set([...S.lock].filter(i => by.has(i))), games,
-    slot: Object.fromEntries(Object.entries(S.slot).filter(([i]) => kept(+i) && by.has(+i))), stay: p => isBegun(p) });
+  const outWhy = p => kept(p.id) ? "" : S.excl.has(p.id) ? "excluded" : zero(p.id) ? "Max % is 0" : o.early(p.row) ? "his game starts before the swap time" : o.low(p.row) ? "low-market players are left out" : live && isBegun(p) ? "his game has started" : "";
+  // A player of yours whose game has started keeps the slot he is in: DraftKings does not let him move.
+  const held = slot => { mine.forEach((i, k) => { if (by.has(i) && isBegun(by.get(i)) && !slot[i]) slot[i] = SLOTS[k]; }); return slot; };
+  function opts() {
+    const slot = Object.fromEntries(Object.entries(S.slot).filter(([i]) => kept(+i) && by.has(+i))), all = held({ ...slot });
+    return { ...o.settings(), locks: new Set([...S.lock].filter(i => by.has(i))), games, stay: isBegun, seats: all,   // seats: for moving your own players around
+      slot: Object.fromEntries(Object.entries(all).filter(([i]) => kept(+i))) };
+  }
   function best(op, free) {
     const key = JSON.stringify([[...op.locks], op.slot, op.minSalary, op.stack, op.bring, op.noOppDst]) + free.map(p => p.id).join();
+    const odd = free.filter(p => kept(p.id) && zero(p.id));     // the server builds nothing from these either
+    if (odd.length) return { why: odd.map(p => p.name).join(", ") + ": locked, but Max % is 0." };
     if (memo.key !== key) memo = { key, r: F.solve(o.sport, free, op) };
     return memo.r;
   }
@@ -41,8 +48,10 @@ function fastLineup(o) {
   }
   // Until you change it, your lineup is the newest locked lineup of the slate.
   function fromLocked() {
-    const x = own || !LL.list.length ? null : LL.list.reduce((a, b) => b.id > a.id ? b : a);
-    if (!x) return;
+    if (own) return;
+    mine = SLOTS.map(() => null); say = "";
+    if (!LL.list.length) return;
+    const x = LL.list.reduce((a, b) => b.id > a.id ? b : a);
     seatAs(x.players); say = "Your lineup is locked lineup " + (LL.list.indexOf(x) + 1) + " of this slate.";
   }
   function seatAs(players) {                    // players with their slot -> mine
@@ -62,12 +71,12 @@ function fastLineup(o) {
   function undo() {
     const h = hist.pop(); if (!h) return;
     mine = h.mine; say = "Took back the last step."; save();
-    (h.keep || []).forEach(k => { if (k.on) S.lock.add(k.id); else S.lock.delete(k.id); if (k.slot) S.slot[k.id] = k.slot; else delete S.slot[k.id]; });
+    (h.keep || []).forEach(k => { if (k.on) S.lock.add(k.id); else S.lock.delete(k.id); if (k.slot) S.slot[k.id] = k.slot; else delete S.slot[k.id]; if (k.excl) S.excl.add(k.id); });
     o.changed();
   }
   // Keep = the page's Lock. A player whose game has started is held in his slot, because DraftKings does not let him move.
   function keep(list) {
-    step(list.map(id => ({ id, on: kept(id), slot: S.slot[id] })));
+    step(list.map(id => ({ id, on: kept(id), slot: S.slot[id], excl: S.excl.has(id) })));
     const on = !list.every(kept);
     list.forEach(id => { const k = mine.indexOf(id);
       if (on) { S.lock.add(id); S.excl.delete(id); if (k >= 0 && (isBegun(by.get(id)) || o.early(by.get(id).row))) S.slot[id] = SLOTS[k]; } else { S.lock.delete(id); delete S.slot[id]; } });
@@ -79,7 +88,7 @@ function fastLineup(o) {
     const can = i => p.slots.includes(SLOTS[i]);
     let k = SLOTS.findIndex((s, i) => next[i] == null && can(i));
     if (k < 0 && next.includes(null) && next.every(i => i == null || by.has(i))) {      // an open spot he fits once the others move up
-      const now = next.filter(i => i != null).map(i => by.get(i)), seats = F.seat(SLOTS, now.concat(p), opts().slot);
+      const now = next.filter(i => i != null).map(i => by.get(i)), seats = F.seat(SLOTS, now.concat(p), opts().seats);
       if (seats) { set(seats.map(x => x ? x.id : null), esc(p.name) + " added."); return o.changed(); }
     }
     let gone = "";
@@ -94,19 +103,22 @@ function fastLineup(o) {
   function swapIn(sw) {
     const next = mine.slice(), k = next.indexOf(sw.out.id);
     if (sw.in.slots.includes(SLOTS[k])) next[k] = sw.in.id;
-    else { const seats = F.seat(SLOTS, next.map(i => i === sw.out.id ? sw.in : by.get(i)), opts().slot); seats.forEach((p, i) => { next[i] = p.id; }); }
+    else { const seats = F.seat(SLOTS, next.map(i => i === sw.out.id ? sw.in : by.get(i)), opts().seats); seats.forEach((p, i) => { next[i] = p.id; }); }
     set(next, esc(sw.in.name) + " in for " + esc(sw.out.name) + "."); o.changed();
   }
   function open(players, words) { set(SLOTS.map(() => null), ""); seatAs(players); say = words; save(); o.changed(); el.scrollIntoView({ block: "start" }); }
 
   // The best lineup on your lineup's lines: a player in both stays on his line, the rest go where they are allowed.
   function align(ps, slot) {
-    const out = SLOTS.map(() => null), free = [];
-    ps.forEach(p => { const k = mine.indexOf(p.id); if (k >= 0 && p.slots.includes(SLOTS[k]) && (slot[p.id] || SLOTS[k]) === SLOTS[k]) out[k] = p; else free.push(p); });
-    const walk = j => { if (j === free.length) return true;
-      for (let i = 0; i < SLOTS.length; i++) if (!out[i] && free[j].slots.includes(SLOTS[i]) && (slot[free[j].id] || SLOTS[i]) === SLOTS[i]) { out[i] = free[j]; if (walk(j + 1)) return true; out[i] = null; }
-      return false; };
-    return walk(0) ? out : F.order(o.sport, ps, slot);
+    const stay = ps.filter(p => { const s = SLOTS[mine.indexOf(p.id)]; return s && p.slots.includes(s) && (slot[p.id] || s) === s; });
+    for (const move of [null, ...stay]) {                    // move: the one shared player who has to change lines (a TE from FLEX to TE, say)
+      const out = SLOTS.map((s, i) => stay.find(p => p !== move && p.id === mine[i]) || null), free = ps.filter(p => !out.includes(p));
+      const walk = j => { if (j === free.length) return true;
+        for (let i = 0; i < SLOTS.length; i++) if (!out[i] && free[j].slots.includes(SLOTS[i]) && (slot[free[j].id] || SLOTS[i]) === SLOTS[i]) { out[i] = free[j]; if (walk(j + 1)) return true; out[i] = null; }
+        return false; };
+      if (walk(0)) return out;
+    }
+    return F.order(o.sport, ps, slot);
   }
 
   // ---- drawing
@@ -117,6 +129,7 @@ function fastLineup(o) {
     return `<span class="gain ${same ? "eq" : d < 0 ? "dn" : ""}">${same ? "" : `<i style="width:${w}%;${d < 0 ? "right" : "left"}:50%"></i>`}<strong style="${d < 0 && !same ? "right" : "left"}:${50 + (same ? 0 : w) + 2}%">${same ? "Even" : sign(d)}</strong></span>`;
   }
   function draw() {
+    live = [...by.values()].some(p => !isBegun(p));
     const had = document.activeElement && el.contains(document.activeElement) ? document.activeElement.dataset.f : null;
     if (S.dg !== dg) load();
     readPool();
@@ -143,10 +156,11 @@ function fastLineup(o) {
     const off = have.filter(p => outWhy(p) && !stay.includes(p));
     if (off.length) notes.push(`<p>In your lineup but left out by this page's settings: ${off.map(p => esc(p.name) + " (" + outWhy(p) + ")").join(", ")}.</p>`);
     const on = [op.minSalary && "minimum salary", op.stack && "QB stack", op.bring && "bring-back", op.noOppDst && "no DST vs own offense"].filter(Boolean);
+    const begun = [...by.values()].filter(p => outWhy(p) === "his game has started").length;
     const cap = Object.entries(S.exp).filter(([i, v]) => +v > 0 && +v < 100 && by.has(+i)).length;
-    notes.push(`<p class="mut">Whole slate: ${plural(free.length, "player")} after your locks, excludes, swap time and low-market setting${on.length ? ", with your " + on.join(", ") : ""}. Randomness, Min unique${cap ? ", Max % (set on " + plural(cap, "player") + ")" : ""} and Max exposure are for building many lineups and are not used here.</p>`);
+    notes.push(`<p class="mut">Whole slate: ${plural(free.length, "player")} after your locks, excludes, swap time and low-market setting${begun ? ", without " + plural(begun, "player") + " whose game has started" : ""}${on.length ? ", with your " + on.join(", ") : ""}. Randomness, Min unique${cap ? ", Max % (set on " + plural(cap, "player") + ")" : ""} and Max exposure are for building many lineups and are not used here.</p>`);
 
-    const canSwap = full && r.players && !same && !bad.filter(x => /cap/.test(x)).length, sw = canSwap ? F.bestSwap(o.sport, have, free, op) : null;
+    const canSwap = full && r.players && !same && !bad.filter(x => /cap/.test(x)).length, sw = canSwap ? F.bestSwap(o.sport, have, free, { ...op, slot: op.seats }) : null;
     const big = Math.max(1, ...SLOTS.map((s, i) => Math.abs((top[i] ? top[i].proj : 0) - (lu[i] ? lu[i].proj : 0))));
     const saved = full && LL.saved({ players: lineup() });
     el.innerHTML = `<div class="vsh"><div><h2>${head}</h2><div aria-live="polite">${line}</div></div><div class="vsb">` +
@@ -161,7 +175,7 @@ function fastLineup(o) {
       `</tbody></table>` +
       `<div class="mut" style="margin-top:8px">Yours: ${money(cost)} used, ${money(Math.abs(F.CAP - cost))} ${cost > F.CAP ? "over" : "left"}${openN ? ", " + plural(openN, "open spot") : ""}${r.players ? ". Best: " + money(r.players.reduce((a, p) => a + p.salary, 0)) + " used" : ""}.</div>` +
       (sw ? `<div class="vsw"><span>Only time for one move? <b>${esc(sw.in.name)}</b> for <b>${esc(sw.out.name)}</b> adds the most.</span><button class="swap" data-f="swap">Make that swap, ${sign(sw.gain)}</button></div>`
-        : canSwap && gap > 0.05 ? '<div class="vsw">No single swap adds points: the best lineup needs more than one change.</div>' : "") +
+        : canSwap && gap > 0.05 ? '<div class="vsw">No single swap adds points within the cap, the rules and your settings.</div>' : "") +
       `<div class="vsn">${notes.join("")}</div>`;
     const act = { undo, clear: () => { set(SLOTS.map(() => null), "Emptied."); o.changed(); }, take: () => { take(r.players); o.changed(); }, swap: () => swapIn(sw), stay: () => keep(stay.map(p => p.id)),
       lock: async e => { e.target.disabled = true; if (await LL.keep({ players: lineup() })) say = "Saved in Locked lineups."; draw(); } };

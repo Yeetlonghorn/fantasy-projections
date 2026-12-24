@@ -8,7 +8,7 @@ window.fpLeague = (function () {
   const YA = "yards allowed not included", YA_TIP = "Your league scores a defense's yards allowed. We don't project them, so they are not in these points and two close defenses may be in the wrong order.";
   const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const put = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { } };
-  let list = [], canConnect = false, id = null, week = null, filter = "", hooks = {}, asked = 0;
+  let list = [], canConnect = false, failed = "", id = null, week = null, filter = "", hooks = {}, asked = 0;
   const cur = () => list.find(l => l.league_id === id) || null;
   const when = iso => { const d = new Date(iso), t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) + " " + t; };
@@ -22,7 +22,7 @@ window.fpLeague = (function () {
   };
 
   async function reload() {
-    try { const j = await call("", "GET"); list = j.leagues; canConnect = j.can_connect; } catch (e) { list = []; canConnect = false; }
+    try { const j = await call("", "GET"); list = j.leagues; canConnect = j.can_connect; failed = ""; } catch (e) { list = []; canConnect = false; failed = e.message; }
     const want = get(LEAGUE);
     id = (list.find(l => l.league_id === want) || list[0] || {}).league_id || null;
   }
@@ -171,5 +171,5 @@ window.fpLeague = (function () {
     if (!d.open) d.showModal();
   }
 
-  return { init, startTab, useTab, loadWeek, shows, rowClass, tag, status, draw, lineupNotes, yaNote, connect: dialog, get league() { return cur(); }, get week() { return week; }, get canConnect() { return canConnect; } };
+  return { init, startTab, useTab, loadWeek, shows, rowClass, tag, status, draw, lineupNotes, yaNote, connect: dialog, get league() { return cur(); }, get week() { return week; }, get canConnect() { return canConnect; }, get failed() { return failed; }, get filter() { return filter; } };
 })();

@@ -191,8 +191,12 @@ Stack: a QB with his own receivers. Bring-back: a player from the opposing team 
 **Lock / Slot lock**:
 A *lock* puts a player in every lineup the Optimizer builds; a *slot lock* also pins him to one roster slot he can play (NFL: his position or FLEX; NBA: any DraftKings slot he is listed for, e.g. UTIL). The *Locked players* tab on the Optimizer shows the slots with the locked players in them (unpinned ones shown where they fit, marked "any"), plus salary used and left.
 
+**Fast lineup**:
+The section at the top of the Optimizer that compares one lineup, *yours*, with the best one for the slate and settings, worked out in the browser. *Keep* there is the same as *lock*. *Yours* is saved in that browser only until it is locked.
+_Avoid_: optimal lineup (that is the ESPN team)
+
 **Locked lineup**:
-A finished lineup the Owner saved from the Optimizer (Lock on its card), kept per slate on the server in the *Locked lineups* tab. Its Late swap button locks its players whose games have started in their slots and leaves the rest open.
+A finished lineup the Owner saved from the Optimizer (Lock on its card, or Lock this lineup in the fast lineup), kept per slate on the server in the *Locked lineups* tab. Its Late swap button locks its players whose games have started in their slots and leaves the rest open.
 _Avoid_: locked lineup for the board of locked players (say locked players)
 
 **Late swap**:
