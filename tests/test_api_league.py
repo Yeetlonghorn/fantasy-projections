@@ -189,3 +189,69 @@ def test_a_scheduled_refresh_syncs_after_the_projections(env, monkeypatch):
     assert "0 of 1 leagues; 777: ESPN could not be reached" in log
     assert pc.get("/api/leagues").json()["leagues"][0]["last_error"].startswith("ESPN could not be reached")
     con.close()
+
+
+def _runs(n):
+    """n more projection runs of the week, each with one betting price moved, so the numbers differ."""
+    con = db.connect()
+    for i in range(n):
+        con.execute("UPDATE props SET line = line * 1.05 WHERE player_id='KC_QB1' AND line IS NOT NULL")
+        con.commit()
+        run_projections(con, SEASON, WEEK)
+    con.close()
+
+
+def test_history_is_the_league_points_of_every_run(env):
+    pc, phone, _, _ = env
+    pc.post("/api/leagues/connect", json=BODY)
+    _runs(2)
+    p = {"season": SEASON, "week": WEEK}
+    h = phone.get("/api/leagues/777/history", params=p).json()
+    assert h["current"] and len(h["runs"]) == 3 and h["without_points"] == 0
+    assert h["runs"] == sorted(h["runs"], key=lambda r: r["run_id"]) and all(r["created_at"] for r in h["runs"])
+    w = phone.get("/api/leagues/777/week", params=p).json()
+    assert w["run_id"] == h["runs"][-1]["run_id"]
+    mine = {x["player_id"] for x in w["lineup"]["players"] if x["player_id"]}
+    assert set(h["points"]) == mine                     # the Owner's own players unless others are asked for
+    for i, run in enumerate(h["runs"]):                 # the very numbers of the My league tab of that run
+        rows = phone.get("/api/projections", params={**p, "scoring": "league", "league_id": "777", "run_id": run["run_id"]}).json()["rows"]
+        want = {r["player_id"]: r["proj"] for r in rows}
+        assert mine - set(want) == {"BUF_K1"}           # ALL leaves the kicker out
+        assert all(h["points"][pid][i] == pytest.approx(want[pid], abs=1e-9) for pid in mine & set(want))
+    now = {x["player_id"]: x["points"] for x in w["lineup"]["players"] if x["why"] is None}
+    assert now and all(h["points"][pid][-1] == pytest.approx(v, abs=1e-9) for pid, v in now.items())
+
+
+def test_history_of_chosen_players_and_runs(env):
+    pc, phone, _, _ = env
+    pc.post("/api/leagues/connect", json=BODY)
+    _runs(1)
+    p = {"season": SEASON, "week": WEEK}
+    first = phone.get("/api/leagues/777/history", params=p).json()["runs"][0]["run_id"]
+    h = phone.get("/api/leagues/777/history", params={**p, "players": "BUF_QB1,nobody", "runs": str(first)}).json()
+    assert [r["run_id"] for r in h["runs"]] == [first]
+    assert h["points"]["BUF_QB1"][0] > 0 and h["points"]["nobody"] == [None]
+    every = phone.get("/api/leagues/777/history", params={**p, "players": "all", "runs": str(first)}).json()["points"]
+    assert every["BUF_QB1"] == h["points"]["BUF_QB1"] and len(every) > 20
+    assert phone.get("/api/leagues/777/history", params={**p, "runs": "x"}).status_code == 400
+
+
+def test_history_never_fills_a_run_without_league_points(env):
+    """Runs from before league scoring saved no simulation inputs: they are counted and left out, not estimated."""
+    pc, phone, _, _ = env
+    pc.post("/api/leagues/connect", json=BODY)
+    _runs(1)
+    con = db.connect()
+    first = con.execute("SELECT MIN(run_id) FROM projection_runs WHERE week=?", (WEEK,)).fetchone()[0]
+    con.execute("DELETE FROM sim_inputs WHERE run_id=?", (first,))
+    con.commit()
+    con.close()
+    h = phone.get("/api/leagues/777/history", params={"season": SEASON, "week": WEEK}).json()
+    assert len(h["runs"]) == 1 and h["runs"][0]["run_id"] > first and h["without_points"] == 1
+
+
+def test_history_is_for_the_rosters_week_only(env):
+    pc, _, _, _ = env
+    pc.post("/api/leagues/connect", json=BODY)
+    assert pc.get("/api/leagues/777/history", params={"season": SEASON, "week": WEEK - 1}).json() == {"current": False}
+    assert pc.get("/api/leagues/999/history", params={"season": SEASON, "week": WEEK}).status_code == 404

@@ -129,6 +129,20 @@ def test_dst_games_are_the_runs_games(con):
     assert np.array_equal(games["def_td"], games["int_td"] + games["fum_td"] + games["kick_td"])
 
 
+@pytest.mark.parametrize("bonus", [[], [item(17, 3), item(8, 1), item(37, 3), item(56, 3)]])
+def test_points_over_time_are_the_same_numbers(con, bonus):
+    """run_means (My team's lines) takes a shorter way than league_points; it must land on the same mean."""
+    r = rules.parse(fake_espn.DEFAULTS["settings"]["scoringSettings"]["scoringItems"] + bonus)
+    run = run_projections(con, SEASON, WEEK)
+    want = {pid: d["mean"] for pid, d in points.league_points(con, run, r).items()}
+    for _ in range(2):          # worked out, then remembered
+        got = points.run_means(con, [run], r)[run]
+        assert set(got) == set(want) and all(got[p] == pytest.approx(want[p], abs=1e-9) for p in want)
+    assert len(want) > 20
+    one_player = sorted(want)[0]
+    assert points.run_means(con, [run], r, [one_player, "nobody"])[run] == {one_player: pytest.approx(want[one_player], abs=1e-9)}
+
+
 def test_started_players_points_never_move(con):
     r = rules.parse(DK_AS_ESPN + [item(i, p) for i, p in ((89, 5), (99, 1), (95, 2), (105, 6), (80, 3), (109, 1))])
     first = points.league_points(con, run_projections(con, SEASON, WEEK, now=BEFORE), r)
