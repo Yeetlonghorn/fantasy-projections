@@ -12,7 +12,7 @@ import json
 import sqlite3
 import threading
 from collections import OrderedDict
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -23,6 +23,8 @@ from fp.model.simulate import simulate_stats, summarize
 KEEP = 12       # finished (run, rules) results kept in memory
 _kept: "OrderedDict[Tuple[str, int, str], Dict[str, dict]]" = OrderedDict()
 _lock = threading.Lock()
+KEEP_MEANS = 100_000    # single league means kept for run_means: most players do not change from one run to the next
+_means: "OrderedDict[tuple, float]" = OrderedDict()
 
 
 def _derived(stats: Dict[str, Any], position: str) -> Dict[str, Any]:
@@ -116,4 +118,56 @@ def _league_points(con: sqlite3.Connection, run_id: int, rules: LeagueRules) -> 
         d["position"] = pos
         d["market_share"] = _market_share(rule, got[0], sources[pid]) if pos in OFFENSE else r["market_share"]
         out[pid] = d
+    return out
+
+
+# --------------------------------------------------------------------------- points over time
+def _mean(position: str, rules: PositionRules, means: Dict[str, float], inputs: Optional[str], player_id: str,
+          season: int, week: int) -> Optional[float]:
+    """The mean `score` gives, without drawing games when nothing depends on them: rules that only multiply stat means.
+    None: the run did not save what the player's points need."""
+    if inputs is None and position not in IDP:
+        return None
+    if position != "DST" and not rules.every and not rules.band:
+        return float(rules.linear_points(_derived(means, position))) + 0.0
+    key = (position, repr(rules), player_id, season, week, inputs, tuple(sorted(means.items())))
+    with _lock:
+        if key in _means:
+            _means.move_to_end(key)
+            return _means[key]
+    got = simulated_games(position, player_id, means, json.loads(inputs) if inputs else None, season, week)
+    out = score(position, rules, *got)["mean"] + 0.0
+    with _lock:
+        _means[key] = out
+        while len(_means) > KEEP_MEANS:
+            _means.popitem(last=False)
+    return out
+
+
+def run_means(con: sqlite3.Connection, run_ids: List[int], rules: LeagueRules,
+              players: Optional[Iterable[str]] = None) -> Dict[int, Dict[str, float]]:
+    """run_id -> {player_id: league points}: the means of `league_points`, for many runs. players None = everyone.
+    A player a run has no league points for is not in that run's dict."""
+    ids = None if players is None else sorted(set(players))
+    out: Dict[int, Dict[str, float]] = {}
+    for run_id in run_ids:
+        run = con.execute("SELECT season, week FROM projection_runs WHERE run_id=?", (run_id,)).fetchone()
+        got = out[run_id] = {}
+        if run is None or ids == []:
+            continue
+        where, args = "run_id=?", [run_id]
+        if ids is not None:
+            where, args = f"run_id=? AND player_id IN ({','.join('?' * len(ids))})", [run_id, *ids]
+        means: Dict[str, Dict[str, float]] = {}
+        for r in con.execute(f"SELECT player_id, stat, mean FROM stat_projections WHERE {where}", args):
+            means.setdefault(r[0], {})[r[1]] = r[2]
+        inputs = {r[0]: r[1] for r in con.execute(f"SELECT player_id, inputs FROM sim_inputs WHERE {where}", args)}
+        for r in con.execute(f"SELECT player_id, position FROM fp_projections WHERE {where} AND scoring='ppr'", args):
+            pid, pos = r[0], "DST" if r[1] == "DEF" else r[1]
+            rule = rules.by_position.get(pos)
+            if not rule or pid not in means:
+                continue
+            v = _mean(pos, rule, means[pid], inputs.get(pid), pid, run["season"], run["week"])
+            if v is not None:
+                got[pid] = v
     return out

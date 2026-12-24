@@ -191,8 +191,12 @@ Stack: a QB with his own receivers. Bring-back: a player from the opposing team 
 **Lock / Slot lock**:
 A *lock* puts a player in every lineup the Optimizer builds; a *slot lock* also pins him to one roster slot he can play (NFL: his position or FLEX; NBA: any DraftKings slot he is listed for, e.g. UTIL). The *Locked players* tab on the Optimizer shows the slots with the locked players in them (unpinned ones shown where they fit, marked "any"), plus salary used and left.
 
+**Fast lineup**:
+The section at the top of the Optimizer that compares one lineup, *yours*, with the best one for the slate and settings, worked out in the browser. *Keep* there is the same as *lock*. *Yours* is saved in that browser only until it is locked.
+_Avoid_: optimal lineup (that is the ESPN team)
+
 **Locked lineup**:
-A finished lineup the Owner saved from the Optimizer (Lock on its card), kept per slate on the server in the *Locked lineups* tab. Its Late swap button locks its players whose games have started in their slots and leaves the rest open.
+A finished lineup the Owner saved from the Optimizer (Lock on its card, or Lock this lineup in the fast lineup), kept per slate on the server in the *Locked lineups* tab. Its Late swap button locks its players whose games have started in their slots and leaves the rest open.
 _Avoid_: locked lineup for the board of locked players (say locked players)
 
 **Late swap**:
@@ -259,6 +263,9 @@ The league's own scoring rules as read from ESPN, applied to our projected stats
 **Optimal lineup**:
 The legal lineup from the Owner's own roster with the most projected points in league scoring for the week. Players whose games have started stay where they are. It never suggests available players.
 _Avoid_: best lineup by win chance (not built); lineup, alone, for DraftKings lineups
+
+**Your team** (My team page):
+The players in the Owner's current ESPN starting lineup. Its total at an earlier update is those same players' points at that update, not the lineup the Owner had then.
 
 **League sync**:
 Reading a league's rosters, lineups and scoring rules from ESPN. It only reads; the Owner makes every move on ESPN.

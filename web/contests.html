@@ -2,18 +2,19 @@
 <meta name="viewport" content="width=device-width,initial-scale=1"><script>document.documentElement.dataset.sport=localStorage.getItem("fp.sport")==="nba"?"nba":"nfl"</script><script src="mobile.js"></script><link rel="stylesheet" href="style.css">
 <style>
 .explain{margin:0 0 12px;max-width:900px}
-.up{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px;margin-bottom:12px}
+.up{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:14px}
 .up p{margin:4px 0}
 .tiles{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
-.tile{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 14px;min-width:120px}
-.tile .v{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
-.tile .k{color:var(--mut);font-size:12px}
-.pos-v{color:var(--good)}.neg-v{color:var(--bad)}
-.grid2{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+.tile{background:var(--panel);border:1px solid var(--fg);padding:10px 16px;min-width:130px}
+.tile .v{font:800 32px/1 var(--head);font-variant-numeric:tabular-nums}
+.tile .k{color:var(--mut);font-size:13px}
+.pos-v{color:var(--good);font-weight:700}.neg-v{color:var(--bad);font-weight:700}
+.up .primary{margin-bottom:8px}
+.grid2{display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:12px}
 .grid2 table{width:auto}
 #chart{position:relative;margin-bottom:12px}
 #chart svg{display:block;width:100%;height:220px}
-#tip{position:absolute;pointer-events:none;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:4px 8px;font-size:12px;white-space:nowrap}
+#tip{position:absolute;pointer-events:none;background:var(--fg);color:#fff;padding:5px 9px;font-size:13px;white-space:nowrap}
 #list tbody tr.clk{cursor:pointer}
 #list td:nth-child(4){white-space:normal}
 #list tr.sub>td{background:var(--panel2);padding:8px 12px;text-align:left;white-space:normal}
@@ -23,9 +24,9 @@
 .pay{margin:8px 0 12px;max-width:640px}
 html.mobile .pay{position:sticky;left:12px;width:calc(100vw - 48px)} /* the table scrolls sideways, the form stays in view */
 .pay summary{cursor:pointer;color:var(--acc)}
-.pay textarea{width:100%;box-sizing:border-box;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:6px 8px;font:inherit;font-variant-numeric:tabular-nums}
+.pay textarea{width:100%;box-sizing:border-box;background:var(--panel);color:var(--fg);border:1px solid var(--fg);padding:6px 8px;font:inherit;font-variant-numeric:tabular-nums}
 .paymsg{color:var(--bad)}
-.ok{color:var(--good);font-weight:700}
+.ok{color:var(--ok);font-weight:700}
 #msg{margin:4px 0;min-height:18px}
 #msg.err{color:var(--bad)}
 .sport{display:none} /* this page has its own sport filter */
@@ -34,9 +35,9 @@ html.mobile .pay{position:sticky;left:12px;width:calc(100vw - 48px)} /* the tabl
 #list td:first-child,#list th:first-child,#list2 td:first-child,#list2 th:first-child{width:28px}
 .acts{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:14px 0 6px}
 .acts h3{margin:0}
-h3{font-size:13px;margin:14px 0 6px}
+h3{margin:16px 0 6px}
 </style></head><body>
-<header><h1>FANTASY PROJECTIONS</h1><a href="/">Rankings</a><a href="optimizer.html">DK Optimizer</a><a href="backtest.html">Backtest</a><a href="contests.html" class="on">Contests</a><span class="sp"></span></header>
+<header><h1>Fantasy Projections</h1><nav aria-label="Pages"><a href="team.html">My team</a><a href="/">Rankings</a><a href="optimizer.html">DK Optimizer</a><a href="backtest.html">Backtest</a><a href="contests.html" class="on" aria-current="page">Contests</a></nav><span class="sp"></span></header>
 <main>
 <p class="explain mut">Upload files you download from draftkings.com. They are saved on this computer for later analysis.
 Profit/loss comes from your <b>entry history</b>; the <b>full results</b> of a contest add every lineup in the field and the real ownership.</p>

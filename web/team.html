@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>My team</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><script>document.documentElement.dataset.sport=localStorage.getItem("fp.sport")==="nba"?"nba":"nfl"</script><script src="mobile.js"></script><link rel="stylesheet" href="style.css"></head><body>
+<header><h1>Fantasy Projections</h1><nav aria-label="Pages"><a href="team.html" class="on" aria-current="page">My team</a><a href="/">Rankings</a><a href="optimizer.html">DK Optimizer</a><a href="backtest.html">Backtest</a><a href="contests.html">Contests</a></nav><span class="sp"></span></header>
+<main>
+<div class="nba-only empty"><h2 class="big">My team is NFL only</h2><p>This page follows your ESPN league, and ESPN sync only covers NFL leagues. Press NFL at the top to see it.</p></div>
+<div class="nfl-only">
+<div class="bar" id="lgbar" hidden></div>
+<div id="lgpanel" class="lead"></div>
+<div id="state"></div>
+<div id="team" hidden>
+ <div class="tmtop">
+  <section><div class="tmhead"><h2 class="big" id="head"></h2><div class="pills" id="range"></div></div><div id="chart"></div></section>
+  <section><h2>Who moved it</h2><div class="mv" id="moved"></div></section>
+ </div>
+ <section class="vsp" id="slots" aria-label="Your ESPN lineup against the optimal one"></section>
+ <section>
+  <div class="bar"><span id="lgfilterat"></span><div class="pills" id="pills"></div><input id="q" placeholder="Search player / team" size="22"><span class="mut" id="info"></span></div>
+  <div id="lgnotes"></div>
+  <table class="tml fixed"><thead id="thead"></thead><tbody id="tbody"></tbody></table>
+  <div class="msg" id="msg"></div>
+ </section>
+</div>
+</div>
+<dialog id="lgdialog"></dialog>
+</main><script src="sport.js"></script><script src="league.js"></script><script src="team.js"></script><script src="refresh.js"></script><script src="align.js"></script>
+</body></html>
