@@ -601,3 +601,19 @@ def test_the_first_uploaded_gpp_is_scored_against_the_guess(tmp_path, con, monke
     assert s["in_use"] == pytest.approx(s["miss"]["lock"])
     assert set(res["fitted"]["nba"]) == {"small", "big"}
     tuning.report(res, log=lambda *a: None)
+
+
+def test_single_against_multi_entry_on_the_same_slate(tmp_path):
+    f = db.connect(tmp_path / "fp.db")
+    f.executemany("INSERT INTO dk_contest_standings (contest_key, entry_key, username) VALUES (?,?,?)",
+                  [("s", f"s{i}", f"u{i}") for i in range(100)] + [("m", f"m{i}", f"u{i // 4}") for i in range(100)])
+    lim = {"s": {"multi": False, "limit": 1, "most": 1, "guess": False}, "m": {"multi": True, "limit": None, "most": 4, "guess": False}}
+    c = lambda k, gid, own: {"contest_key": k, "sport": "nba", "gid": gid, "date": "2026-12-22 19:00:00", "entries": 100,
+                             "actual": own, "entry_limit": lim[k]}
+    multi, single = c("m", 1, {"a": 60.0, "b": 5.0, "d": 12.0}), c("s", 1, {"a": 50.0, "b": 2.0})
+    g, = tuning.entry_gaps(f, [multi, single])
+    assert g["players"] == 2 and g["gap"] == pytest.approx(11.0) and g["names"][0] == ("d", 0, 12)
+    assert g["luck"][0] < g["luck"][1]           # one user's four lineups count as less than four
+    assert tuning.entry_gaps(f, [multi, c("s", 2, {"a": 50.0})]) == [] == tuning.entry_gaps(f, [single, single])
+    tuning.report_entries([g], log=lambda *a: None)
+    f.close()

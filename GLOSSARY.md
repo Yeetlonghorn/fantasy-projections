@@ -166,6 +166,9 @@ _Avoid_: exposure (that's our own lineups)
 **Contest type** (ownership):
 Which field ownership is projected for: double-up; GPP single entry / 3-max; GPP up to 20 entries each; GPP up to 150 entries each (ADR 0035). GPP numbers are a guess until fitted on uploaded results.
 
+**Single entry / multi entry** (contest):
+Whether one user may enter a contest once or several times. Read from DraftKings' contest name, else from the full results: somebody entering twice means multi entry; nobody doing so is only a guess at single entry. Both kinds of double-up share one projected ownership for now.
+
 **Small / big slate**:
 Small = 5 games or fewer. Each has its own field settings (ADR 0030).
 

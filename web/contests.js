@@ -177,6 +177,15 @@
     : !c.has_results ? `<span class="mut" title="Upload this contest's full results first.">–</span>`
     : c.needs_payouts ? `<span class="addpay" title="${esc(c.ev_problem)}">add payouts</span>`
     : `<span class="mut" title="${esc(c.ev_problem || evFailed[c.contest_key] || "Not worked out yet.")}">–</span>`;
+  // Single or multi entry: from the contest's name, else from who entered twice in the full results
+  function entryCell(l) {
+    if (!l) return `<span class="mut" title="Not in the contest's name. Upload its full results to find out.">–</span>`;
+    const most = l.most ? ` The most lineups one user entered: ${l.most}.` : "";
+    if (l.guess) return `<span class="mut" title="A guess: the name doesn't say, and nobody entered twice.">Single?</span>`;
+    return l.limit === 1 ? `<span title="From the contest's name.">Single</span>`
+      : l.limit ? `<span title="From the contest's name.${most}">Multi, max ${l.limit}</span>`
+      : `<span title="The name doesn't give a limit.${most}">Multi (${l.most} seen)</span>`;
+  }
   const evFailed = {};
   let evBusy = false;
   async function workOutEv(todo) {
@@ -274,13 +283,13 @@
       h += `<div class="acts"><h3>Contests (click one with results for your lineups and the field)</h3><button id="delsel" disabled>Delete selected</button>` +
         (evTodo(s).length ? `<button id="evbtn" title="${EV_TIP}" ${evBusy ? "disabled" : ""}>Work out actual EV (${plural(evTodo(s).length)})</button>` : "") + `</div>`;
       if (t.entries) {
-        h += `<table id="list"><thead><tr>${boxHead}<th class="l">Date</th><th class="l">Sport</th><th class="l">Contest</th><th class="l">Type</th><th>Field</th><th>Your entries</th><th>Best place</th><th>Fees</th><th>Won</th><th>Profit</th><th title="${EV_TIP}">Actual EV</th><th class="l">Full results</th></tr></thead><tbody>` +
-          s.contests.map(c => `<tr class="${c.has_results ? "clk" : ""}" data-k="${esc(c.contest_key || "")}">${box(c)}<td class="l">${esc((c.date || "").slice(0, 16))}</td><td class="l">${esc(c.sport.toUpperCase())}</td><td class="l">${esc(c.name)}</td><td class="l">${esc(c.game_type)}</td><td>${c.field ? c.field.toLocaleString() : ""}</td><td>${c.entries}</td><td>${c.best_place || ""}</td><td>${money(c.fees)}</td><td>${money(c.winnings)}</td><td>${pl(c.profit)}</td><td>${evCell(c)}</td><td class="l">${c.has_results ? '<span class="ok">saved</span>' : '<span class="mut">not uploaded</span>'}</td></tr>`).join("") +
+        h += `<table id="list"><thead><tr>${boxHead}<th class="l">Date</th><th class="l">Sport</th><th class="l">Contest</th><th class="l">Type</th><th class="l">Entry</th><th>Field</th><th>Your entries</th><th>Best place</th><th>Fees</th><th>Won</th><th>Profit</th><th title="${EV_TIP}">Actual EV</th><th class="l">Full results</th></tr></thead><tbody>` +
+          s.contests.map(c => `<tr class="${c.has_results ? "clk" : ""}" data-k="${esc(c.contest_key || "")}">${box(c)}<td class="l">${esc((c.date || "").slice(0, 16))}</td><td class="l">${esc(c.sport.toUpperCase())}</td><td class="l">${esc(c.name)}</td><td class="l">${esc(c.game_type)}</td><td class="l">${entryCell(c.entry_limit)}</td><td>${c.field ? c.field.toLocaleString() : ""}</td><td>${c.entries}</td><td>${c.best_place || ""}</td><td>${money(c.fees)}</td><td>${money(c.winnings)}</td><td>${pl(c.profit)}</td><td>${evCell(c)}</td><td class="l">${c.has_results ? '<span class="ok">saved</span>' : '<span class="mut">not uploaded</span>'}</td></tr>`).join("") +
           "</tbody></table>";
       }
       if (s.results_only.length) {
-        h += `<h3>Full results saved, but not in your entry history yet (no profit/loss until you upload the history)</h3><table id="list2"><thead><tr>${boxHead}<th class="l">Contest ID</th><th class="l">Sport</th><th class="l">File</th><th>Field</th><th>Your entries</th><th>Best place</th></tr></thead><tbody>` +
-          s.results_only.map(c => `<tr class="clk" data-k="${esc(c.contest_key)}">${box(c)}<td class="l">${esc(c.contest_key)}</td><td class="l">${esc(c.sport.toUpperCase())}</td><td class="l">${esc(c.file_name)}</td><td>${(c.field || 0).toLocaleString()}</td><td>${c.mine}</td><td>${c.best_place || ""}</td></tr>`).join("") +
+        h += `<h3>Full results saved, but not in your entry history yet (no profit/loss until you upload the history)</h3><table id="list2"><thead><tr>${boxHead}<th class="l">Contest ID</th><th class="l">Sport</th><th class="l">File</th><th class="l">Entry</th><th>Field</th><th>Your entries</th><th>Best place</th></tr></thead><tbody>` +
+          s.results_only.map(c => `<tr class="clk" data-k="${esc(c.contest_key)}">${box(c)}<td class="l">${esc(c.contest_key)}</td><td class="l">${esc(c.sport.toUpperCase())}</td><td class="l">${esc(c.file_name)}</td><td class="l">${entryCell(c.entry_limit)}</td><td>${(c.field || 0).toLocaleString()}</td><td>${c.mine}</td><td>${c.best_place || ""}</td></tr>`).join("") +
           "</tbody></table>";
       }
     }
