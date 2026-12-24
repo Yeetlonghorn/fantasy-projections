@@ -260,6 +260,9 @@ The league's own scoring rules as read from ESPN, applied to our projected stats
 The legal lineup from the Owner's own roster with the most projected points in league scoring for the week. Players whose games have started stay where they are. It never suggests available players.
 _Avoid_: best lineup by win chance (not built); lineup, alone, for DraftKings lineups
 
+**Your team** (My team page):
+The players in the Owner's current ESPN starting lineup. Its total at an earlier update is those same players' points at that update, not the lineup the Owner had then.
+
 **League sync**:
 Reading a league's rosters, lineups and scoring rules from ESPN. It only reads; the Owner makes every move on ESPN.
 

@@ -103,7 +103,7 @@ tbody tr:hover td{background:var(--panel2)}
 .tg.excl.on{background:var(--bad);color:#fff;border-color:var(--bad)}
 .tg.mine.on{background:var(--fg);color:#fff}
 tr.locked td{background:#FFEDBF}tr.locked:hover td{background:#FFE6A3}
-tr.excluded td{color:var(--mut)}tr.excluded .pos,tr.excluded .inj,tr.excluded .st{opacity:.45}tr.excluded td:first-child{text-decoration:line-through}
+tr.excluded td{color:var(--mut)}tr.excluded .pos{background:none;color:var(--mut)}tr.excluded td:first-child{text-decoration:line-through}
 td input.ex{width:46px;padding:1px 4px;min-height:28px;appearance:textfield}td input.ex::-webkit-inner-spin-button{display:none}
 html.mobile td input.ex{width:58px}
 td.nw{white-space:nowrap}select.slot{font-size:12px;padding:0;width:52px;margin-left:4px;min-height:28px}
@@ -196,9 +196,9 @@ html.mobile .settings .epslide{grid-column:1/-1}html.mobile .eptab th,html.mobil
 .ownbar:empty{display:none}.ownbar{margin:4px 0 8px}.ownbar .mut{cursor:help}.ownbar .err{margin:0}.ownbar .tagw{color:var(--warn);font-weight:700;cursor:help}
 /* ESPN leagues (league.js): whole-cell colours, solid so the pinned name column on a phone covers what scrolls under it */
 .bar[hidden]{display:none}
-tr.lg-mine td{background:#FFE6A3}tr.lg-available td{background:#E3E6F2}tr.lg-taken td,tr.lg-taken td.proj{color:var(--mut);font-weight:500}tr.lg-taken .pos{opacity:.5}
-tr.lg-mine:hover td{background:#FFDD85}tr.lg-available:hover td{background:#D5DBEE}
-html.mobile .tw tr.lg-mine td:nth-child(2){background:#FFE6A3}html.mobile .tw tr.lg-available td:nth-child(2){background:#E3E6F2}
+tr.lg-mine td{background:#CFE3C0}tr.lg-available td{background:#E3E6F2}tr.lg-taken td,tr.lg-taken td.proj{color:var(--mut);font-weight:500}tr.lg-taken .pos{background:none;color:var(--mut);outline:1px solid var(--line);outline-offset:-1px}
+tr.lg-mine:hover td{background:#BFD9AD}tr.lg-available:hover td{background:#D5DBEE}
+html.mobile .tw tr.lg-mine td:nth-child(2){background:#CFE3C0}html.mobile .tw tr.lg-available td:nth-child(2){background:#E3E6F2}
 .lgw{font-size:11px;font-weight:700;color:var(--acc);margin-left:6px;cursor:help}.lgt{font-size:12px;color:var(--mut);margin-left:6px}
 #lgbar select{max-width:240px}#lgpanel .up{color:var(--good)}
 .lgnote{margin:0 0 8px;font-size:13px}.lgp{margin-bottom:14px;max-width:960px}.lgp summary{cursor:pointer}.lgp[open] summary{margin-bottom:8px}.lgp .lgnote{margin:8px 0 0}
@@ -229,6 +229,7 @@ html.mobile .vs .s{width:11%}html.mobile .vs .y{width:30%}html.mobile .vs .k{wid
 html.mobile .vs.team .s{width:15%}html.mobile .vs.team .y{width:35%}
 html.mobile .gain::after{display:none}html.mobile .gain i{top:auto;bottom:0;height:4px;left:0!important;right:auto!important}html.mobile .gain strong{left:0!important;right:auto!important}
 /* My team (team.js) */
+#lgpanel.lead .lgnote{font-size:17px;color:var(--fg)}
 .tmtop{display:flex;flex-wrap:wrap;gap:24px 36px;align-items:flex-start;margin-bottom:24px}
 .tmtop>section{min-width:0}.tmtop>:first-child{flex:999 1 min(560px,100%)}.tmtop>:last-child{flex:1 1 min(380px,100%)}
 .tmhead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}

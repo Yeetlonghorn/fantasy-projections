@@ -179,16 +179,19 @@
   }
   async function load() {
     const n = ++asked;
-    L = null; st.rows = []; st.was = {}; st.trend = {}; st.base = null; $("team").hidden = true; state();
+    L = null; st.rows = []; st.was = {}; st.trend = {}; st.base = null; state();
     if (!lg.league) {
+      $("team").hidden = true;
       $("lgbar").hidden = true; $("lgpanel").innerHTML = "";
       return state("Connect your ESPN league to see your team", ["This page shows how your fantasy team's projected points move through the week, who moved them, and who to start and bench, in your league's own scoring.",
         lg.canConnect ? "You need the link of your league. For a private league you also need two cookies from ESPN; the window tells you where to find them." : "Connecting only works in a browser on the PC the site runs on. Open this page there, at localhost, and it will show a Connect button."], lg.canConnect ? "Connect ESPN league" : "");
     }
+    if (!wk) $("team").hidden = true;
     if (!wk) return state("No projections yet", ["Press Refresh data at the top. Your team shows up here when the first projections are made."]);
     await lg.loadWeek(wk.season, wk.week);
     if (n !== asked) return;
     lg.draw("league"); L = lg.week && lg.week.current ? lg.week.lineup : null;
+    if (!L) $("team").hidden = true;
     if (!L) return;                                          // league.js says why: no team chosen, another week, no points, error
     let h; try { h = await json(`/api/leagues/${lg.league.league_id}/history?${q()}`, "the week's points"); }
     catch (e) { h = { runs: [], points: {}, without_points: 0 }; $("lgpanel").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
