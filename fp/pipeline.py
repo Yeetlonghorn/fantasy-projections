@@ -19,7 +19,7 @@ from fp import db, ids, nba_db
 from fp.ingest import draftkings, espn, nflverse, rotowire, sleeper
 from fp.ingest.sites import ONE_REQUEST, Download, in_background
 
-VERSION = 41  # bump when the API changes; the page warns if the server is older than the page
+VERSION = 45  # bump when the API changes; the page warns if the server is older than the page
 
 SPORTS = ("nfl", "nba")
 _LOCKS = {sp: threading.Lock() for sp in SPORTS}
@@ -352,9 +352,13 @@ def run_nba(game_day: str | None = None, *, short: bool = False, log=print) -> i
 #      minutes from NFL_NEAR minutes before the day's first kickoff until its last kickoff, plus one refresh
 #      5 minutes before every kickoff.
 # NBA: a day without a game = none. A game day = every hour from noon until the last tip-off, plus 15, 10 and 5
-#      minutes before every tip-off. No game stored for that day or later = one at noon, to find new games.
+#      minutes before every tip-off. An early day (first tip before 3:00 PM, e.g. Christmas or a weekend matinee) starts
+#      its hourly ones at 6:00 AM instead (Owner, 2026-12-25). No game stored for that day or later = one at noon, to
+#      find new games.
 # Each planned time is a "mark": done once a refresh started at or after it, dropped once it is too late to be useful.
 FIRST_HOUR = {"nfl": 6, "nba": 12}  # the first hourly refresh of a game day, the only one of a day without a game
+NBA_EARLY_TIP = 15  # a first tip before this hour makes an early day
+NBA_EARLY_FIRST_HOUR = 6
 BEFORE_START = {"nfl": (5,), "nba": (15, 10, 5)}  # minutes before every kickoff / tip-off
 NFL_NEAR = 90
 NFL_NEAR_EVERY = 30
@@ -423,7 +427,8 @@ def refresh_marks(sport: str, games: dict[date, list[datetime]], day: date, tz=N
             return []
         return [(_at_hour(day, FIRST_HOUR[sport], tz), _at_hour(day + timedelta(days=1), 0, tz))]
     last = starts[-1]
-    regular = _every(_at_hour(day, FIRST_HOUR[sport], tz), last, 60)
+    early = sport == "nba" and starts[0] < _at_hour(day, NBA_EARLY_TIP, tz)
+    regular = _every(_at_hour(day, NBA_EARLY_FIRST_HOUR if early else FIRST_HOUR[sport], tz), last, 60)
     if sport == "nfl":
         near = starts[0] - timedelta(minutes=NFL_NEAR)
         regular = [t for t in regular if t < near] + _every(near, last, NFL_NEAR_EVERY)

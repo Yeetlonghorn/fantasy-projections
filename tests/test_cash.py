@@ -110,7 +110,7 @@ def test_cash_percent_from_the_database_is_saved_and_refused_after_lock(con):  #
                               ownership.settings_for("nba", 4), 0.3, n=60)["lineups"]
     lus = [field[0], field[1][:7] + [P[3]["dk_player_id"]]]
     res = cash.cash_percent(con, "nba", 77, rid, lus, DU, now=before)
-    assert res["field"] == {"source": "simulated", "lineups": 500} and "proven" not in res
+    assert res["field"] == {"contest": "double_up", "source": "simulated", "lineups": 500} and "proven" not in res
     assert res["lineups"][1]["out"] == [P[3]["name"]] and 0 < res["lineups"][0]["cash"] < 1
     saved = con.execute("SELECT run_id, contest, lineups, cash FROM cash_predictions").fetchall()
     assert len(saved) == 1 and saved[0]["run_id"] == rid and json.loads(saved[0]["lineups"]) == lus
@@ -132,7 +132,7 @@ def test_a_saved_field_from_the_same_run_is_used(con):  # noqa: F811
     share = {d: sum(d in lu for lu in field) / len(field) for d in field[0]}
     assert res["lineups"][0]["ownership"] == pytest.approx(100 * sum(share.values()), abs=0.05)  # total, in %
     res = cash.cash_percent(con, "nba", 77, rid, [[p["dk_player_id"] for p in P[:8]]], DU, now=before, save=False)
-    assert res["field"] == {"source": "saved", "own_id": own_id, "run_id": rid, "lineups": 40}
+    assert res["field"] == {"contest": "double_up", "source": "saved", "own_id": own_id, "run_id": rid, "lineups": 40}
     assert con.execute("SELECT COUNT(*) FROM cash_predictions").fetchone()[0] == 0
     newer = add_run(con, P, LOCK - timedelta(hours=2))           # nothing changed for the field: the saved one is used
     add_quantiles(con, newer, P)
@@ -143,6 +143,27 @@ def test_a_saved_field_from_the_same_run_is_used(con):  # noqa: F811
     newest = add_run(con, P, LOCK - timedelta(minutes=90))
     add_quantiles(con, newest, P)
     assert cash.cash_percent(con, "nba", 77, newest, lu, DU, now=before, save=False)["field"]["source"] == "simulated"
+
+
+def test_a_multi_entry_contest_plays_against_the_multi_entry_field(con, monkeypatch):  # noqa: F811
+    P = nba_players()
+    add_slate(con, P)
+    rid = add_run(con, P, LOCK - timedelta(hours=3))
+    add_quantiles(con, rid, P)
+    before = LOCK - timedelta(hours=1)
+    single = ownership.update_slate(con, "nba", 77, now=before, n=40)
+    lu, multi = [[p["dk_player_id"] for p in P[:8]]], dict(DU, multi=True)
+    ask = lambda c: cash.cash_percent(con, "nba", 77, rid, lu, c, now=before, save=False)["field"]  # noqa: E731
+    monkeypatch.setattr(ownership, "N_LINEUPS", 30)
+    cash._FIELD_CACHE.clear()
+    assert ask(multi) == {"contest": "double_up_multi", "source": "simulated", "lineups": 30}   # never the single entry field
+    ran = []
+    monkeypatch.setattr(cash.field, "simulate", lambda *a, **k: ran.append(a))
+    assert ask(multi)["lineups"] == 30 and not ran                                              # kept in memory
+    monkeypatch.undo()
+    own_id = ownership.update_slate(con, "nba", 77, now=before, n=40, contest="double_up_multi")
+    assert ask(multi)["own_id"] == own_id != single == ask(DU)["own_id"]
+    assert cash.check_contest(multi)["multi"] is True and cash.check_contest(DU)["multi"] is False
 
 
 # --------------------------------------------------------------------------- the runs save the simulated numbers

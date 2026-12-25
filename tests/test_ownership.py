@@ -461,7 +461,7 @@ def test_ownership_endpoints(tmp_path, monkeypatch):
     assert api.post("/api/ownership", json=q).status_code == 200 and len(asked) == 1     # nothing new to work out
     assert api.post("/api/ownership", json=dict(q, draft_group_id=5)).status_code == 422
     assert api.get("/api/ownership", params=dict(q, sport="mlb")).status_code >= 400
-    assert (r["contest"], r["guess"], len(r["contests"])) == ("double_up", False, 4)
+    assert (r["contest"], r["guess"], len(r["contests"])) == ("double_up", False, 5)
     g = api.get("/api/ownership", params=dict(q, contest="gpp_20")).json()       # only double-ups were worked out
     assert g["own"] == {} and g["can_update"] and g["guess"] and g["contest"] == "gpp_20"
     assert api.post("/api/ownership", json=dict(q, contest="gpp_20")).status_code == 200 and len(asked) == 2
@@ -479,7 +479,7 @@ def test_one_slate_from_the_command_line(monkeypatch, con, capsys):
 
 
 # --------------------------------------------------------------------------- contest types (ADR 0035)
-GPPS = [c for c in field_settings.CONTESTS if c != "double_up"]
+GPPS = [c for c in field_settings.CONTESTS if c not in field_settings.DOUBLE_UPS]
 
 
 def test_each_contest_type_has_its_own_numbers(con, monkeypatch):
@@ -495,11 +495,11 @@ def test_each_contest_type_has_its_own_numbers(con, monkeypatch):
     real = ownership.update_slate
     monkeypatch.setattr(ownership, "update_slate",
                         lambda c, s, g, contest: order.append(contest) or real(c, s, g, n=60, contest=contest))
-    assert ownership.update_due(con, "nba") == 4 and order[0] == "double_up"
+    assert ownership.update_due(con, "nba") == 5 and order[:2] == ["double_up", "double_up_multi"]
     views = {c: ownership.view(con, "nba", 77, contest=c) for c in field_settings.CONTESTS}
     assert not any(v["can_update"] for v in views.values())
-    assert [v["guess"] for v in views.values()] == [False, True, True, True]
-    top5 = [sum(sorted(v["own"].values())[-5:]) for v in views.values()]
+    assert [v["guess"] for v in views.values()] == [False, False, True, True, True]
+    top5 = [sum(sorted(views[c]["own"].values())[-5:]) for c in ["double_up"] + GPPS]
     assert top5 == sorted(top5, reverse=True) and top5[0] > top5[-1] + 20   # more entries each = less crowded
     assert all(sum(v["own"].values()) == pytest.approx(800, abs=3) for v in views.values())
 
@@ -553,6 +553,13 @@ def test_every_guess_is_a_setting_the_fitting_tool_can_compare():
                 assert tuning.in_use(c, {"sport": sport, "slate": {"games": games}})
 
 
+def test_multi_entry_double_ups_without_results_use_the_single_entry_settings():
+    for games in (3, 9):
+        assert ownership.settings_for("nfl", games, "double_up_multi") == ownership.settings_for("nfl", games)
+        assert ownership.settings_for("nba", games, "double_up_multi") != ownership.settings_for("nba", games)
+    assert field_settings.is_guess("double_up_multi", "nfl") and not field_settings.is_guess("double_up_multi", "nba")
+
+
 def test_a_fitted_gpp_replaces_the_guess(monkeypatch):
     mine = {"noise": 0.1, "fill_trust": 0.7, "swap_share": 0.0}
     monkeypatch.setitem(field_settings.FITTED, "gpp_20", {"nba": {"small": mine, "big": mine}})
@@ -562,7 +569,8 @@ def test_a_fitted_gpp_replaces_the_guess(monkeypatch):
 
 def test_contest_type_from_the_draftkings_name():
     t = tuning.contest_type
-    assert t("NFL Single Entry $2 Double Up") == "double_up"
+    assert t("NFL Single Entry $2 Double Up") == t("NBA $1 Double Up", 1) == t("NBA $1 Double Up") == "double_up"
+    assert t("NBA $2 Double Up", 17) == t("NBA $2 Double Up [20 Entry Max]", 1) == "double_up_multi"
     assert t("NFL $100K Spy [Single Entry]") == t("NBA $15K And-One [3 Entry Max]") == "gpp_single"
     assert t("NFL $300K Play-Action [20 Entry Max]", 20) == "gpp_20"
     assert t("NFL $3M Fantasy Football Millionaire [$1M to 1st]", 150) == "gpp_150"

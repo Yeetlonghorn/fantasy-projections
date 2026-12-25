@@ -243,7 +243,8 @@ def at_lock_and_final(con, gid: int, contest: str = DOUBLE_UP) -> Optional[dict]
 
 
 def at_lock(con, sport: str, gid: int, contest: str = DOUBLE_UP) -> Optional[dict]:
-    """A contest type's last update from before lock with its lineups, as predict() returns it; None = none. Lineups from before
+    """A contest type's last update from before lock with its lineups, as predict() returns it, plus the run and
+    settings it was made with; None = none. Lineups from before
     they were kept are simulated again (same run, settings and draws); None when that no longer gives the saved
     numbers."""
     r = None
@@ -253,12 +254,12 @@ def at_lock(con, sport: str, gid: int, contest: str = DOUBLE_UP) -> Optional[dic
             r = x
     if r is None:
         return None
-    out = {"own": _by_id(r["own"]), "base": _by_id(r["base"]), "run_id": r["run_id"]}
+    out = {"own": _by_id(r["own"]), "base": _by_id(r["base"]), "run_id": r["run_id"], "settings": json.loads(r["settings"])}
     kept = con.execute("SELECT own_id, lineups FROM ownership_lock_lineups WHERE draft_group_id=? AND contest=?",
                        (gid, contest)).fetchone()
     if kept and kept["own_id"] == r["own_id"]:
         return dict(out, lineups=json.loads(kept["lineups"]))
-    lineups = field.simulate(sport, load_players(con, sport, gid, r["run_id"]), json.loads(r["settings"]), r["n_lineups"], seed=gid)
+    lineups = field.simulate(sport, load_players(con, sport, gid, r["run_id"]), out["settings"], r["n_lineups"], seed=gid)
     sim = field.ownership(lineups)
     if any(abs(sim.get(d, 0.0) - v) > 0.051 for d, v in out["own"].items()):
         lineups = None

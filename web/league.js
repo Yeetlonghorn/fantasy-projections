@@ -8,7 +8,7 @@ window.fpLeague = (function () {
   const YA = "yards allowed not included", YA_TIP = "Your league scores a defense's yards allowed. We don't project them, so they are not in these points and two close defenses may be in the wrong order.";
   const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const put = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { } };
-  let list = [], canConnect = false, failed = "", id = null, week = null, filter = "", hooks = {}, asked = 0;
+  let list = [], canConnect = false, canSignIn = false, failed = "", id = null, week = null, filter = "", hooks = {}, asked = 0;
   const cur = () => list.find(l => l.league_id === id) || null;
   const when = iso => { const d = new Date(iso), t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) + " " + t; };
@@ -22,7 +22,7 @@ window.fpLeague = (function () {
   };
 
   async function reload() {
-    try { const j = await call("", "GET"); list = j.leagues; canConnect = j.can_connect; failed = ""; } catch (e) { list = []; canConnect = false; failed = e.message; }
+    try { const j = await call("", "GET"); list = j.leagues; canConnect = j.can_connect; canSignIn = j.can_sign_in; failed = ""; } catch (e) { list = []; canConnect = canSignIn = false; failed = e.message; }
     const want = get(LEAGUE);
     id = (list.find(l => l.league_id === want) || list[0] || {}).league_id || null;
   }
@@ -63,9 +63,9 @@ window.fpLeague = (function () {
   function bar() {
     const el = $("lgbar"), l = cur();
     if (!l) {
-      el.hidden = !canConnect;
-      el.innerHTML = canConnect ? '<button id="lgconnect">Connect ESPN league</button>' : "";
-      if (canConnect) $("lgconnect").onclick = dialog;
+      el.hidden = !canConnect && !canSignIn;
+      el.innerHTML = el.hidden ? "" : '<button id="lgconnect">Connect ESPN league</button>';
+      if (!el.hidden) $("lgconnect").onclick = connect;
       return;
     }
     el.hidden = false;
@@ -73,7 +73,7 @@ window.fpLeague = (function () {
       `<span class="pills" id="lgfilter"${on() ? "" : " hidden"}>${FILTERS.map(([k, t]) => `<button data-k="${k}" class="${k === filter ? "on" : ""}">${t}</button>`).join("")}</span>` +
       `<button id="lgsync" title="Read rosters, lineups and scoring rules from ESPN again">Sync ESPN</button>` +
       (canConnect ? '<button id="lgconnect">Leagues…</button>' : "") +
-      (l.last_error ? `<span class="updwarn">ESPN sync failed: ${esc(l.last_error)} Showing the rosters of ${esc(when(l.synced_at))}.</span>` : `<span class="mut">Synced ${esc(when(l.synced_at))}</span>`);
+      (l.last_error ? `<span class="updwarn">ESPN sync failed: ${esc(l.last_error)} Showing the rosters of ${esc(when(l.synced_at))}.${canSignIn && /sign-in/.test(l.last_error) ? ` <a href="espn-signin.html?league=${l.league_id}">Sign in to ESPN again</a>` : ""}</span>` : `<span class="mut">Synced ${esc(when(l.synced_at))}</span>`);
     if ($("lgfilterat")) $("lgfilterat").replaceChildren($("lgfilter"));     // My team has it above the player list
     if ($("lgpick")) $("lgpick").onchange = e => { id = e.target.value; put(LEAGUE, id); bar(); hooks.changed(); };
     $("lgfilter").querySelectorAll("button").forEach(b => b.onclick = () => { filter = b.dataset.k; bar(); hooks.redraw(); });
@@ -86,7 +86,7 @@ window.fpLeague = (function () {
   }
 
   // ---- lineup panel and the notes about what the points leave out
-  const WHY = { bye: "no game", out: "", no_projection: "no projection" };
+  const WHY = { bye: "no game", out: "", no_projection: "no projection", no_props: "no props, projected as not playing" };
   const yaNote = p => (p.position === "DST" || p.position === "DEF") && week && week.yards_allowed ? `<span class="lgt" title="${YA_TIP}">${YA}</span>` : "";
   function cell(p) {
     if (!p) return '<td class="l mut">empty</td><td></td>';
@@ -132,7 +132,8 @@ window.fpLeague = (function () {
   }
   function draw(scoring) { bar(); panel(); notes(scoring); }
 
-  // ---- connect dialog (a browser on the PC only)
+  // ---- connect: on the PC a dialog, on the Owner's other devices ESPN's sign-in page (espn-signin.html)
+  const connect = () => canConnect ? dialog() : location.assign("espn-signin.html");
   const teamPicker = l => `<select data-team="${l.league_id}"><option value="">Choose your team</option>${l.teams.map(t => `<option value="${t.team_id}"${t.team_id === l.my_team_id ? " selected" : ""}>${esc(t.name)}</option>`).join("")}</select>`;
   function wireTeams(root) {
     root.querySelectorAll("select[data-team]").forEach(s => s.onchange = async () => {
@@ -149,6 +150,7 @@ window.fpLeague = (function () {
       <label>League link or number<input id="lglink" autocomplete="off" placeholder="https://fantasy.espn.com/football/team?leagueId=…"></label>
       <label>espn_s2<input id="lgs2" type="password" autocomplete="off"></label>
       <label>SWID<input id="lgswid" type="password" autocomplete="off"></label>
+      <p><a href="espn-signin.html">Sign in to ESPN instead</a>, and the site fetches the two cookies itself.</p>
       <p class="mut">Private leagues need these two cookies. In a browser signed in to fantasy.espn.com press F12, open Application (Firefox: Storage), then Cookies, then the ESPN site, and copy the values of espn_s2 and SWID. Leave both empty for a public league, or when they are already saved. Once a private league accepts them, they stay in a file on this PC and are never shown again. We only read from ESPN.</p>
       <div class="err" id="lgerr"></div>
       <div class="lgbtns"><button type="button" id="lgcancel">Close</button><button type="button" class="primary" id="lggo">Connect</button></div></form>`;
@@ -171,5 +173,5 @@ window.fpLeague = (function () {
     if (!d.open) d.showModal();
   }
 
-  return { init, startTab, useTab, loadWeek, shows, rowClass, tag, status, draw, lineupNotes, yaNote, connect: dialog, get league() { return cur(); }, get week() { return week; }, get canConnect() { return canConnect; }, get failed() { return failed; }, get filter() { return filter; } };
+  return { init, startTab, useTab, loadWeek, shows, rowClass, tag, status, draw, lineupNotes, yaNote, connect, get league() { return cur(); }, get week() { return week; }, get canConnect() { return canConnect || canSignIn; }, get failed() { return failed; }, get filter() { return filter; } };
 })();

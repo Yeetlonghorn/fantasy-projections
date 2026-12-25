@@ -4,7 +4,9 @@ simulator.
 Each game is projected again from its last run before the tip (fp.model.nba_backtest.replay), twice: as the site had
 it, and with every player prop hidden (the props-off test). Games whose inputs changed after that run are left out, as
 in every backtest re-run. Days through BACKFILL_UNTIL ran before today's fill and ranges existed or were final, so they
-are re-run with the settings in force when they are scored (raise METHOD to score them again after a settings change); later days keep their own run's settings.
+are re-run with today's _NEW_SETTINGS (raise METHOD to score them again after a change of those); later days keep
+their own run's settings. props_locked (ADR 0044) is left out of _NEW_SETTINGS: it was fitted on those days, so they keep
+the points fit.
 Nothing here writes a projection.
 """
 from __future__ import annotations
@@ -18,12 +20,13 @@ import numpy as np
 
 from fp import nba_db, scorecard
 from fp.model import nba_backtest, nba_props, nba_rates
+from fp.model.nba_simulate import dk_draws
 from fp.model.simulate import unpack_quantiles
 
 FIRST_DAY = "2026-12-10"            # the first day with projections
 BACKFILL_UNTIL = "2026-12-22"
-_NEW_SETTINGS = ("fill_fit", "play_chance", "ranges")
-METHOD = 2                          # raise it when the scoring below changes: every day is then scored again
+_NEW_SETTINGS = ("fill_fit", "play_chance", "ranges", "one_sided_hold", "box_sim", "early_minutes")
+METHOD = 3                          # raise it when the scoring below changes: every day is then scored again
 
 
 def _by_player(res: dict, games: set) -> Dict[str, dict]:
@@ -76,7 +79,7 @@ def _minutes_and_rates(t: scorecard.Tally, on: Dict[str, dict], off: Dict[str, d
                 t.add("off_gap." + s, abs(off_stats[(pid, s)] - c["mean"]), c["mean"])
 
 
-def _spreads(t: scorecard.Tally, on: Dict[str, dict], quantiles: Dict[str, np.ndarray], places: dict, box: dict,
+def _spreads(t: scorecard.Tally, on: Dict[str, dict], quantiles: Dict[str, np.ndarray], places: dict, joint: dict, box: dict,
              unresolved: set, past: dict) -> List[dict]:
     """Every projected player's result on his simulated spread -> the players for the simulated totals; real None =
     not counted: a player with props who did not play (his spread is "if he is active"; without props he keeps his
@@ -89,7 +92,7 @@ def _spreads(t: scorecard.Tally, on: Dict[str, dict], quantiles: Dict[str, np.nd
         src = "props" if (p["source"] or "").startswith("props") else "fill"
         played = x is not None and bool(x["played"])
         row = {"dk_player_id": pid, "game_id": p["game_id"], "team": p["team"], "position": p["position"],
-               "proj": p["proj"], "q": q, "real": None, "src": src}
+               "proj": p["proj"], "q": q, "real": None, "src": src, "draws": joint.get(pid)}
         out.append(row)
         if pid in unresolved or (src == "props" and not played):
             continue
@@ -103,12 +106,22 @@ def _spreads(t: scorecard.Tally, on: Dict[str, dict], quantiles: Dict[str, np.nd
     return out
 
 
+def _joint(places: Dict[str, Dict[str, np.ndarray]]) -> Dict[str, np.ndarray]:
+    """{player_id: his DK points}, game k the same for everybody, for runs that simulate whole box scores."""
+    out = {}
+    for pid, parts in places.items():
+        stats = {s: d for s, d in parts.items() if s != "minutes"}
+        if stats:
+            out[pid] = dk_draws(stats, len(next(iter(stats.values()))))[0]
+    return out
+
+
 def measure_day(con, game_day: str) -> Tuple[Dict[str, scorecard.Row], Dict[str, Any]]:
     """(the day's rows, what they were made from). No rows when no game can be projected again."""
     plan = nba_backtest._plan(con, game_day)
     left_out = nba_backtest._not_reproducible(con, game_day, plan)
     override = {k: nba_db.DEFAULT_SETTINGS[k] for k in _NEW_SETTINGS} if game_day <= BACKFILL_UNTIL else {}
-    cons = nba_props.consensus(con, game_day)
+    cons_of = nba_props.consensus_by_hold(con, game_day)
     past = _past_games(con, game_day)
     names = {r[0]: r[1] for r in con.execute("SELECT player_id, search_name FROM players")}
     t = scorecard.Tally()
@@ -117,7 +130,7 @@ def measure_day(con, game_day: str) -> Tuple[Dict[str, scorecard.Row], Dict[str,
 
     def keep(pid, minutes, stats):
         places[pid] = dict(stats, **({} if minutes is None else {"minutes": minutes}))
-    run = lambda **o: nba_backtest.replay(con, game_day, plan, left_out, override, o, cons)  # noqa: E731
+    run = lambda **o: nba_backtest.replay(con, game_day, plan, left_out, override, o, cons_of)  # noqa: E731
     for (games, eff, on_res), (_g, _e, off_res) in zip(run(keep_draws=keep), run(props_off=True)):
         if not on_res:
             continue
@@ -134,7 +147,8 @@ def measure_day(con, game_day: str) -> Tuple[Dict[str, scorecard.Row], Dict[str,
             unresolved |= {p["player_id"] for p in projected if p["player_id"] not in found and p["team"] in teams}
         on = _by_player(on_res, ids)
         off = _by_player(off_res, ids) if off_res else {}
-        _minutes_and_rates(t, on, off, {(r[0], r[1]): r[2] for r in off_res["stat_rows"]} if off_res else {}, cons,
+        _minutes_and_rates(t, on, off, {(r[0], r[1]): r[2] for r in off_res["stat_rows"]} if off_res else {},
+                           cons_of(nba_props.one_sided_hold(eff)),
                            nba_rates.player_rates(con, game_day, eff), box, past)
         for gid, tip, rid, _s, _c in games:
             sc = nba_backtest._score_game(con, game_day, gid, tip, rid, {}, nba_backtest.projected_rows(on_res, gid, names))
@@ -142,7 +156,7 @@ def measure_day(con, game_day: str) -> Tuple[Dict[str, scorecard.Row], Dict[str,
                 if r["minutes_source"] == "fill" and nba_backtest._in_errors(r):
                     t.add("min.fill_miss", abs(r["proj_minutes"] - r["act_minutes"]))
         q = {pid: unpack_quantiles(b) for pid, b in on_res["quantiles"]}
-        players = _spreads(t, on, q, places, box, unresolved, past)
+        players = _spreads(t, on, q, places, _joint(places) if eff.get("box_sim") else {}, box, unresolved, past)
         places.clear()
         for gid in sorted(ids):
             of = [p for p in players if p["game_id"] == gid]

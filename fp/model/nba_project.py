@@ -28,6 +28,15 @@ What is market and what is fill:
   plays (fp.model.nba_play_chance). The fitted fill above runs first and gives the chance; the minutes left and the
   points fit are then split by new weights. Both numbers are stored (fp_projections.play_chance, minutes_if_plays;
   NULL for everyone else) and the simulation draws a benched night as 0. Runs without it: as above.
+  ADR 0045 (setting early_minutes, needs fill_fit): on a team with fewer than under_props (5) players with a
+  single-stat prop, the expected minutes of the others come from a model fitted on all players
+  (fp.model.nba_early_minutes): before the props are up they are not just the bench. The points step after
+  the fill works on these minutes; the chance to play stays ADR 0032's. Teams with more props and runs without the setting: as above.
+  ADR 0044 (setting props_locked, needs points_fit; fp.model.nba_bench): replaces the points fit. No minutes move toward
+  the team total: prop players keep their implied minutes, and one factor on the fill players' pts and fg3m makes the
+  team's points equal its implied points. On a team with at least bench_split.min_props prop players the fill's minutes
+  are split again first, steeper. team_minutes.props_locked = 1 and points_scale = that factor. Runs without it: the
+  points fit.
 - Recent minutes of a prop player (shown, and used only when no prop implies minutes) count only games of the
   game day's season.
 - Team-recent minutes = his minutes in the team's last 10 final games this season / the games he PLAYED in them,
@@ -56,6 +65,9 @@ What is market and what is fill:
   player. The price solver and the simulation share it: a propped stat's mean is solved again from the same line and
   fair price under his range (minutes for that = the implied minutes of the first solve), then everything below runs
   on those means. Runs whose settings lack it keep the old fixed ranges.
+- WHOLE BOX SCORES (ADR 0043, setting box_sim; fp.model.nba_box_sim): both teams of a game are simulated together, so
+  minutes, points, assists, rebounds, steals and blocks add up in every simulated game. The averages above do not
+  change. Runs whose settings lack it simulate each player by himself.
 - FREEZE (ADR 0005): a game that has started (status in_progress/final/suspended, or tip_utc <= now; never when
   postponed/canceled) is not re-projected: its fp/stat/team_minutes rows are copied from the latest run of the
   game day created before its tip (frozen_run_id = that run, kept through later copies). Started with no pre-tip
@@ -71,9 +83,11 @@ import sqlite3
 from types import MappingProxyType
 from typing import Dict, Iterable, List, Mapping, NamedTuple, Optional
 
+import numpy as np
+
 from fp import nba_db, nba_markets, nba_status
-from fp.model import (nba_fill, nba_minutes, nba_play_chance, nba_props, nba_ranges, nba_rates, nba_simulate, nba_team,
-                      reuse)
+from fp.model import (nba_bench, nba_box_sim, nba_early_minutes, nba_fill, nba_minutes, nba_play_chance, nba_props,
+                      nba_ranges, nba_rates, nba_simulate, nba_team, reuse)
 
 
 def _team_days(con: sqlite3.Connection, team: str, game_day: str, n: int) -> List[str]:
@@ -137,6 +151,7 @@ class _History(NamedTuple):
     ranges: Optional[nba_ranges.PlayerRanges]
     season: tuple                       # nba_fill.season_before
     games: Mapping[str, tuple]          # _season_games
+    early: Optional[nba_early_minutes.Past]     # None: the setting early_minutes is off
 
 
 def _history_checks(game_day: str) -> List[reuse.Check]:
@@ -144,8 +159,10 @@ def _history_checks(game_day: str) -> List[reuse.Check]:
     here."""
     text, whole = reuse.text, reuse.whole
     box = ([text(x) for x in ("game_id", "espn_player_id", "player_id", "team", "espn_position")] +
-           [whole(x) for x in ("starter", "played", "ftm") + nba_db.STATS] + [reuse.real("minutes")])
-    games = [text(x) for x in ("game_id", "game_day", "status")] + [whole(x) for x in ("season", "season_type")]
+           [whole(x) for x in ("starter", "played", "ftm", "fga", "fta", "pf", "plus_minus") + nba_db.STATS] +
+           [reuse.real("minutes")])
+    games = ([text(x) for x in ("game_id", "game_day", "status", "home_team", "away_team")] +
+             [whole(x) for x in ("season", "season_type", "home_score", "away_score")])
     return [
         # a game id starts with its day, so the first test finds the past games without a join; the second one adds a
         # past game with an odd id
@@ -166,7 +183,9 @@ def _history(con: sqlite3.Connection, game_day: str, settings: dict) -> _History
             if with_ranges["ranges"] else None,
             saved.get("season", None, lambda: tuple(nba_fill.season_before(con, game_day)))
             if settings.get("fill_fit") else (),
-            saved.get("games", None, lambda: MappingProxyType(_season_games(con, game_day))))
+            saved.get("games", None, lambda: MappingProxyType(_season_games(con, game_day))),
+            saved.get("early", None, lambda: nba_early_minutes.Past(con, game_day))
+            if settings.get("fill_fit") and settings.get("early_minutes") else None)
 
 
 def _ts(v) -> Optional[dt.datetime]:
@@ -221,7 +240,8 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     settings} (rows are the tuples build_market_run inserts), or None when nothing would be written.
     settings: None = the stored NBA settings. options: {"implied_weights": {stat: weight}} replaces the
     settings' implied_weights (none there: nba_minutes.BASE_WEIGHT, runs before ADR 0018); {"keep_draws": f}: f(player_id, minutes, {stat: draws}) gets every
-    simulated player's draws (nba_simulate.simulate_player). cons: a precomputed nba_props.consensus (re-runs reuse it). freeze False: no frozen
+    simulated player's draws (nba_simulate.simulate_player). cons: a precomputed nba_props.consensus, made with the
+    settings' own one_sided_hold (re-runs reuse it). freeze False: no frozen
     copies, every game is computed fresh. snapshot {player_id: {team, status, status_source, starter}} replaces
     the day's status lookup and (for those players) the team: a re-run of an earlier run's inputs."""
     now = _aware(now)
@@ -230,8 +250,10 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         frozen, live_started = _freeze_sources(con, game_day, now)
     else:
         frozen, live_started = {}, []
+    if settings is None:
+        settings = nba_db.get_settings(con)
     if cons is None:
-        cons = nba_props.consensus(con, game_day)
+        cons = nba_props.consensus(con, game_day, nba_props.one_sided_hold(settings))
     single: Dict[str, dict] = {}   # player_id -> {stat: consensus}
     combos: Dict[str, dict] = {}   # player_id -> {combo: consensus}
     for (pid, market), c in cons.items():
@@ -240,7 +262,8 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         else:
             combos.setdefault(pid, {})[market] = c
 
-    games = con.execute("SELECT game_id, home_team, away_team FROM games WHERE game_day=?", (game_day,)).fetchall()
+    games = con.execute("SELECT game_id, home_team, away_team, season_type FROM games WHERE game_day=?",
+                        (game_day,)).fetchall()
     team_game = {}
     for g in games:
         team_game[g["home_team"]] = (g["game_id"], g["away_team"])
@@ -267,8 +290,6 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         st = {pid: {"status": s.get("status"), "source": s.get("status_source"), "starter": s.get("starter")}
               for pid, s in snapshot.items()}
     pulled = nba_status.pulled_props(con, game_day)
-    if settings is None:
-        settings = nba_db.get_settings(con)
     history = _history(con, game_day, settings)
     # Keys added 2026-12-11; a stored run's settings without them (older runs) keep the old behavior.
     out_statuses = settings.get("out_statuses", [nba_status.OUT])
@@ -385,6 +406,10 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     out_rows = sorted(p for p in out_set if p in single or team_recent[info[p]["team"]].get(p, 0.0) > 0
                       or st[p].get("starter") is not None)
 
+    early = settings.get("early_minutes") if history.early is not None else None   # ADR 0045: minutes before props
+    home = {g["home_team"] for g in games}
+    playoffs = {t for g in games if g["season_type"] not in (None, 2) for t in (g["home_team"], g["away_team"])}
+
     fill_ids = sorted(p for pool in fill_recent.values() for p in pool)
     ids = sorted(set(prop_ids) | set(fill_ids))
     if not ids and not frozen:
@@ -442,6 +467,19 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
             group_weight[team] = split["minutes"]["group_weight"]
             chance.update(p_play)
             mins, _moved, flag = place()
+        if early and team in split_args and len(team_props) < early["under_props"] and sum(mins.values()) > 0:
+            confirmed = any((st.get(p) or {}).get("starter") == "confirmed" for p in split_args[team][0])
+            model = history.early.minutes(
+                nba_early_minutes.load(early["model"], confirmed), team, team_game[team][1], team in home, team in playoffs,
+                set(mins) | set(team_props), [p for p in out_rows if info[p]["team"] == team], split_args[team][1],
+                positions)
+            fill_weight[team] = nba_early_minutes.share_out(model, mins, nba_minutes.TEAM_MINUTES - prop_min)
+            group_weight[team] = 0.0        # the weights are the minutes: nothing goes through the position groups
+            model = {p: m for p, m in model.items() if p in mins}       # not the ones with props
+            fill_recent[team].update(model)     # his baseline for the 1.5x flag: what the model gives him by himself
+            for p in model:
+                minutes_flags.pop(p, None)      # "Spot starter" explains the fill's baseline, not used for him
+            mins, _moved, flag = place()
         rsum = sum(raw_recent[team].values())
         scale = sum(mins.values()) / rsum if rsum > 0 else None
         team_info[team] = {"prop_min": prop_min, "scale": scale, "flag": flag, "fill": mins}
@@ -454,8 +492,19 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     # Points fit (ADR 0019, setting points_fit): fill minutes move so the team's points equal its team total; prop
     # players' minutes move the other way inside their position group; their market stats stay. Runs whose stored
     # settings have no points_fit (before 2026-12-12) keep the old points scaling below.
+    # ADR 0044 (setting props_locked) replaces the fit: no minutes move toward the team total, the rates below do.
     points_fit = bool(settings.get("points_fit"))
-    if points_fit:
+    locked = points_fit and bool(settings.get("props_locked"))
+    bench_split = settings.get("bench_split")
+    for team in (team_game if locked else []):
+        if sum(info[p]["team"] == team for p in prop_ids) < bench_split["min_props"]:
+            continue
+        ti = team_info[team]
+        ti["fill"] = nba_bench.split(ti["fill"], chance, _recent_of(history.games, bench_split["games"], ti["fill"]),
+                                     {p for p in ti["fill"] if st.get(p, {}).get("starter") is not None}, bench_split)
+        for p, m in ti["fill"].items():
+            proj[p]["minutes"] = m
+    if points_fit and not locked:
         warn = settings.get("minutes_warning", nba_minutes.DEFAULT_MINUTES_WARNING)
         for team in team_game:
             ti = team_info[team]
@@ -496,7 +545,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
                                                          fill_starters).items():
             minutes_flags.setdefault(pid, []).append(text)
 
-    # Stats; then (old runs) points scaling of the fill players toward each team's implied points.
+    # Stats; then the fill players' pts and fg3m: to the team's implied points (ADR 0044), or toward them (old runs).
     means_of: Dict[str, Dict[str, float]] = {}
     src_of: Dict[str, Dict[str, str]] = {}
     for pid, d in proj.items():
@@ -508,11 +557,15 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
             elif d["rate"] and d["minutes"] is not None and d["rate"].get(stat) is not None:
                 means[stat], src[stat] = d["rate"][stat] * d["minutes"], "fill"
         means_of[pid], src_of[pid] = means, src
-    for team in ([] if points_fit else team_game):
+    for team in (team_game if locked or not points_fit else []):
         ti = team_info[team]
         prop_pts = sum(means_of[p].get("pts", 0.0) for p in prop_ids if info[p]["team"] == team)
         fill_pts = sum(means_of[p].get("pts", 0.0) for p in ti["fill"])
-        k, pflag = nba_minutes.points_scale(implied_pts.get(team), prop_pts, fill_pts)
+        if locked:
+            k, pflag = nba_bench.rate_factor(implied_pts.get(team), prop_pts + fill_pts, fill_pts,
+                                             bench_split["rate_range"])
+        else:
+            k, pflag = nba_minutes.points_scale(implied_pts.get(team), prop_pts, fill_pts)
         ti["points_scale"], ti["implied"] = k, implied_pts.get(team)
         if pflag:
             ti["flag"] = pflag if not ti["flag"] else ti["flag"] + "; " + pflag
@@ -535,21 +588,35 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         gid, opp = team_game[p["team"]]
         fp_rows.append((pid, "dk", p["full_name"], p["position"], p["team"], opp, gid, 0.0, None, None, None, "out",
                         0.0, None, 0.0, 0.0, 0.0, 0.0, 0.0) + status_cols(pid) + (None, None))
+    splits = {}
+    for pid in sorted(proj):
+        if pid in chance and proj[pid]["minutes"] > 0:
+            p_play, if_plays = (float(x) for x in nba_play_chance.if_he_plays(proj[pid]["minutes"], chance[pid]))
+            splits[pid] = {"chance": p_play, "minutes": if_plays,
+                           "variance": float(nba_play_chance.spread_variance(split["spread"], if_plays))}
+    boxes, box_inputs = {}, {}
+    if settings.get("box_sim"):      # both teams together, as one box score (ADR 0043)
+        boxes, box_inputs = _simulate_games(game_day, games, proj, info, means_of, splits, player_ranges,
+                                            settings["box_sim"])
     for pid in sorted(proj):
         d, p = proj[pid], info[pid]
         means = means_of[pid]
         play = play_chances.get((st.get(pid) or {}).get("status"), 1.0)
-        p_play = if_plays = sim_split = None
-        if pid in chance and d["minutes"] > 0:
-            p_play, if_plays = (float(x) for x in nba_play_chance.if_he_plays(d["minutes"], chance[pid]))
-            sim_split = {"chance": p_play, "minutes": if_plays,
-                         "variance": float(nba_play_chance.spread_variance(split["spread"], if_plays))}
+        sim_split = splits.get(pid)
+        p_play, if_plays = (sim_split["chance"], sim_split["minutes"]) if sim_split else (None, None)
         keep = options.get("keep_draws")
-        sim = nba_simulate.simulate_player(means, d["minutes"], nba_simulate.seed_for(game_day, pid),
-                                           play_chance=play,
-                                           ranges=None if player_ranges is None else
-                                           player_ranges.for_player(pid, d["minutes"], d["prop"]), split=sim_split,
-                                           keep_draws=None if keep is None else functools.partial(keep, pid))
+        keep = None if keep is None else functools.partial(keep, pid)
+        if pid in boxes:
+            line = dict(boxes[pid])
+            m = line.pop("minutes")
+            sim = nba_simulate.describe(means, m, line, np.random.default_rng(nba_simulate.seed_for(game_day, pid)), play,
+                                        None if sim_split is None else m > 0, p_play, keep)
+        else:
+            sim = nba_simulate.simulate_player(means, d["minutes"], nba_simulate.seed_for(game_day, pid),
+                                               play_chance=play,
+                                               ranges=None if player_ranges is None else
+                                               player_ranges.for_player(pid, d["minutes"], d["prop"]), split=sim_split,
+                                               keep_draws=keep)
         quantiles[pid] = sim["q"]
         for stat in nba_db.STATS:
             if stat in means:
@@ -576,7 +643,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         flagged += 1 if ti["flag"] else 0
         team_rows.append((team_game[team][0], team, nba_minutes.TEAM_MINUTES, ti["prop_min"] + fill_sum,
                           ti["prop_min"], ti["scale"], ti["points_scale"], ti["implied"], ti["flag"],
-                          sum(out_recent[team].values())))
+                          sum(out_recent[team].values()), int(locked)))
 
     n_props = len(prop_ids)
     # started games with a pre-tip run are copied, not re-modeled: drop their fresh rows, and the fresh rows of
@@ -598,7 +665,37 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     if live_started:
         notes += "; started without a pre-tip run (projected live): " + ", ".join(sorted(live_started))
     return {"fp_rows": fp_rows, "stat_rows": stat_rows, "team_rows": team_rows, "frozen": frozen, "notes": notes,
-            "settings": settings, "quantiles": [(r[0], quantiles[r[0]]) for r in fp_rows if r[0] in quantiles]}
+            "settings": settings, "quantiles": [(r[0], quantiles[r[0]]) for r in fp_rows if r[0] in quantiles],
+            "box_inputs": [(g, b) for g, b in sorted(box_inputs.items()) if g not in frozen]}
+
+
+def _simulate_games(game_day: str, games, proj, info, means_of, splits, player_ranges, params) -> tuple:
+    """({player_id: his draws}, {game_id: what they were drawn from, packed}): every game of the day as whole box scores."""
+    boxes, packed = {}, {}
+    for g in games:
+        teams = []
+        for team in (g["home_team"], g["away_team"]):
+            rows = []
+            for pid in sorted(p for p in proj if info[p]["team"] == team):
+                d = proj[pid]
+                sd, shots = nba_simulate.MINUTES_SD, None
+                if player_ranges is not None:
+                    sd = player_ranges.minutes_sd(pid, d["minutes"], d["prop"])
+                    shots = player_ranges.shots(pid)
+                row = {"player_id": pid, "means": means_of[pid], "position": info[pid]["position"],
+                       "minutes": d["minutes"], "minutes_sd": sd}
+                if shots:
+                    row["three_share"], row["free_share"] = (float(x) for x in shots["mix"])
+                if pid in splits:
+                    row["split"] = splits[pid]
+                rows.append(row)
+            teams.append(rows)
+        seed = nba_simulate.seed_for(game_day, g["game_id"])
+        res = nba_box_sim.simulate_game(teams, nba_simulate.N_SIMS, seed, params)
+        packed[g["game_id"]] = nba_box_sim.pack(teams, seed, params)
+        for rows, lines in zip(teams, res["players"]):
+            boxes.update((r["player_id"], x) for r, x in zip(rows, lines))
+    return boxes, packed
 
 
 def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetime] = None) -> Optional[int]:
@@ -627,10 +724,13 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [(run_id,) + r for r in fp_rows])
         con.executemany(
             "INSERT INTO team_minutes (run_id, game_id, team, target_minutes, minutes_sum, market_minutes, "
-            "fill_scale, points_scale, implied_points, flag, out_minutes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "fill_scale, points_scale, implied_points, flag, out_minutes, props_locked) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             [(run_id,) + r for r in team_rows])
         con.executemany("INSERT INTO dk_quantiles (run_id, player_id, q) VALUES (?,?,?)",
                         [(run_id,) + r for r in res["quantiles"]])
+        con.executemany("INSERT INTO box_sim_inputs (run_id, game_id, inputs) VALUES (?,?,?)",
+                        [(run_id,) + r for r in res["box_inputs"]])
         for gid, src in frozen.items():
             con.execute(
                 "INSERT INTO fp_projections (run_id, player_id, scoring, name, position, team, opp, game_id, minutes, "
@@ -649,8 +749,8 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
                 (run_id, src, src, gid))
             con.execute(
                 "INSERT INTO team_minutes (run_id, game_id, team, target_minutes, minutes_sum, market_minutes, "
-                "fill_scale, points_scale, implied_points, flag, out_minutes) "
+                "fill_scale, points_scale, implied_points, flag, out_minutes, props_locked) "
                 "SELECT ?, game_id, team, target_minutes, minutes_sum, market_minutes, fill_scale, points_scale, "
-                "implied_points, flag, out_minutes FROM team_minutes WHERE run_id=? AND game_id=?",
+                "implied_points, flag, out_minutes, props_locked FROM team_minutes WHERE run_id=? AND game_id=?",
                 (run_id, src, gid))
     return run_id

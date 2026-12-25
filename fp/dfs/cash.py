@@ -2,14 +2,17 @@
 simulated field (fp.dfs.field, ADR 0030) in the same simulated games.
 
 One simulated game = every player's DK points drawn from his own simulated numbers (the percentiles each projection
-run saves, fp.model.simulate.quantile_grid: "if he is active", see fp.db.CASH_SCHEMA), with players of one real game moving together
-(fp.model.together). In it, the contest's other entries - 1 entrants are drawn from the field's lineups, and the
+run saves, fp.model.simulate.quantile_grid: "if he is active", see fp.db.CASH_SCHEMA), with players of one real game moving together:
+NBA as in new simulated box scores of that game (fp.model.nba_box_sim, ADR 0043), NFL and older NBA runs by fitted
+correlations (fp.model.together). In it, the contest's other entries - 1 entrants are drawn from the field's lineups, and the
 lineup cashes when fewer than `paid` of them beat it. A tie at the line counts as the share of the prize it pays: with
 g entrants ahead, e tied and k places paid, it gets (k - g) / (e + 1) of a prize, between 0 and 1.
 
 Cash % = the average of that over the simulated games. Expected profit = prize x Cash % - fee; break-even = fee /
 prize. Each lineup is judged on its own: your other lineups in the same contest are not among its opponents.
-Every player is assumed active; one ruled OUT scores 0. Before lock only. It never changes which lineups are built.
+A multi entry contest is played against the multi entry double-up field, any other against the single entry one
+(ADR 0040). Every player is assumed active; one ruled OUT, or projected as not playing because no book has a prop on
+him (ADR 0047), scores 0. Before lock only. It never changes which lineups are built.
 """
 from __future__ import annotations
 
@@ -23,8 +26,8 @@ import numpy as np
 
 from fp import injuries
 from fp.dfs import entry_plan, field, ownership
-from fp.dfs.settings import DOUBLE_UP
-from fp.model import together
+from fp.dfs.settings import DOUBLE_UP, DOUBLE_UP_MULTI
+from fp.model import nba_box_sim, together
 from fp.model.simulate import QUANTILES, unpack_quantiles
 
 N_SIMS = 4000
@@ -89,7 +92,26 @@ def slate_draws(sport: str, players: List[dict], seed: Sequence[int], n: int) ->
     rng = np.random.default_rng([abs(int(x)) for x in seed])     # imported slates have negative ids
     q = np.array([np.zeros(QUANTILES) if p.get("out") or p.get("q") is None else p["q"] for p in players])
     draws = together.move_together(sport, players, player_draws(q, n, rng), seed=int(rng.integers(2 ** 31)))
+    draws = _as_box_scores(players, draws, [abs(int(x)) for x in seed])
     return np.vstack([draws, np.zeros((1, n))]), rng
+
+
+def _as_box_scores(players: List[dict], draws: np.ndarray, seed: List[int]) -> np.ndarray:
+    """NBA games saved as whole box scores (p["box"], ADR 0043): the same numbers per player, put in the order of new
+    simulated box scores of his game. Everyone's Floor, Median and Ceiling stay; who has a big game together changes."""
+    games: Dict[bytes, List[int]] = {}
+    for i, p in enumerate(players):
+        if p.get("box") is not None and p.get("q") is not None and not p.get("out"):
+            games.setdefault(p["box"], []).append(i)
+    for k, (box, idx) in enumerate(games.items()):
+        points = nba_box_sim.dk_points(box, draws.shape[1], sum(seed) + k)
+        luck = np.random.default_rng(seed + [k])
+        for i in idx:
+            got = points.get(players[i]["player_id"])
+            if got is not None:
+                order = np.lexsort((luck.random(len(got)), got))        # equal scores in random order
+                draws[i, order] = np.sort(draws[i])
+    return draws
 
 
 def slate_scores(sport: str, players: List[dict], groups: Sequence[List[List[int]]], seed: Sequence[int] = (0,),
@@ -121,7 +143,7 @@ def simulate(sport: str, players: List[dict], lineups: List[List[int]], field_li
 def check_contest(contest: dict) -> dict:
     """The contest as numbers; ValueError with a plain reason when it cannot be played."""
     c = {"entries": int(contest["entries"]), "paid": int(contest["paid"]), "fee": float(contest["fee"]),
-         "prize": float(contest["prize"])}
+         "prize": float(contest["prize"]), "multi": bool(contest.get("multi"))}
     if c["entries"] < 2:
         raise ValueError("A contest needs at least 2 entries.")
     if not 1 <= c["paid"] < c["entries"]:
@@ -134,15 +156,21 @@ def check_contest(contest: dict) -> dict:
 # --------------------------------------------------------------------------- from the database
 def load_players(con, sport: str, gid: int, run_id: int) -> List[dict]:
     """Every salary row of the slate with its projection and saved simulated numbers (q None = none saved)."""
-    status, out_col, nfl = "p.status", "p.minutes_source", {}
+    status, out_col, props_col, nfl = "p.status", "p.minutes_source", "NULL", {}
     if sport != "nba":   # the same statuses the projections use: an Out left over from last week still counts (ADR 0028)
-        status = out_col = "NULL"
+        status, out_col, props_col = "NULL", "NULL", "p.no_props"
         run = con.execute("SELECT season, week FROM projection_runs WHERE run_id = ?", (run_id,)).fetchone()
         nfl = injuries.week_statuses(con, run["season"], run["week"]) if run else {}
+    boxes = {}
+    if sport == "nba":           # a started game's box comes from the run it was frozen from, like his numbers
+        boxes = {(r[0], r[1]): r[2] for r in con.execute(
+            "SELECT run_id, game_id, inputs FROM box_sim_inputs WHERE run_id IN"
+            " (SELECT DISTINCT COALESCE(frozen_run_id, run_id) FROM fp_projections WHERE run_id = ?)", (run_id,))}
     rows = con.execute(
         f"""SELECT s.dk_player_id, s.player_id, s.name, s.team, s.position, s.roster_positions, s.game_id,
                    p.mean AS proj,
-                   {status} AS status, {out_col} AS minutes_source, q.q
+                   {status} AS status, {out_col} AS minutes_source, {props_col} AS no_props, q.q,
+                   COALESCE(p.frozen_run_id, p.run_id) AS source_run, p.game_id AS sim_game
             FROM dk_salaries s
             LEFT JOIN fp_projections p ON p.player_id = s.player_id AND p.run_id = ? AND p.scoring = 'dk'
             LEFT JOIN dk_quantiles q ON q.player_id = s.player_id AND q.run_id = COALESCE(p.frozen_run_id, p.run_id)
@@ -151,10 +179,13 @@ def load_players(con, sport: str, gid: int, run_id: int) -> List[dict]:
     for r in rows:
         st = r["status"] if sport == "nba" else (nfl.get(r["player_id"]) or {}).get("status")
         is_out = (st == "OUT" or r["minutes_source"] == "out") if sport == "nba" else st in NFL_OUT
+        no_props = bool(r["no_props"]) and not is_out
         out.append({"dk_player_id": r["dk_player_id"], "player_id": r["player_id"], "name": r["name"],
                     "team": r["team"], "position": r["position"], "roster_positions": r["roster_positions"],
-                    "game_id": r["game_id"], "proj": r["proj"], "out": bool(is_out),
-                    "tagged": st in (NBA_TAGGED if sport == "nba" else NFL_TAGGED),
+                    "game_id": r["game_id"], "proj": r["proj"],
+                    "out": bool(is_out) or no_props, "no_props": no_props,
+                    "tagged": st in (NBA_TAGGED if sport == "nba" else NFL_TAGGED) and not no_props,
+                    "box": boxes.get((r["source_run"], r["sim_game"])),
                     "q": unpack_quantiles(r["q"]) if r["q"] is not None and r["proj"] is not None else None})
     return out
 
@@ -162,24 +193,27 @@ def load_players(con, sport: str, gid: int, run_id: int) -> List[dict]:
 _FIELD_CACHE: Dict[tuple, List[List[int]]] = {}
 
 
-def field_for(con, sport: str, gid: int, run_id: int, sl: dict, out_ids=frozenset()) -> tuple:
-    """(field lineups, where they came from): the newest saved double-up ownership update (fp.dfs.ownership, run in the
+def field_for(con, sport: str, gid: int, run_id: int, sl: dict, out_ids=frozenset(), kind: str = DOUBLE_UP) -> tuple:
+    """(field lineups, where they came from): the newest saved ownership update of this kind of double-up (fp.dfs.ownership, run in the
     background after each refresh) when it was built from this run, or from an earlier one none of whose players is
     now OUT (the field would have swapped him); otherwise the same field simulation run now and kept in memory. That
     can take minutes on a small slate."""
     r = con.execute("SELECT o.own_id, o.run_id, l.lineups FROM ownership_lineups l JOIN ownership_runs o"
-                    " ON o.own_id = l.own_id WHERE l.draft_group_id = ? AND l.contest = ?", (gid, DOUBLE_UP)).fetchone()
+                    " ON o.own_id = l.own_id WHERE l.draft_group_id = ? AND l.contest = ?", (gid, kind)).fetchone()
     if r:
         saved = json.loads(r["lineups"])
         if r["run_id"] == run_id or not any(d in out_ids for lu in saved for d in lu):
-            return saved, {"source": "saved", "own_id": r["own_id"], "run_id": r["run_id"]}
-    key = (sport, gid, run_id)
+            return saved, {"contest": kind, "source": "saved", "own_id": r["own_id"], "run_id": r["run_id"]}
+    key = (sport, gid, run_id, kind)
     if key not in _FIELD_CACHE:
         players = ownership.load_players(con, sport, gid, run_id)
-        _FIELD_CACHE.clear()
-        _FIELD_CACHE[key] = field.simulate(sport, players, ownership.settings_for(sport, sl["games"]),
-                                           ownership.N_LINEUPS, seed=gid)
-    return _FIELD_CACHE[key], {"source": "simulated"}
+        lineups = field.simulate(sport, players, ownership.settings_for(sport, sl["games"], kind),
+                                 ownership.N_LINEUPS, seed=gid)
+        for old in [k for k in list(_FIELD_CACHE) if k[:3] != key[:3]]:     # keep both kinds of the newest slate and run
+            _FIELD_CACHE.pop(old, None)
+        _FIELD_CACHE[key] = lineups
+        return lineups, {"contest": kind, "source": "simulated"}
+    return _FIELD_CACHE[key], {"contest": kind, "source": "simulated"}
 
 
 # The simulated nights of the last few Cash % requests, so the entry plan (and its slider) never simulates again.
@@ -215,7 +249,8 @@ def cash_percent(con, sport: str, gid: int, run_id: int, lineups: List[List[int]
     by_id = {p["dk_player_id"]: p for p in players}
     missing = sorted({by_id[d]["name"] for lu in lineups for d in lu
                       if d in by_id and by_id[d]["q"] is None and not by_id[d]["out"]})
-    field_lineups, source = field_for(con, sport, gid, run_id, sl, _out_ids(players))
+    field_lineups, source = field_for(con, sport, gid, run_id, sl, _out_ids(players),
+                                      DOUBLE_UP_MULTI if contest["multi"] else DOUBLE_UP)
     if not field_lineups:
         raise ValueError("The field simulation found no legal lineups for this slate.")
     won = play(sport, players, lineups, field_lineups, contest, seed=(gid, run_id))
@@ -224,7 +259,8 @@ def cash_percent(con, sport: str, gid: int, run_id: int, lineups: List[List[int]
     for lu, r in zip(lineups, res["lineups"]):
         r["ownership"] = round(100 * sum(share[d] for d in lu) / len(field_lineups), 1)    # total, in %
         r["tagged"] = [by_id[d]["name"] for d in lu if d in by_id and by_id[d]["tagged"]]
-        r["out"] = [by_id[d]["name"] for d in lu if d in by_id and by_id[d]["out"]]
+        r["out"] = [by_id[d]["name"] for d in lu if d in by_id and by_id[d]["out"] and not by_id[d]["no_props"]]
+        r["no_props"] = [by_id[d]["name"] for d in lu if d in by_id and by_id[d]["no_props"]]
     res.update(field=dict(source, lineups=len(field_lineups)), contest=contest, run_id=run_id,
                missing=missing)
     if save:

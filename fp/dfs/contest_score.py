@@ -10,7 +10,8 @@ is played as active: past injuries are not stored.
 
 Every entry of the results file gets three numbers: Cash % against our field (what the site would have said), Cash %
 against the real field (every entry against all the others in the same simulated games, no random opponents), and
-whether it cashed. Contest results live in fp.db for both sports, and so do these rows.
+whether it cashed. A multi entry double-up is scored on the multi entry field saved before lock (before
+ADR 0040 there was none: then on the one double-up field the site had). Contest results live in fp.db for both sports, and so do these rows.
 """
 from __future__ import annotations
 
@@ -108,7 +109,7 @@ def _rebuilt(con, c: dict, sl: dict, run_id: int) -> dict:
 
 
 def _saved(con, c: dict, sl: dict, run_id: int) -> dict:
-    before = ownership.at_lock(con, c["sport"], c["gid"])
+    before = ownership.at_lock(con, c["sport"], c["gid"], c["kind"]) or ownership.at_lock(con, c["sport"], c["gid"])
     if before is None:
         raise CannotScore("no ownership was saved before lock")
     if not before["lineups"]:
@@ -119,7 +120,7 @@ def _saved(con, c: dict, sl: dict, run_id: int) -> dict:
     lineups, out = before["lineups"], {p["dk_player_id"] for p in players if p["out"]}
     if run_id != before["run_id"] and any(d in out for lu in lineups for d in lu):      # as cash.field_for does
         lineups = field.simulate(c["sport"], ownership.load_players(con, c["sport"], c["gid"], run_id),
-                                 ownership.settings_for(c["sport"], sl["games"]), ownership.N_LINEUPS, seed=c["gid"])
+                                 before["settings"], ownership.N_LINEUPS, seed=c["gid"])      # the settings of that day
     return dict(before, field=lineups, players=players, simulated=players, seed=(c["gid"], run_id))
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 
 import pytest
 
@@ -183,3 +184,19 @@ def test_ranges_widen_the_spread_and_keep_the_points_average_and_a_run_without_t
     assert mean["dec21"] - mean["new"] > 0.1
     row = {k: next(r for r in v["fp_rows"] if r[0] == "E") for k, v in runs.items()}
     assert row["dec21"][15] > row["new"][15] > row["old"][15]             # sd of his simulated DK points
+
+
+def test_a_run_uses_the_cut_in_its_settings_and_settings_without_one_the_old_cut(con, fixed_ranges):
+    """ADR 0039: 8% off a one-sided price for new runs, 4.5% for a run stored without the setting."""
+    prop(con, "E", "stl", line=1.5, under=None)
+    new = nba_db.get_settings(con)
+    assert new["one_sided_hold"] == 0.08
+    old = dict(new)
+    old.pop("one_sided_hold")
+    for settings, hold in ((new, 0.08), (old, 0.045)):
+        res = nba_project.compute_run(con, DAY, settings=settings)
+        got = next(r[2] for r in res["stat_rows"] if r[0] == "E" and r[1] == "stl")
+        assert got == pytest.approx(nba_props.consensus(con, DAY, hold)[("E", "stl")]["mean"])
+    rid = nba_project.build_market_run(con, DAY)
+    stored = json.loads(con.execute("SELECT settings FROM projection_runs WHERE run_id=?", (rid,)).fetchone()[0])
+    assert stored["one_sided_hold"] == 0.08

@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ESPN sign-in</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><script src="mobile.js"></script><link rel="stylesheet" href="style.css"></head><body>
+<header><h1>Fantasy Projections</h1><nav aria-label="Pages"><a href="team.html">My team</a><a href="/">Rankings</a></nav></header>
+<main class="esi">
+<h2 class="big">Sign in to ESPN</h2>
+<form id="start">
+ <label>League link or number<input id="league" autocomplete="off" autocapitalize="off" placeholder="https://fantasy.espn.com/football/team?leagueId=…"></label>
+ <button class="primary" id="go">Open ESPN sign-in</button>
+ <p class="mut">Your PC opens ESPN's sign-in page and shows it here. Sign in as usual, and the site connects your league. What you type goes through your PC to ESPN's page and is not saved. ESPN's two sign-in cookies stay in a file on the PC.</p>
+</form>
+<div id="live" hidden>
+ <form id="typer"><input id="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Text for the selected field"><button class="primary">Put in</button></form>
+ <p class="mut" id="hint"></p>
+ <img id="pic" alt="ESPN's sign-in page. Tap it like the real page." draggable="false">
+ <div class="esb"><button data-dy="400">Scroll down</button><button data-dy="-400">Scroll up</button><button id="stop">Cancel</button></div>
+</div>
+<p id="msg" role="status"></p>
+</main><script src="espn-signin.js"></script></body></html>

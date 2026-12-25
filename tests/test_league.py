@@ -257,6 +257,16 @@ def test_week_lineups(con, site):
     assert {names[k] for k in later["start"]} == {"Buf WRtwo"} and {names[k] for k in later["sit"]} == {"Buf WRthree"}
 
 
+def test_a_player_left_out_for_having_no_props_never_starts_and_says_why(con, site):
+    """ADR 0047."""
+    league = connected(con)
+    con.execute("UPDATE props SET fetched_at=? WHERE fetched_at>'2026-12-06'", (BEFORE.isoformat(),))
+    run = run_projections(con, SEASON, WEEK, now=BEFORE, no_props_hours=12)
+    got = store.week_lineups(con, league, run, BEFORE)
+    p = next(p for p in got["players"] if p["name"] == "Buf WRthree")
+    assert (p["points"], p["why"], p["plays"], p["injury"], p["optimal_slot"]) == (0, "no_props", False, None, 20)
+
+
 def test_bye_counts_as_zero_and_questionable_as_projected(con, site):
     con.execute("UPDATE players SET team='CHI' WHERE player_id='KC_WR1'")
     con.execute("INSERT INTO injuries (player_id,raw_name,team,status,source,updated_at) VALUES ('KC_RB1','x','KC','Questionable','sleeper','2026-12-06')")

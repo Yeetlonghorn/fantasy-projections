@@ -343,6 +343,7 @@ def projections(
                 "sources": sources.get(pid, {}),
                 "n_books": n_books.get(pid, {}),
                 "injury": i_,
+                "no_props": bool(r["no_props"]),     # projected as not playing: no book has a prop on him (ADR 0047)
                 "salary": salary,
                 "value": round(r["mean"] / (salary / 1000), 3) if salary else None,
             })
@@ -372,6 +373,25 @@ def _only_here(request: Request) -> None:
         raise HTTPException(403, "Do this in a browser on the PC that runs the site, at http://localhost")
 
 
+def _may_sign_in(request: Request) -> bool:
+    """This PC, or one of the Owner's own devices over Tailscale: its proxy runs here, says who is asking (it drops that
+    header when a visitor sends it) and encrypts the way. Not the home network, which reaches the site unencrypted."""
+    from urllib.parse import urlsplit
+    if _on_this_computer(request):
+        return True
+    host = request.headers.get("host", "")
+    origin = request.headers.get("origin")
+    return bool(request.client and request.client.host in ("127.0.0.1", "::1")
+                and request.headers.get("tailscale-user-login")
+                and (urlsplit("//" + host).hostname or "").endswith(".ts.net")
+                and (origin is None or urlsplit(origin).netloc == host))
+
+
+def _only_owner_devices(request: Request) -> None:
+    if not _may_sign_in(request):
+        raise HTTPException(403, "Open this page at the site's Tailscale address (https://....ts.net), or on the PC")
+
+
 def _league(con, league_id: str) -> dict:
     from fp.league import store
     league = store.get(con, league_id)
@@ -389,12 +409,13 @@ def _league_season(con) -> int:
 @app.get("/api/leagues")
 def leagues(request: Request):
     """{leagues: [{league_id, name, season, week (of the rosters), my_team_id, teams, positions, synced_at, last_error}],
-    can_connect: this browser may connect a league (it runs on the PC itself)}."""
+    can_connect: this browser may connect a league (it runs on the PC itself), can_sign_in: it may use the ESPN
+    sign-in page (the PC, or the Owner's devices over Tailscale)}."""
     from fp.league import store
     con = _con()
     try:
         return {"leagues": [store.summary(con, store.get(con, i)) for i in store.league_ids(con)],
-                "can_connect": _on_this_computer(request)}
+                "can_connect": _on_this_computer(request), "can_sign_in": _may_sign_in(request)}
     finally:
         con.close()
 
@@ -404,7 +425,7 @@ async def connect_league(request: Request):
     """Body {league: link or number, espn_s2, swid} (both empty = the saved sign-in, or none for a public league). The
     sign-in is saved only once a private league has accepted it: a public one answers to a mistyped one too. The body is read by hand: a validation error would echo it."""
     _only_here(request)
-    from fp.league import espn, store
+    from fp.league import espn
     try:
         body = await request.json()
         text, s2, swid = (body.get(k) or "" for k in ("league", "espn_s2", "swid"))
@@ -415,20 +436,84 @@ async def connect_league(request: Request):
 
     def work() -> str:
         number = espn.league_number(text)
-        given = espn.clean_sign_in(s2, swid)
-        con = _con()
-        try:
-            season = _league_season(con)
-            store.connect_league(con, number, season, given or espn.saved_sign_in())
-            if given and not espn.is_public(number, season):
-                espn.save_sign_in(given)
-        finally:
-            con.close()
+        _connect(number, espn.clean_sign_in(s2, swid))
         return number
     try:
         return {"league_id": await run_in_threadpool(work)}
     except espn.LeagueError as e:
         raise HTTPException(400, str(e)) from None
+
+
+def _connect(number: str, given) -> None:
+    """given = a new sign-in (espn.SignIn), None = the saved one. Raises LeagueError; nothing is saved then."""
+    from fp.league import espn, store
+    con = _con()
+    try:
+        season = _league_season(con)
+        store.connect_league(con, number, season, given or espn.saved_sign_in())
+        if given and not espn.is_public(number, season):
+            espn.save_sign_in(given)
+    finally:
+        con.close()
+
+
+# The ESPN sign-in from a phone (fp.league.signin). Bodies are read by hand: a validation error would echo them.
+async def _body(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "send a JSON object")
+    return body
+
+
+def _sign_in_session(request: Request):
+    from fp.league import signin
+    _only_owner_devices(request)
+    session = signin.find(request.headers.get("x-sign-in", ""))
+    if session is None:
+        raise HTTPException(404, "This sign-in is over. Start again.")
+    return session
+
+
+@app.post("/api/leagues/signin")
+async def start_sign_in(request: Request):
+    """Body {league: link or number}. Opens ESPN's sign-in page in a browser on this PC -> {token}: send it as the
+    X-Sign-In header with the calls below."""
+    _only_owner_devices(request)
+    from fp.league import espn, signin
+    text = (await _body(request)).get("league")
+    try:
+        number = espn.league_number(text if isinstance(text, str) else "")
+    except espn.LeagueError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"token": signin.begin(number, lambda got: _connect(number, got)).token}
+
+
+@app.get("/api/leagues/signin")
+def see_sign_in(request: Request, response: Response, n: int = 0):
+    """{state: starting | open | connecting | done | failed, message, league_id, picture (base64 jpeg, None = picture n
+    is still the newest), n, typing: text | password | "" (the kind of field that is selected), width, height}."""
+    response.headers["Cache-Control"] = "no-store"
+    return _sign_in_session(request).view(n)
+
+
+@app.post("/api/leagues/signin/input")
+async def sign_in_input(request: Request):
+    """A tap, text, key or scroll for the browser on the PC (signin.Session.send)."""
+    session = _sign_in_session(request)
+    try:
+        session.send(await _body(request))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"ok": True}
+
+
+@app.delete("/api/leagues/signin")
+def stop_sign_in(request: Request):
+    _sign_in_session(request).close()
+    return {"ok": True}
 
 
 @app.post("/api/leagues/{league_id}/sync")
@@ -481,7 +566,8 @@ def remove_league(league_id: str, request: Request):
 def league_week(league_id: str, season: int, week: int):
     """Who is on which fantasy team and the lineups, for the week the rosters are for only: {current: false} for any
     other. owners = player_id -> {status mine/taken/waivers, team}; a player not in it is a free agent. unscored = the
-    league's rules we do not project. run_id = the projection run of the points. lineup = null until the Owner's team is known, and when the run has no league points (league_points: false)."""
+    league's rules we do not project. run_id = the projection run of the points. lineup = null until the Owner's team is known, and when the run has no league points (league_points: false). matchup = the chance to beat this week's
+    opponent (store.week_matchup)."""
     from fp.league import points, store
     con = _con()
     try:
@@ -493,6 +579,7 @@ def league_week(league_id: str, season: int, week: int):
             run_id = db.latest_run_id(con, season, week)
             out.update(run_id=run_id, owners=store.owners(con, league), unmatched=store.unmatched(con, league),
                        league_points=points.has_games(con, run_id), lineup=store.week_lineups(con, league, run_id))
+            out["matchup"] = store.week_matchup(con, league, run_id, out["lineup"])
         return out
     finally:
         con.close()
@@ -595,13 +682,14 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
     """DK points per player for one game day (players with props plus the 240-minute fill players, #4/#6).
     Each row: fp_projections columns (mean = DK points of the minutes-first simulation (#8) INCLUDING the expected DD/TD bonus, bonus = that expected bonus, sd/p10/p50/p90 = simulated DK points spread and Floor/Median/Ceiling (all 0 for OUT rows), frozen_run_id = None live or the pre-tip run a tipped game's rows were copied from (freeze), market_share 0-1 (0 = fill player),
     minutes = projected minutes, implied_minutes (from props, None for fill players), recent_minutes,
-    combo_minutes (check), minutes_source 'props'|'props-thin'|'props-position'|'recent'|'fill'|'out' (status OUT: 0 minutes, mean 0, no stats, market_share None; his position's fill players take his minutes); recent_minutes of a prop player = this season only) plus status ('OUT'|'DOUBT'|'QUES'|'PROB'|'GTD'|'DTD'|None, as of the run), status_source ('rotowire'|'sleeper'|None), starter ('expected'|'confirmed'|None = RotoWire starter), props_pulled_at (when his props disappeared, None = still posted; a warning only), minutes_flag (ADR 0023: plain words on his minutes, parts joined by "; ": 'Spot starter: ...' and/or '... (flag above 1.5x)'; None = none; a warning only), play_chance and minutes_if_plays (ADR 0032: a player without props: his chance 0-1 to enter the game if he is active, and his minutes if he does; minutes = the product; None = props, OUT, or a run before it), tip_utc, injury_status (Sleeper's players.status, not the #7 status), one key per nba_db.STATS stat (mean or None = no number), sources
+    combo_minutes (check), minutes_source 'props'|'props-thin'|'props-position'|'recent'|'fill'|'out' (status OUT: 0 minutes, mean 0, no stats, market_share None; his position's fill players take his minutes); recent_minutes of a prop player = this season only) plus status ('OUT'|'DOUBT'|'QUES'|'PROB'|'GTD'|'DTD'|None, as of the run), status_source ('rotowire'|'sleeper'|None), starter ('expected'|'confirmed'|None = RotoWire starter), props_pulled_at (when his props disappeared, None = still posted; a warning only), minutes_flag (ADR 0023: plain words on his minutes, parts joined by "; ": 'Spot starter: ...' and/or '... (flag above 1.5x)'; None = none; a warning only), play_chance and minutes_if_plays (ADR 0032: a player without props: his chance 0-1 to enter the game if he is active, and his minutes if he does; minutes = the product; None = props, OUT, or a run before it), play_share and optimizer_points (ADR 0046: a Questionable, GTD or DTD player not yet a confirmed starter: the share of his DK points the optimizer counts and the result; mean stays the full number; None = counted in full), tip_utc, injury_status (Sleeper's players.status, not the #7 status), one key per nba_db.STATS stat (mean or None = no number), sources
     {stat: 'market'|'fill'} and n_books {stat: n}. unmatched = prop names not matched to a player:
     [{name, team, rows}], most rows first. teams = the run's team_minutes rows [{team, game_id, target_minutes,
-    minutes_sum, market_minutes, fill_scale, points_scale, implied_points, flag, out_minutes (team-recent minutes of the team's OUT players)}] ([] when no run); fill_scale = fill minutes / the fill
+    minutes_sum, market_minutes, fill_scale, points_scale, implied_points, flag, out_minutes (team-recent minutes of the team's OUT players), props_locked}] ([] when no run); fill_scale = fill minutes / the fill
     players' team-recent minutes (a summary); points_scale = fitted / pre-fit fill minutes under the points fit
-    (ADR 0019; older runs: the factor on fill pts/3PM); flag = plain words, parts joined by "; ": prop minutes over
-    the target, the fill could not reach it, "points fit short by X points: ..." (older runs: "points scale
+    (ADR 0019; older runs: the factor on fill pts/3PM); props_locked 1 = prop players kept their implied minutes and
+    points_scale is the factor on the pts/3PM of the team's players without props (ADR 0044), else 0 or None; flag = plain words, parts joined by "; ": prop minutes over
+    the target, the fill could not reach it, "points fit short by X points: ...", "points under the T team total by X: ..." (props_locked) (older runs: "points scale
     clipped ..."), or "<name> fitted to M min (warning above W)"."""
     game_day = _game_day(game_day)
     con = nba_db.connect()
@@ -617,6 +705,8 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
             """SELECT f.*, g.tip_utc, p.status AS injury_status FROM fp_projections f
                LEFT JOIN games g ON g.game_id = f.game_id LEFT JOIN players p ON p.player_id = f.player_id
                WHERE f.run_id=? AND f.scoring='dk' ORDER BY f.mean DESC, f.name""", (run_id,))]
+        from fp.optimizer import nba as nbaopt
+        share = nbaopt.run_share(con, run_id) if run_id is not None else None
         stats: dict = {}
         if run_id is not None:
             marks = ",".join("?" * len(nba_db.STATS))
@@ -629,9 +719,11 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
             r.update({x["stat"]: x["mean"] for x in mine})
             r["sources"] = {x["stat"]: x["source"] for x in mine}
             r["n_books"] = {x["stat"]: x["n_books"] for x in mine if x["n_books"] is not None}
+            part = nbaopt.play_share(r["status"], r["starter"], share)
+            r["play_share"], r["optimizer_points"] = part, None if part is None else (r["mean"] or 0.0) * part
         teams = [] if run_id is None else [dict(r) for r in con.execute(
             """SELECT team, game_id, target_minutes, minutes_sum, market_minutes, fill_scale, points_scale,
-               implied_points, flag, out_minutes FROM team_minutes WHERE run_id=? ORDER BY team""", (run_id,))]
+               implied_points, flag, out_minutes, props_locked FROM team_minutes WHERE run_id=? ORDER BY team""", (run_id,))]
         unmatched = [{"name": n, "team": t, "rows": k} for n, t, k in con.execute(
             """SELECT raw_name, team, COUNT(*) AS k FROM props WHERE game_day=? AND player_id IS NULL
                GROUP BY raw_name, team ORDER BY k DESC, raw_name""", (game_day,))]
@@ -691,9 +783,11 @@ class NbaSettings(BaseModel):
     rate_params: Optional[Dict[str, NbaRateParam]] = None
     recent_games: Optional[int] = Field(None, ge=1, le=82)
     points_fit: Optional[bool] = None   # ADR 0019: fit fill minutes so team points equal the team total
+    props_locked: Optional[bool] = None   # ADR 0044: prop players keep their implied minutes (needs points_fit)
     minutes_warning: Optional[float] = Field(None, ge=0, le=48)   # flag players fitted over this many minutes
     starter_minutes: Optional[float] = Field(None, ge=0, le=48)   # ADR 0023: a fill starter's baseline floor
     fill_flag_factor: Optional[float] = Field(None, gt=1, le=10)  # ADR 0023: flag fill players past this x baseline
+    questionable_share: Optional[float] = Field(None, gt=0, le=1)  # ADR 0046: optimizer only; 1 = off
 
 
 @app.get("/api/nba/settings")
@@ -1020,7 +1114,8 @@ def _nba_pool(game_day: str, draft_group_id: int, run_id: Optional[int]):
 @app.get("/api/nba/pool")
 def nba_pool(game_day: str, draft_group_id: int, run_id: Optional[int] = None):
     """Player pool of one DK NBA slate for the optimizer. rows = salary rows with a projection in the run
-    (proj = fp_projections mean incl. the expected DD/TD bonus; sd, p10/p50/p90 = Floor/Median/Ceiling, minutes,
+    (proj = the points the optimizer counts: fp_projections mean incl. the expected DD/TD bonus (full_proj), times
+    play_share for a Questionable player until the news is in (ADR 0046; None = counted in full); sd, p10/p50/p90 = Floor/Median/Ceiling, minutes,
     status, frozen = the game had tipped and the row is the frozen pre-tip one, market_share 0-1) plus dk_player_id, player_id, name,
     position (DK listed), roster_positions (slots 'PG/SG/G/UTIL'), salary, team, opp, game_id, tip_utc, dk_status.
     left_out = salary rows not in the pool [{dk_player_id, player_id, name, team, salary, reason 'OUT'|'no projection',
@@ -1201,7 +1296,8 @@ def delete_locked_lineup(lineup_id: int):
 # --------------------------------------------------------------------------- Cash % (ADR 0029)
 class CashRequest(BaseModel):
     """Cash % of built lineups in a double-up / 50-50 (fp.dfs.cash). lineups = lists of dk_player_id; run_id = the
-    projection run the page showed. entries, paid (places paid), fee and prize (per paid place) describe the contest."""
+    projection run the page showed. entries, paid (places paid), fee and prize (per paid place) describe the contest;
+    multi = each user may enter more than once, which picks the field it is played against (ADR 0040)."""
     sport: str
     draft_group_id: int
     run_id: int
@@ -1210,12 +1306,14 @@ class CashRequest(BaseModel):
     paid: int = Field(..., ge=1)
     fee: float = Field(..., gt=0)
     prize: float = Field(..., gt=0)
+    multi: bool = False
 
 
 @app.post("/api/cash")
 def cash_percent(req: CashRequest):
     """{lineups [{cash 0-1, profit, ownership (total projected %), tagged [names], out [names]}], average, break_even, nights {bad, typical, good}
-    (how many of the lineups cash, 10th / 50th / 90th percentile), field {source 'saved'|'simulated', lineups},
+    (how many of the lineups cash, 10th / 50th / 90th percentile), field {contest 'double_up'|'double_up_multi',
+    source 'saved'|'simulated', lineups},
     missing [names without simulated numbers], cash_id (for /api/cash/plan)}. 422 with a plain reason when it cannot be worked out
     (after lock, a run without saved simulated numbers, an impossible contest). Saved before lock to be scored."""
     from fp.dfs import cash
@@ -1224,7 +1322,7 @@ def cash_percent(req: CashRequest):
     con = nba_db.connect() if req.sport == "nba" else _con()
     try:
         return cash.cash_percent(con, req.sport, req.draft_group_id, req.run_id, req.lineups,
-                                 req.model_dump(include={"entries", "paid", "fee", "prize"}))
+                                 req.model_dump(include={"entries", "paid", "fee", "prize", "multi"}))
     except ValueError as e:
         raise HTTPException(422, str(e))
     except sqlite3.OperationalError:

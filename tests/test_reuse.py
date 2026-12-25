@@ -76,7 +76,7 @@ def nba(tmp_path):
 @pytest.fixture
 def nba_work(monkeypatch):
     """How often each piece of NBA history was calculated."""
-    n = {"rates": 0, "ranges": 0, "season": 0, "games": 0}
+    n = {"rates": 0, "ranges": 0, "season": 0, "games": 0, "early": 0}
 
     def count(owner, name, key):
         real = getattr(owner, name)
@@ -89,6 +89,7 @@ def nba_work(monkeypatch):
     count(nba_project.nba_ranges, "PlayerRanges", "ranges")
     count(nba_project.nba_fill, "season_before", "season")
     count(nba_project, "_season_games", "games")
+    count(nba_project.nba_early_minutes, "Past", "early")
     return n
 
 
@@ -118,6 +119,10 @@ NBA_CHANGES = {
     "new box score": lambda c: _box(c, "2026-11-25_MIA_LAL", "9", "B", "MIA", 30, 31),
     "corrected stat": lambda c: c.execute("UPDATE box_scores SET pts=pts+1 WHERE game_id LIKE '2026-11-10%' AND "
                                           "player_id='A'"),
+    "corrected shots": lambda c: c.execute("UPDATE box_scores SET fga=25 WHERE player_id='D'"),
+    "corrected fouls": lambda c: c.execute("UPDATE box_scores SET pf=5 WHERE player_id='D'"),
+    "corrected plus-minus": lambda c: c.execute("UPDATE box_scores SET plus_minus=20 WHERE player_id='D'"),
+    "corrected score": lambda c: c.execute("UPDATE games SET home_score=160, away_score=70 WHERE status='final'"),
     "corrected minutes": lambda c: c.execute("UPDATE box_scores SET minutes=30.5 WHERE game_id LIKE '2026-11-10%' AND "
                                              "player_id='A'"),
     "two corrections that cancel out": lambda c: c.executemany(
@@ -161,7 +166,7 @@ def test_nba_settings_day_and_database_are_kept_apart(nba, nba_work, tmp_path):
     base = nba_db.get_settings(nba)
     first = _nba_run(nba, settings=base)
     other = copy.deepcopy(base)
-    other["ranges"]["stats"]["pts"]["shots"]["spread"] = [1.2, 1.1, 2.5]
+    other["ranges"]["stats"]["pts"]["shots"]["mix"] = [0.5, 0.3]        # everyone's share of points from threes, free throws
     assert _nba_run(nba, settings=other) != first
     assert nba_work["rates"] == 1 and nba_work["ranges"] == 2      # only the ranges use that setting
     other["rate_params"]["pts"]["half_life"] = 3.0
@@ -350,7 +355,8 @@ def test_every_stored_column_the_history_reads_is_checked(nba, nfl, tmp_path):
     con = nba_db.connect(tmp_path / "nba.db")
     s = nba_db.get_settings(con)
     used = _reads(con, lambda: (nba_rates.RateTables(con, DAY, s), nba_project.nba_ranges.PlayerRanges(con, DAY, s),
-                                nba_project.nba_fill.season_before(con, DAY), nba_project._season_games(con, DAY)))
+                                nba_project.nba_fill.season_before(con, DAY), nba_project._season_games(con, DAY),
+                                nba_project.nba_early_minutes.Past(con, DAY)))
     con.close()
     assert used and not used - checked
 

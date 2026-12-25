@@ -141,6 +141,24 @@ def test_the_gpp_guesses_saved_before_lock_do_not_change_a_double_up_score(dbs):
     assert gpp["own"] == ownership.latest(n, 77, "gpp_150")["own"] != at_lock["own"]
 
 
+def test_a_multi_entry_double_up_is_scored_on_its_own_field(dbs):
+    """The multi entry field when one was saved before lock, else the one double-up field the site had."""
+    f, n = dbs
+    P = named_players()
+    slate(n, P)
+    upload(f, P, real_field(P))         # every entry is the same user's
+    assert contest_score.tuning.contest(f, n, "555")[0]["kind"] == "double_up_multi"
+    rows = lambda: {r["measure"]: r["num"] for r in f.execute("SELECT * FROM scorecard_rows")}  # noqa: E731
+    contest_score.score_due(f, n)
+    before = rows()
+    assert ownership.update_slate(n, "nba", 77, now=LOCK - timedelta(minutes=50), n=40, contest="double_up_multi")
+    f.execute("DELETE FROM scorecard_slates")
+    contest_score.score_due(f, n)
+    after = rows()
+    assert after["own.popular"] != before["own.popular"]
+    assert after["cash.better"] != before["cash.better"]
+
+
 def test_lineups_not_kept_before_lock_are_simulated_again_and_checked(dbs):
     _f, n = dbs
     P = named_players()

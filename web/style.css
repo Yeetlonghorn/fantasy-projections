@@ -229,6 +229,10 @@ html.mobile .vs .s{width:11%}html.mobile .vs .y{width:30%}html.mobile .vs .k{wid
 html.mobile .vs.team .s{width:15%}html.mobile .vs.team .y{width:35%}
 html.mobile .gain::after{display:none}html.mobile .gain i{top:auto;bottom:0;height:4px;left:0!important;right:auto!important}html.mobile .gain strong{left:0!important;right:auto!important}
 /* My team (team.js) */
+.duel{display:flex;height:22px;margin:0 0 6px;border:1px solid var(--fg)}.duel i{background:var(--good)}.duel u{flex:1;background:var(--line)}
+.duels{display:flex;justify-content:space-between;gap:16px;font-weight:700;margin-bottom:10px}.duels span:last-child{text-align:right}
+.vs.pair .s{width:10%}.vs.pair .y{width:45%}html.mobile .vs.pair .s{width:16%}html.mobile .vs.pair .y{width:42%}
+#versus summary{cursor:pointer;font-weight:700;min-height:34px}
 #lgpanel.lead .lgnote{font-size:17px;color:var(--fg)}
 .tmtop{display:flex;flex-wrap:wrap;gap:24px 36px;align-items:flex-start;margin-bottom:24px}
 .tmtop>section{min-width:0}.tmtop>:first-child{flex:999 1 min(560px,100%)}.tmtop>:last-child{flex:1 1 min(380px,100%)}
@@ -247,3 +251,7 @@ html.mobile .gain::after{display:none}html.mobile .gain i{top:auto;bottom:0;heig
 .tml td.proj{font-size:18px}.tml .own{max-width:190px;overflow:hidden;text-overflow:ellipsis}
 .empty{background:var(--panel);border:1px solid var(--fg);padding:clamp(18px,3vw,36px);max-width:860px}.empty p{max-width:62ch;font-size:16px;margin:12px 0}
 html.mobile .tml td,html.mobile .tml th{padding:6px 4px;white-space:normal}html.mobile .tml .hidem{display:none}html.mobile .tml .tr{width:24%}
+/* ESPN sign-in from the phone (espn-signin.html): 16px inputs, so an iPhone does not zoom in */
+.esi{max-width:460px}.esi label{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}.esi input{font-size:16px;min-height:44px;min-width:0}.esi button{min-height:44px}
+#typer{display:flex;gap:8px;position:sticky;top:0;background:var(--bg);padding:6px 0}#typer input{flex:1}#hint{margin:0 0 8px}.esi [hidden]{display:none}
+#pic{display:block;width:100%;aspect-ratio:390/740;border:1px solid var(--fg);touch-action:manipulation;cursor:pointer}.esb{display:flex;gap:8px;margin:8px 0}

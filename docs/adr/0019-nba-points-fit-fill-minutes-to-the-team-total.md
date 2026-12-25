@@ -1,5 +1,7 @@
 # NBA points fit: fill-player minutes fitted so team points equal the team total
 
+**Replaced by ADR 0044 (2026-12-25).** This fit still applies to stored runs from before it, and when the setting `props_locked` is off.
+
 Before this, `nba_minutes.points_scale` multiplied only the fill players' pts and 3PM, closing half the gap to the team's implied points and clipped at 0.85-1.15x. The prop side usually ran over the team total: 280 of 1,234 team rows had a points flag, 198 of them at the 0.85 floor (Miami on 2026-12-12, run 76: 111.2 implied, about 121 projected, wanted 0.71x).
 
 The Owner decided (2026-12-12):

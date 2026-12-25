@@ -12,8 +12,9 @@ fitting on the other days (day folds), so its error is comparable with the fixed
 current are paired per row with a player-clustered standard error.
 
 Market means come from fp.model.nba_props.consensus (stored pre-tip props, the same as live). A finished day's
-means are computed once into prop_means (~30 s a day). Rates and recent minutes use today's NBA settings and
-games strictly before each game day.
+means are computed once into prop_means, with today's cut for one-sided prices (setting one_sided_hold, ADR 0039):
+days saved with another cut are not used and are computed again, so two cuts never mix. Rates and recent minutes use
+today's NBA settings and games strictly before each game day.
 """
 from __future__ import annotations
 
@@ -77,20 +78,28 @@ def finished_days(con, today: str) -> List[str]:
     return [r[0] for r in rows if not r[1]]
 
 
-def cache_means(con, days: List[str], now: Optional[dt.datetime] = None, limit: int = NEW_DAYS_PER_RUN) -> int:
-    """Compute and store the single-stat consensus means of days not cached yet (oldest first, at most limit).
-    Returns the number of days computed."""
-    have = {r[0] for r in con.execute("SELECT game_day FROM prop_means_days")}
+def _cached_days(con, hold: float) -> set:
+    """The days whose means are stored and were made with this one-sided cut."""
+    return {r[0] for r in con.execute("SELECT game_day FROM prop_means_days WHERE COALESCE(hold, ?) = ?",
+                                      (nba_db.ONE_SIDED_HOLD_BEFORE, hold))}
+
+
+def cache_means(con, days: List[str], hold: float, now: Optional[dt.datetime] = None,
+                limit: int = NEW_DAYS_PER_RUN) -> int:
+    """Compute and store the single-stat consensus means of days not cached yet with this one-sided cut (oldest
+    first, at most limit). Returns the number of days computed."""
+    have = _cached_days(con, hold)
     todo = [d for d in days if d not in have][:limit]
     stamp = (now or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     for day in todo:
-        cons = nba_props.consensus(con, day)
+        cons = nba_props.consensus(con, day, hold)
         rows = [(day, pid, m, float(c["mean"])) for (pid, m), c in cons.items()
                 if m in nba_db.STATS and c.get("mean") is not None]
         with con:
             con.execute("DELETE FROM prop_means WHERE game_day = ?", (day,))
             con.executemany("INSERT INTO prop_means (game_day, player_id, market, mean) VALUES (?,?,?,?)", rows)
-            con.execute("INSERT OR REPLACE INTO prop_means_days (game_day, computed_at) VALUES (?,?)", (day, stamp))
+            con.execute("INSERT OR REPLACE INTO prop_means_days (game_day, computed_at, hold) VALUES (?,?,?)",
+                        (day, stamp, hold))
     return len(todo)
 
 
@@ -104,7 +113,7 @@ def build_rows(con, days: List[str], settings: Optional[dict] = None) -> dict:
     C [n, S] reliability factors, y [n] actual minutes, recent [n] (NaN = none), day [n] (index into days_used),
     pid [n] (player index). Also counts of prop players who did not play."""
     settings = settings or nba_db.get_settings(con)
-    cached = {r[0] for r in con.execute("SELECT game_day FROM prop_means_days")}
+    cached = _cached_days(con, nba_props.one_sided_hold(settings))
     types = ",".join(str(int(t)) for t in nba_db.COUNTED_SEASON_TYPES)
     X, C, y, rec, dix, pids = [], [], [], [], [], []
     days_used: List[str] = []
@@ -297,16 +306,17 @@ def tune(con, today: str, now: Optional[dt.datetime] = None, limit: int = NEW_DA
     now = now or dt.datetime.now(dt.timezone.utc)
     tuned_at = now.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     days = finished_days(con, today)
-    new = cache_means(con, days, now, limit)
     settings = nba_db.get_settings(con)
+    hold = nba_props.one_sided_hold(settings)
+    new = cache_means(con, days, hold, now, limit)
     data = build_rows(con, days, settings)
     current = dict(settings.get("implied_weights") or nba_minutes.BASE_WEIGHT)
     results = evaluate(data, current)
-    results["days_waiting"] = len([d for d in days if d not in set(r[0] for r in con.execute(
-        "SELECT game_day FROM prop_means_days"))])
+    results["days_waiting"] = len(set(days) - _cached_days(con, hold))
     results["seconds"] = round(time.perf_counter() - t0, 2)
     params = {"current": current, "rate_params": settings.get("rate_params"),
-              "recent_games": settings["recent_games"], "min_days": MIN_DAYS, "new_days_cached": new}
+              "recent_games": settings["recent_games"], "one_sided_hold": hold, "min_days": MIN_DAYS,
+              "new_days_cached": new}
     con.execute("INSERT OR REPLACE INTO backtest_tuning (kind, tuned_at, params, results) VALUES (?,?,?,?)",
                 (KIND, tuned_at, json.dumps(params), json.dumps(results)))
     con.commit()

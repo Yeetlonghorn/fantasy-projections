@@ -8,7 +8,8 @@ then (to within rounding).
 Props-off test: each game's teams are projected twice with today's method from the prices and lines of that last
 refresh, once with player props and once without any, team totals on in both. Who was on the team and who was out comes
 from the saved run. A Questionable tag is not saved with a run, so its small cut is missing on both sides, and the
-starting quarterback is the run's. Games whose prices were fetched after the run are left out.
+starting quarterback is the run's. Games whose prices were fetched after the run are left out. A player the run left out
+because no book had a prop on him (ADR 0047) is left out with props on only: without props nobody could have known.
 """
 from __future__ import annotations
 
@@ -115,7 +116,8 @@ def _add_zeros(con, w: Week, players: List[dict], results: Dict[str, dict], past
 def _projected(con, run_id: int, gid: str) -> List[dict]:
     marks = ",".join("?" * len(project.POSITIONS))
     out = [dict(r) for r in con.execute(
-        "SELECT f.player_id, f.position, f.team, f.game_id, f.mean, f.p10, f.p90, f.market_share, p.search_name,"
+        "SELECT f.player_id, f.name, f.position, f.team, f.game_id, f.mean, f.p10, f.p90, f.market_share, f.no_props,"
+        " p.search_name,"
         " COALESCE(f.frozen_run_id, f.run_id) AS made FROM fp_projections f LEFT JOIN players p ON p.player_id=f.player_id"
         " WHERE f.run_id=? AND f.game_id=? AND f.scoring='dk' AND f.position IN (%s) ORDER BY f.player_id" % marks,
         (run_id, gid) + project.POSITIONS)]
@@ -158,12 +160,12 @@ def _ranges(t: scorecard.Tally, w: Week, players: List[dict], ranges: Callable, 
             dk_avg: Dict[str, float], info: dict) -> None:
     """One game's players on their simulated spreads. His spread is "if he is active" with props and without, so a
     player who did not play is left out in both groups. So is one projected for nothing at all (out, or a backup
-    quarterback): he has no spread to judge."""
+    quarterback): he has no spread to judge. But one we gave 0 for having no props who did play counts, as our miss."""
     rows = []
     for p in players:
-        if not _plays(p):
-            continue
         x = results.get(p["player_id"])
+        if not _plays(p) and not (p["no_props"] and x is not None):
+            continue
         q, draws, stats = _spread(w, p, [ranges(p), None])
         src = "props" if (p["market_share"] or 0) >= MOSTLY_PROPS else "fill"
         if q is None:
@@ -192,8 +194,12 @@ def _roster(con, team: str, players: List[dict], hist, kickoff: str) -> List[dic
                           " AND roster_positions NOT LIKE 'CPT%' GROUP BY player_id", (kickoff,)).fetchall())
     return [{"pid": p["player_id"], "pos": p["position"], "team": team, "on_dk": p["player_id"] in dk,
              "salary": dk.get(p["player_id"]), "hist": hist.get(p["player_id"]),
-             "avail": float(_plays(p))}
+             "avail": float(_plays(p) or bool(p["no_props"])), "no_props": bool(p["no_props"])}
             for p in players if norm_team(p["team"]) == team]
+
+
+def without_no_props(roster: List[dict]) -> List[dict]:
+    return [dict(p, avail=0.0 if p["no_props"] else p["avail"]) for p in roster]
 
 
 def _market(con, w: Week, player_ranges) -> Dict[str, dict]:
@@ -249,7 +255,8 @@ def measure_week(con, w: Week) -> Tuple[Dict[str, scorecard.Row], Dict[str, Any]
         for team in (games[gid]["away"], games[gid]["home"]):
             roster = _roster(con, team, players, hist, games[gid]["kickoff"])
             if roster:
-                on, off = (usage.allocate_team(ctx[team], [dict(p) for p in roster], m)[0] for m in (market, {}))
+                on = usage.allocate_team(ctx[team], without_no_props(roster), market)[0]
+                off = usage.allocate_team(ctx[team], [dict(p) for p in roster], {})[0]
                 compare(t, on, off, market, results)
     return t.rows(), info
 

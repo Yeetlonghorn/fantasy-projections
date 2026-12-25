@@ -12,6 +12,9 @@ _Avoid_: odds projection, Vegas projection
 Removing the bookmaker's margin from a pair of prices to get fair probabilities.
 _Avoid_: no-vig, juice removal
 
+**One-sided price**:
+A price for a prop that the book offers on one side only, in practice the over (most NBA steals and blocks). There is no pair to de-vig, so an assumed book cut is removed: 8% for NBA player props (ADR 0039), 7% for NFL anytime touchdowns and sacks, 4.5% for the rest.
+
 **Sharp book**:
 A sportsbook whose prices are most accurate (Circa); weighted higher in the consensus.
 
@@ -38,14 +41,26 @@ The average minutes of a player's last few NBA games played (setting, default 5)
 _Avoid_: projected minutes
 
 **Status** (NBA):
-Whether a player is expected to play on a game day: from his entry on RotoWire's lineups page, else his Sleeper injury status. OUT means 0 minutes; Doubtful, Questionable, Probable, GTD and DTD are shown only.
+Whether a player is expected to play on a game day: from his entry on RotoWire's lineups page, else his Sleeper injury status. OUT and Doubtful mean 0 minutes; Questionable, GTD, DTD and Probable leave his minutes and DK points as they are and put his chance to sit into Floor, Median and Ceiling.
 _Avoid_: injury status (that's Sleeper's own field, one of the two sources)
+
+**Questionable share** (NBA):
+The part of a Questionable, GTD or DTD player's DK points the Optimizer counts until he is a confirmed starter or his tag is gone: 63% (ADR 0046). Shown on Rankings as "63% to play". His projection does not change.
+_Avoid_: play chance (a player without props entering the game if he is active)
 
 **Leftover Out** (NFL):
 An Out from last week's game with no news since the new week started. Shown as Questionable and projected as if he plays (ADR 0028).
 
+**No props** (NFL, "NO PROPS" on the page):
+A running back, receiver or tight end without a prop from any book in the last 12 hours before kickoff, while his team's props are up. Projected as not playing: 0 points (ADR 0047). Not an injury status.
+_Avoid_: out, inactive
+
 **Team fill** (NBA):
 The minutes a team's prop players leave of 240 + expected overtime (241.5), given to its players without props by their chance to play and what they play if they do, a small fitted share of it by position group (G, F, C) (ADR 0031, 0032). No cap but 48; a fill player past 1.5x his baseline is flagged. A team goes over 241.5 only when its prop players' minutes do, and is flagged.
+
+**Minutes before props** (NBA):
+The minutes of players without props while fewer than 5 of their team's players have one: from a model fitted on every player's past games, moved together so the team adds up to 241.5 (ADR 0045). With 5 or more prop players the team fill decides.
+_Avoid_: early minutes (only the setting's name)
 
 **Fill baseline** (NBA):
 The minutes a player without props is expected to play with today's teammates available: his minutes in the team's earlier games this season, recent games and games with the same players out counting most, only in today's role (starter or bench), benched games as 0. Every number in it is fitted on box scores.
@@ -56,11 +71,19 @@ The chance that a player without props enters the game at all, given that he is 
 _Avoid_: play probability (RotoWire's injury class)
 
 **Minutes if he plays** (NBA, "If plays" on the page):
-The minutes a player without props averages in the games he enters. Chance to play x minutes if he plays = his projected minutes, the number behind DK points and the optimizer.
+The minutes a player without props averages in the games he enters. Chance to play x minutes if he plays = his projected minutes, the number behind DK points and the optimizer (which counts part of them for a Questionable player, see *Questionable share*).
 
 **Points fit** (NBA):
-Fill players' minutes moved up or down so the team's projected points equal its implied points (ADR 0019): the minutes a position group's fill players lose go to that group's prop players and the other way round, never past 48; prop players' market stats stay. A player fitted over the minutes warning (setting, default 40) is flagged by name; a team the limits stop short is flagged with the gap in points.
+Replaced by the *bench match* on 2026-12-25; used by older runs and when `props_locked` is off. Fill players' minutes moved up or down so the team's projected points equal its implied points (ADR 0019): the minutes a position group's fill players lose go to that group's prop players and the other way round, never past 48; prop players' market stats stay. A player fitted over the minutes warning (setting, default 40) is flagged by name; a team the limits stop short is flagged with the gap in points.
 _Avoid_: points scale (the older half-way scaling of fill points, runs before 2026-12-12)
+
+**Locked props** (NBA):
+Prop players keep the minutes their props imply, whatever the team total says (ADR 0044, setting `props_locked`).
+_Avoid_: lock (an Optimizer player lock)
+
+**Bench match** (NBA):
+How a team meets its team total with *locked props*: one factor on the points and threes of its players without props, starters included. No minutes move. On a team with at least 5 prop players their minutes are first split again toward the men who usually play, at most 20 each (24 for a starter) unless everybody is at his limit. A team that still misses its total is flagged.
+_Avoid_: points fit (moves minutes, prop players' too)
 
 **OUT minutes**:
 An OUT player's recent minutes with his team. They are not handed out directly: his teammates' fill baselines lean on the games he missed, so whoever played more then gets more.
@@ -88,15 +111,19 @@ NFL or NBA, picked with the header toggle (remembered in the browser). Each spor
 Once a game starts (NFL kickoff, NBA tip-off), its players' projections stop changing; later runs copy them from the last run before the start (the *frozen run*).
 
 **Floor / Median / Ceiling**:
-The 10th, 50th and 90th percentile of a player's simulated DK points: a bad night, a typical night, a great night. NBA: from the minutes-first simulation; for a player without props they include the games he never enters, so under a 50% chance to play his Median is 0.
+The 10th, 50th and 90th percentile of a player's simulated DK points: a bad night, a typical night, a great night. NBA: from the whole box score simulation; for a player without props they include the games he never enters, so under a 50% chance to play his Median is 0.
 _Avoid_: p10/p50/p90 on the page
 
 **Player range**:
 How far one player's minutes or stat usually lands from what is expected of him: his own past misses blended with his position's and everyone's, in proportions fitted on past seasons (ADR 0029). The price solver and the simulation use the same one, so at his market mean half of the simulated games land over a line priced 50/50 (NFL passing and receiving move a little afterwards, when a team's numbers are made to add up). NBA points are the exception: the average is solved from the price without the range, and the simulated games around it are his threes, twos and free throws added up, mixed as in his past games, so slightly fewer than half land over such a line (ADR 0038). Floor and Ceiling come out of it.
 _Avoid_: volatility, consistency rating
 
-**Minutes-first simulation** (NBA):
-Many simulated games per player: minutes are drawn first, then each stat given those minutes (so a short night lowers every stat together), with DK double-double/triple-double bonuses scored on each draw. Gives DK points (mean incl. expected bonus) and Floor/Median/Ceiling.
+**Whole box score simulation** (NBA):
+Many simulated games per matchup, each a complete box score: both teams' possessions and scores, 240 minutes a team shared by the players, then every stat, so assists come from teammates' baskets, rebounds from misses and steals from turnovers. Every player's averages stay the projected ones. Gives Floor, Median and Ceiling, the double-double bonus, and the nights behind Cash % (ADR 0043).
+_Avoid_: correlation model
+
+**Minutes-first simulation** (NBA, runs before Dec 25, 2026):
+Many simulated games per player, each player by himself: minutes are drawn first, then each stat given those minutes (so a short night lowers every stat together), with DK double-double/triple-double bonuses scored on each draw. Gives DK points (mean incl. expected bonus) and Floor/Median/Ceiling.
 
 **Game window**:
 An NFL kickoff group used to filter views: TNF, Fri, Sat, Sun morning, Sun early, Sun late, SNF, MNF.
@@ -119,7 +146,7 @@ _Avoid_: 50/50 (its near twin: half the field wins a bit less than twice the fee
 DraftKings' fee taken from every contest; an edge must beat it to be +EV.
 
 **Cash %**:
-A lineup's simulated chance of finishing in a contest's paid places. For double-ups and 50/50s only.
+A lineup's simulated chance of finishing in a contest's paid places, against the simulated field of that kind of contest (single or multi entry). For double-ups and 50/50s only.
 _Avoid_: win percentage, win rate (could mean finishing 1st)
 
 **Actual EV**:
@@ -160,14 +187,14 @@ An optimizer setting (NBA): no player of that team appears in any generated line
 DraftKings' main NBA lineup format: 8 slots PG, SG, SF, PF, C, G (PG/SG), F (SF/PF), UTIL (any), $50,000 cap, players from at least two games. A player may fill any slot in his DK roster positions.
 
 **Ownership**:
-The share of one contest's whole field that drafts a player. It depends on the contest type: a double-up field crowds onto the same players more than a GPP field. *Projected* comes from the field simulation, one set per contest type, and means double-up ownership unless labeled otherwise; *actual* is DraftKings' "% Drafted" after lock. A player's projected ownership stops changing when his game starts; players still to play keep updating with late news.
+The share of one contest's whole field that drafts a player. It depends on the contest type: a double-up field crowds onto the same players more than a GPP field. *Projected* comes from the field simulation, one set per contest type, and means single entry double-up ownership unless labeled otherwise; *actual* is DraftKings' "% Drafted" after lock. A player's projected ownership stops changing when his game starts; players still to play keep updating with late news.
 _Avoid_: exposure (that's our own lineups)
 
 **Contest type** (ownership):
-Which field ownership is projected for: double-up; GPP single entry / 3-max; GPP up to 20 entries each; GPP up to 150 entries each (ADR 0035). GPP numbers are a guess until fitted on uploaded results.
+Which field ownership is projected for: double-up single entry; double-up multi entry (ADR 0040); GPP single entry / 3-max; GPP up to 20 entries each; GPP up to 150 entries each (ADR 0035). GPP numbers are a guess until fitted on uploaded results.
 
 **Single entry / multi entry** (contest):
-Whether one user may enter a contest once or several times. Read from DraftKings' contest name, else from the full results: somebody entering twice means multi entry; nobody doing so is only a guess at single entry. Both kinds of double-up share one projected ownership for now.
+Whether one user may enter a contest once or several times. Read from DraftKings' contest name, else from the full results: somebody entering twice means multi entry; nobody doing so is only a guess at single entry. Double-ups of each kind have their own projected ownership (ADR 0040).
 
 **Small / big slate**:
 Small = 5 games or fewer. Each has its own field settings (ADR 0030).
@@ -265,10 +292,18 @@ The league's own scoring rules as read from ESPN, applied to our projected stats
 
 **Optimal lineup**:
 The legal lineup from the Owner's own roster with the most projected points in league scoring for the week. Players whose games have started stay where they are. It never suggests available players.
-_Avoid_: best lineup by win chance (not built); lineup, alone, for DraftKings lineups
+_Avoid_: best lineup by win chance (it goes by points; its own win chance is shown next to it); lineup, alone, for DraftKings lineups
 
 **Your team** (My team page):
 The players in the Owner's current ESPN starting lineup. Its total at an earlier update is those same players' points at that update, not the lineup the Owner had then.
+
+**Matchup**:
+The Owner's fantasy team against this week's opponent in the league. It can last more than one NFL week (often the playoffs); points of its earlier weeks count.
+_Avoid_: game (that's an NFL or NBA game)
+
+**Win chance**:
+The share of simulated weeks in which the Owner's ESPN lineup ends above the opponent's, both as set at the last sync (ADR 0042). In a matchup with weeks still to come it is the chance to lead after this week.
+_Avoid_: win rate (sounds like a past record), Cash % (that's DraftKings)
 
 **League sync**:
 Reading a league's rosters, lineups and scoring rules from ESPN. It only reads; the Owner makes every move on ESPN.

@@ -235,11 +235,14 @@ CREATE INDEX IF NOT EXISTS ix_lineups_day ON lineups(game_day, player_id);
 -- fill_scale = factor on the recent minutes of players without props; points_scale = points fit (ADR 0019):
 -- fitted / pre-fit fill minutes; runs before it: factor on fill players' pts/3PM toward the team's implied points
 -- (NULL = no implied points); flag = plain-words reason, NULL = fine.
+-- props_locked (ADR 0044) = 1: this team's prop players kept their implied minutes and points_scale = the factor on its
+-- bench's pts/3PM; 0: the points fit or older; NULL: a run before the column.
 -- out_minutes (#7) = team-recent minutes of the team's OUT players, handed to the fill players.
 CREATE TABLE IF NOT EXISTS team_minutes (
     run_id INTEGER NOT NULL, team TEXT NOT NULL, game_id TEXT,
     target_minutes REAL NOT NULL, minutes_sum REAL NOT NULL, market_minutes REAL NOT NULL,
     fill_scale REAL, points_scale REAL, implied_points REAL, flag TEXT, out_minutes REAL,
+    props_locked INTEGER,
     PRIMARY KEY (run_id, team)
 );
 
@@ -328,10 +331,19 @@ CREATE TABLE IF NOT EXISTS prop_means (
     mean         REAL NOT NULL,
     PRIMARY KEY (game_day, player_id, market)
 );
+-- What each simulated game was drawn from (fp.model.nba_box_sim.pack), so Cash % can draw the same game with everybody
+-- in it. A started game keeps the row of its last run before the tip (fp_projections.frozen_run_id).
+CREATE TABLE IF NOT EXISTS box_sim_inputs (
+    run_id       INTEGER NOT NULL,
+    game_id      TEXT NOT NULL,
+    inputs       BLOB NOT NULL,
+    PRIMARY KEY (run_id, game_id)
+);
 -- One row per finished game day whose means are in prop_means (also days with no matched props).
 CREATE TABLE IF NOT EXISTS prop_means_days (
     game_day     TEXT PRIMARY KEY,
-    computed_at  TEXT NOT NULL
+    computed_at  TEXT NOT NULL,
+    hold         REAL                       -- setting one_sided_hold the means were made with; NULL = before ADR 0039
 );
 """
 
@@ -387,7 +399,8 @@ _ADDED_COLUMNS: Dict[str, List[Tuple[str, str]]] = {
     # version: it is not bumped by model-only changes, so it does not identify the projection code exactly).
     "projection_runs": [("settings", "TEXT"), ("code_version", "INTEGER")],
     "props": [("pulled_at", "TEXT")],
-    "team_minutes": [("out_minutes", "REAL")],
+    "team_minutes": [("out_minutes", "REAL"), ("props_locked", "INTEGER")],     # ADR 0044
+    "prop_means_days": [("hold", "REAL")],     # ADR 0039
     "ownership_runs": [("contest", "TEXT NOT NULL DEFAULT 'double_up'")],   # ADR 0035
     "cash_predictions": [("plan", "TEXT")],
 }
@@ -482,6 +495,22 @@ DEFAULT_RANGES: Dict[str, Any] = {
 }
 POINTS_CURVE_DEC21 = {"k": 80.0, "season_decay": 1.0, "miss_mean": 0.8758, "position": {}, "phi": 2.5421, "tau": 0.0}
 RANGES_DEC21: Dict[str, Any] = dict(DEFAULT_RANGES, stats=dict(DEFAULT_RANGES["stats"], pts=POINTS_CURVE_DEC21))
+ONE_SIDED_HOLD_BEFORE = 0.045     # the cut before ADR 0039; fixed here, so old runs re-run the same
+# Whole box scores (ADR 0043, fp.model.nba_box_sim), measured on 2023-24 to 2025-26 box scores.
+DEFAULT_BOX_SIM: Dict[str, Any] = {
+    "two_pct": 0.545, "three_pct": 0.361, "ft_pct": 0.781,
+    "pace_sd": 0.028, "own_pace_sd": 0.015,         # possessions, as a share: both teams together, each team apart
+    "assisted": [0.535, 0.854],                     # assists per made two and per made three
+    "oreb_share": {"G": 0.212, "F": 0.255, "C": 0.315},
+    "late_tie": 0.2,
+    "catch_up": 0.0025,         # made shots of the team behind (ahead) go up (down) by this share per point
+    "blowout": 0.40,            # minutes a regular loses per point of margin past 8
+    "enter": [0.65, 0.25],      # how much the margin decides whether a player with a 40% / 80% chance to play gets in
+    # night to night swing of a player's share of the team's shots, threes, rebounds, ... on top of plain luck
+    "active": 0.16,             # one swing for all of a player's rebounds, assists, steals, blocks and turnovers ...
+    "active_shots": 0.4,        # ... and, to this power, for his shots
+    "form": {"shots": 0.0, "fg3m": 0.25, "ftm": 0.0, "reb": 0.0, "ast": 0.16, "stl": 0.15, "blk": 0.25, "tov": 0.0},
+}
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "rate_params": DEFAULT_RATE_PARAMS,
     "recent_games": 5,
@@ -505,6 +534,13 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     # settings without points_fit (runs before that day) keep the old half-way points scaling of fill pts/3PM.
     "points_fit": True,
     "minutes_warning": 40.0,
+    # Props locked (ADR 0044, Owner decision 2026-12-25): prop players keep the minutes their props imply and only the
+    # points and threes of the others move to the team total. With at least min_props prop players the others' minutes are
+    # split steeper first (meaning of each number: fp.model.nba_bench). It replaces the points fit, so it needs
+    # points_fit. props_locked False, or a run's settings without this key: the points fit.
+    "props_locked": True,
+    "bench_split": {"min_props": 5, "games": 10, "power": 1.5, "power_range": [0.4, 3.0], "share": 0.25, "limit": 20.0,
+                    "limit_starter": 24.0, "rate_range": [0.3, 2.5]},
     # Fill baseline (ADR 0023, Owner decision 2026-12-13): a RotoWire starter without props has a fill baseline of
     # at least starter_minutes (spot starters with under 20 recent minutes averaged ~27 in 2023-26 box scores); the
     # old fill cap (1.5x team-recent, 40 most) is gone, and a fill player past fill_flag_factor x his baseline flags
@@ -526,8 +562,23 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
                                 "prior_games": 3.32, "prior_starter": 13.3, "prior_bench": 8.34,
                                 "traded_share": 0.00569, "power": 0.827, "group_weight": 0.036, "chance_power": 1.86},
                     "spread": [30.7, -0.06031, 0.04363]},
+    # Minutes before the props are up (ADR 0045, Owner decision 2026-12-25), needs fill_fit: on a team with fewer than
+    # under_props players with a single-stat prop, the minutes of its players without props come from the trees named here
+    # (fp/model/nba_early_minutes_<model>_*.npz, fitted by fp.model.nba_early_minutes_fit). None, or a run's settings
+    # without this key: the fill above.
+    "early_minutes": {"model": "2026-12-25", "under_props": 5},
+    # What the optimizer counts of a Questionable player's DK points until the news is in (ADR 0046, Owner decision
+    # 2026-12-25; fp.optimizer.nba.play_share). The projection itself never changes. 1 = off. A run's settings without
+    # this key (runs before that day) count him in full.
+    "questionable_share": 0.63,
     # Player ranges (ADR 0029). A run's settings without this key (runs before 2026-12-21) keep the old fixed ranges.
     "ranges": DEFAULT_RANGES,
+    # The book's cut taken off a player prop with a price on one side only (ADR 0039, Owner decision 2026-12-24):
+    # measured against two-sided prices of the same player and line. A run's settings without this key (runs before
+    # that day) keep ONE_SIDED_HOLD_BEFORE.
+    "one_sided_hold": 0.08,
+    # Both teams simulated together as one box score (ADR 0043). Runs without this key drew every player by himself.
+    "box_sim": DEFAULT_BOX_SIM,
 }
 
 

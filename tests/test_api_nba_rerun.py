@@ -285,9 +285,10 @@ def test_different_settings_change_the_numbers_and_compare_pairs_only_shared_pla
     mae_flat = sum(abs(flat[p]["proj_dk"] - act[p]) for p in shared) / 16
     c = _compare(client)
     v = {x["variant"]: x for x in c["variants"]}["rates_before"]
-    assert [x["variant"] for x in c["variants"]] == ["points_only", "rates_before", "points_fit",
+    assert [x["variant"] for x in c["variants"]] == ["points_only", "rates_before", "points_fit", "props_not_locked",
                                                               "fill_fit", "fill_old", "play_chance", "ranges_before",
-                                           "points_one_curve", "props_off"]
+                                           "points_one_curve", "one_sided_before", "players_alone", "props_off",
+                                           "props_off_early", "props_off_fill"]
     assert v["label"].startswith("Rates as before Dec 11, 2026")
     assert v["settings_override"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]} and v["options"] == {}
     p = v["paired"]
@@ -317,9 +318,11 @@ def test_compare_is_unproven_with_one_day_and_has_no_band(client, nba):
 
 def test_variants_include_the_rates_before_adr_0016():
     from fp.model import nba_backtest
-    assert list(nba_backtest.VARIANTS) == ["live", "rerun", "points_only", "rates_before", "points_fit", "fill_fit",
+    assert list(nba_backtest.VARIANTS) == ["live", "rerun", "points_only", "rates_before", "points_fit",
+                                           "props_not_locked", "fill_fit",
                                            "fill_old", "play_chance", "ranges_before",
-                                           "points_one_curve", "props_off"]
+                                           "points_one_curve", "one_sided_before", "players_alone", "props_off",
+                                           "props_off_early", "props_off_fill"]
     assert nba_backtest.VARIANTS["rates_before"]["settings"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]}
 
 
@@ -522,3 +525,31 @@ def test_ranges_before_is_compared_only_on_days_run_with_the_new_ranges(client, 
     assert _rows(client, "rerun")[1]["S1"]["p90"] == _rows(client, "ranges_before")[1]["S1"]["p90"]
     v = {x["variant"]: x for x in _compare(client)["variants"]}["ranges_before"]
     assert v["days_scored"] == 0 and v["paired"]["n"] == 0
+
+
+def _over_only_day(nba):
+    """Two runs of one day: BOS-NYK's source run from before ADR 0039 (4.5%, no setting stored), MIA-ORL's with 8%."""
+    from fp import nba_db
+    _seed(nba, tip1=TIP1)
+    _edit(nba, "UPDATE props SET under_price=NULL")
+    _edit(nba, "INSERT INTO settings (key, value) VALUES ('one_sided_hold', '0.045')")
+    first = _run(nba, at(12))
+    _edit(nba, "DELETE FROM settings")
+    con = nba_db.connect(nba)
+    s = json.loads(con.execute("SELECT settings FROM projection_runs WHERE run_id=?", (first,)).fetchone()[0])
+    del s["one_sided_hold"]
+    con.execute("UPDATE projection_runs SET settings=? WHERE run_id=?", (json.dumps(s), first))
+    con.commit()
+    con.close()
+    _run(nba, at(20))
+    _finish(nba)
+    _score_live(nba)
+
+
+def test_runs_of_one_day_with_different_cuts_each_rerun_with_their_own(client, nba):
+    _over_only_day(nba)
+    out = _score(nba, ["rerun", "one_sided_before"])
+    assert out["rerun"]["mismatch_vs_live"] == 0
+    rer, before = _rows(client, "rerun")[1], _rows(client, "one_sided_before")[1]
+    assert before["S1"]["proj_dk"] == rer["S1"]["proj_dk"]          # his run had 4.5% already
+    assert before["O1"]["proj_dk"] > rer["O1"]["proj_dk"] + 0.1     # 8% takes more off an over than 4.5%

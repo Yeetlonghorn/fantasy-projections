@@ -42,8 +42,8 @@ def env(monkeypatch, tmp_path):
 
 def test_without_a_league_the_page_gets_nothing(env):
     pc, phone, _, _ = env
-    assert phone.get("/api/leagues").json() == {"leagues": [], "can_connect": False}
-    assert pc.get("/api/leagues").json() == {"leagues": [], "can_connect": True}
+    assert phone.get("/api/leagues").json() == {"leagues": [], "can_connect": False, "can_sign_in": False}
+    assert pc.get("/api/leagues").json() == {"leagues": [], "can_connect": True, "can_sign_in": True}
 
 
 @pytest.mark.parametrize("headers", [
@@ -142,6 +142,7 @@ def test_league_tab_and_week(env):
         assert set(r) == set(ppr[r["player_id"]])
     w = phone.get("/api/leagues/777/week", params=p).json()
     assert w["current"] and w["yards_allowed"] and w["owners"]["KC_QB1"]["status"] == "mine"
+    assert w["matchup"]["opponent"]["name"] == "The Rivals" and 0 < w["matchup"]["win"] <= 1
     assert w["lineup"]["gain"] > 0 and [u["name"] for u in w["unmatched"]] == ["Nobody Known", "Total Stranger"]
 
 

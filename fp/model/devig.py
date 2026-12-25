@@ -6,7 +6,8 @@
 * one_way_novig:    yes-only markets (anytime TD usually) have no "no" price to normalize against,
                     so we remove an assumed hold: p_fair = p_implied / (1 + hold).
                     Defaults: anytime_td 7% (books price yes-only TD at ~5-10% margin), any other
-                    one-sided market 4.5% (half of a -110/-110 book).
+                    one-sided market 4.5% (half of a -110/-110 book). NBA player props pass their own hold
+                    (setting one_sided_hold, 8%, ADR 0039); the defaults are the NFL's and the NBA team totals'.
 """
 from __future__ import annotations
 
@@ -46,14 +47,15 @@ def one_way_novig(odds, market: str | None = None, hold: float | None = None) ->
     return min(p / (1.0 + h), 0.999)
 
 
-def novig_over(over_odds, under_odds, market: str | None = None) -> float | None:
-    """Best available fair P(over): two-way if both sides priced, else one-way on whichever side exists."""
+def novig_over(over_odds, under_odds, market: str | None = None, hold: float | None = None) -> float | None:
+    """Best available fair P(over): two-way if both sides priced, else one-way on whichever side exists (hold: the
+    cut removed there, None = the market's default)."""
     p = two_way_novig(over_odds, under_odds)
     if p is not None:
         return p
     if over_odds is not None:
-        return one_way_novig(over_odds, market)
+        return one_way_novig(over_odds, market, hold)
     if under_odds is not None:
-        q = one_way_novig(under_odds, market)
+        q = one_way_novig(under_odds, market, hold)
         return None if q is None else 1.0 - q
     return None
