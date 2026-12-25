@@ -12,6 +12,9 @@ _Avoid_: odds projection, Vegas projection
 Removing the bookmaker's margin from a pair of prices to get fair probabilities.
 _Avoid_: no-vig, juice removal
 
+**One-sided price**:
+A price for a prop that the book offers on one side only, in practice the over (most NBA steals and blocks). There is no pair to de-vig, so an assumed book cut is removed: 8% for NBA player props (ADR 0039), 7% for NFL anytime touchdowns and sacks, 4.5% for the rest.
+
 **Sharp book**:
 A sportsbook whose prices are most accurate (Circa); weighted higher in the consensus.
 

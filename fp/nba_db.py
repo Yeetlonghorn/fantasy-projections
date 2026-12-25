@@ -331,7 +331,8 @@ CREATE TABLE IF NOT EXISTS prop_means (
 -- One row per finished game day whose means are in prop_means (also days with no matched props).
 CREATE TABLE IF NOT EXISTS prop_means_days (
     game_day     TEXT PRIMARY KEY,
-    computed_at  TEXT NOT NULL
+    computed_at  TEXT NOT NULL,
+    hold         REAL                       -- setting one_sided_hold the means were made with; NULL = before ADR 0039
 );
 """
 
@@ -388,6 +389,7 @@ _ADDED_COLUMNS: Dict[str, List[Tuple[str, str]]] = {
     "projection_runs": [("settings", "TEXT"), ("code_version", "INTEGER")],
     "props": [("pulled_at", "TEXT")],
     "team_minutes": [("out_minutes", "REAL")],
+    "prop_means_days": [("hold", "REAL")],     # ADR 0039
     "ownership_runs": [("contest", "TEXT NOT NULL DEFAULT 'double_up'")],   # ADR 0035
     "cash_predictions": [("plan", "TEXT")],
 }
@@ -482,6 +484,7 @@ DEFAULT_RANGES: Dict[str, Any] = {
 }
 POINTS_CURVE_DEC21 = {"k": 80.0, "season_decay": 1.0, "miss_mean": 0.8758, "position": {}, "phi": 2.5421, "tau": 0.0}
 RANGES_DEC21: Dict[str, Any] = dict(DEFAULT_RANGES, stats=dict(DEFAULT_RANGES["stats"], pts=POINTS_CURVE_DEC21))
+ONE_SIDED_HOLD_BEFORE = 0.045     # the cut before ADR 0039; fixed here, so old runs re-run the same
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "rate_params": DEFAULT_RATE_PARAMS,
     "recent_games": 5,
@@ -528,6 +531,10 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
                     "spread": [30.7, -0.06031, 0.04363]},
     # Player ranges (ADR 0029). A run's settings without this key (runs before 2026-12-21) keep the old fixed ranges.
     "ranges": DEFAULT_RANGES,
+    # The book's cut taken off a player prop with a price on one side only (ADR 0039, Owner decision 2026-12-24):
+    # measured against two-sided prices of the same player and line. A run's settings without this key (runs before
+    # that day) keep ONE_SIDED_HOLD_BEFORE.
+    "one_sided_hold": 0.08,
 }
 
 

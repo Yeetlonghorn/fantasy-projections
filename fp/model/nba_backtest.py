@@ -54,6 +54,8 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
     ("points_one_curve", {"label": "Points as Dec 21 to 24, 2026: one curve for both the average and the range (before "
                                    "ADR 0038)",
                           "settings": {"ranges": nba_db.RANGES_DEC21}, "options": {}}),
+    ("one_sided_before", {"label": "One-sided prices as before Dec 24, 2026 (4.5% book cut instead of 8%, ADR 0039)",
+                          "settings": {"one_sided_hold": nba_db.ONE_SIDED_HOLD_BEFORE}, "options": {}}),
     ("props_off", {"label": "Props off: every player prop hidden, team totals still on (how good our own minutes and "
                             "rates are, ADR 0033)", "settings": {}, "options": {"props_off": True}}),
 ])
@@ -322,6 +324,7 @@ def _effective_settings(con, run_settings: Optional[str], override: Dict[str, An
     stored.setdefault("play_chance", None)   # a run before ADR 0032 had no chance to play
     if "ranges" not in stored:       # a run before ADR 0029 re-runs with the old fixed ranges
         stored["ranges"] = None
+    stored.setdefault("one_sided_hold", nba_db.ONE_SIDED_HOLD_BEFORE)   # a run before ADR 0039 had the smaller cut
     base.update(stored)
     base.update(override)
     return base
@@ -354,18 +357,20 @@ def _mismatch(live: List[Dict[str, Any]], rows: List[Dict[str, Any]]) -> int:
     return n
 
 
-def replay(con, game_day: str, plan: Dict[str, Any], left_out, override: Dict[str, Any], options: Dict[str, Any], cons):
+def replay(con, game_day: str, plan: Dict[str, Any], left_out, override: Dict[str, Any], options: Dict[str, Any],
+           cons_of):
     """Every source run of the day projected again on its own inputs, without the games in left_out: yields (its games
-    from the plan, the settings used, nba_project.compute_run's result). options {"props_off": True}: no player props."""
+    from the plan, the settings used, nba_project.compute_run's result). options {"props_off": True}: no player props.
+    cons_of: nba_props.consensus_by_hold of the day, asked for each run's own cut."""
     by_run: Dict[int, List[tuple]] = {}
     for g in plan["games"]:
         if g[0] not in left_out:
             by_run.setdefault(g[2], []).append(g)
     for rid, games in sorted(by_run.items()):
         eff = _effective_settings(con, games[0][3], override)
+        cons = {} if options.get("props_off") else cons_of(nba_props.one_sided_hold(eff))
         yield games, eff, compute_run(con, game_day, games[0][4], settings=eff, options=options,
-                                      snapshot=_snapshot(con, rid), cons={} if options.get("props_off") else cons,
-                                      freeze=False)
+                                      snapshot=_snapshot(con, rid), cons=cons, freeze=False)
 
 
 def projected_rows(res: Optional[Dict[str, Any]], gid: str, names: Dict[str, str]) -> List[Dict[str, Any]]:
@@ -375,7 +380,7 @@ def projected_rows(res: Optional[Dict[str, Any]], gid: str, names: Dict[str, str
             for r in (res["fp_rows"] if res else []) if r[6] == gid]
 
 
-def _score_variant(con, game_day, variant, plan, nonrep, cons_get, now) -> Optional[Dict[str, Any]]:
+def _score_variant(con, game_day, variant, plan, nonrep, cons_of, now) -> Optional[Dict[str, Any]]:
     spec = VARIANTS[variant]
     kept_base = dict(_kept_base(con, game_day, variant))
     kept_base.update(_kept_base(con, game_day, "live"))   # live's kept baseline wins
@@ -385,7 +390,7 @@ def _score_variant(con, game_day, variant, plan, nonrep, cons_get, now) -> Optio
     used_settings = set()
     unmatched_box, unmatched_minutes = 0, 0.0
     scored = 0
-    for games, eff, res in replay(con, game_day, plan, nonrep, spec["settings"], spec["options"], cons_get()):
+    for games, eff, res in replay(con, game_day, plan, nonrep, spec["settings"], spec["options"], cons_of):
         used_settings.add(json.dumps(eff, sort_keys=True))
         for gid, tip, rid, _s, _c in games:
             used_runs.add(rid)
@@ -413,18 +418,13 @@ def _score_variant(con, game_day, variant, plan, nonrep, cons_get, now) -> Optio
 def score_variants(con: sqlite3.Connection, game_day: str, variants: List[str],
                    now: Optional[dt.datetime] = None) -> Dict[str, Optional[Dict[str, Any]]]:
     """Score several variants of one game day (VARIANTS order, so 'live' goes before 'rerun') sharing one
-    consensus. -> {variant: the day's metrics, or None if no game could be scored}."""
+    consensus per one-sided cut. -> {variant: the day's metrics, or None if no game could be scored}."""
     for v in variants:
         if v not in VARIANTS:
             raise ValueError("unknown backtest variant %r" % v)
     now = now or dt.datetime.now(dt.timezone.utc)
     plan = _plan(con, game_day)
-    cache: Dict[str, Any] = {}
-
-    def cons_get():
-        if "c" not in cache:
-            cache["c"] = nba_props.consensus(con, game_day)
-        return cache["c"]
+    cons_of = nba_props.consensus_by_hold(con, game_day)
     nonrep = None
     out: Dict[str, Optional[Dict[str, Any]]] = {}
     for v in VARIANTS:
@@ -435,7 +435,7 @@ def score_variants(con: sqlite3.Connection, game_day: str, variants: List[str],
             continue
         if nonrep is None:
             nonrep = _not_reproducible(con, game_day, plan)
-        out[v] = _score_variant(con, game_day, v, plan, nonrep, cons_get, now)
+        out[v] = _score_variant(con, game_day, v, plan, nonrep, cons_of, now)
     return out
 
 

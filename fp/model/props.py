@@ -155,9 +155,10 @@ def combine_books(books: dict) -> dict:
     return {"mean": mean, "n_books": len(items), "books": dict(items)}
 
 
-def consensus_from_rows(rows, extra_markets=(), markets=None, solve=None) -> dict:
+def consensus_from_rows(rows, extra_markets=(), markets=None, solve=None, hold: float | None = None) -> dict:
     """rows: iterables of dicts with player_id, market, book, fetched_at, line, over_price, under_price.
-    markets / solve replace MARKETS / solve_mean (the NBA module passes its own).
+    markets / solve replace MARKETS / solve_mean (the NBA module passes its own). hold: the cut taken off a price
+    with one side only (None = fp.model.devig's defaults).
     Returns {(player_id, market): {'mean', 'n_books', 'books': {book: mean},
     'quotes': {book: (line, fair P(over))}}}; quotes let a stat's mean be solved again under another range."""
     allowed = MARKETS if markets is None else markets
@@ -177,7 +178,7 @@ def consensus_from_rows(rows, extra_markets=(), markets=None, solve=None) -> dic
         best = None
         for r in rs:  # alt lines in the same snapshot: use the one priced closest to even
             line = 0.5 if market == "anytime_td" and r["line"] is None else r["line"]
-            p = novig_over(r["over_price"], r["under_price"], market)
+            p = novig_over(r["over_price"], r["under_price"], market, hold)
             if p is None or line is None:
                 continue
             if best is None or abs(p - 0.5) < abs(best[1] - 0.5):

@@ -179,6 +179,25 @@ def test_cache_is_limited_per_run_and_reused(nba):
     assert r3["params"]["new_days_cached"] == 0
 
 
+def test_days_saved_with_the_old_cut_are_computed_again_and_never_mixed_in(nba):
+    """ADR 0039: prop_means of a day without a stored cut were made with 4.5%."""
+    from fp import nba_db
+    days = days_list(3)
+    seed(nba, days)
+    nba.execute("UPDATE props SET under_price=NULL")
+    assert iw.cache_means(nba, days, nba_db.ONE_SIDED_HOLD_BEFORE, NOW) == 3
+    nba.execute("UPDATE prop_means_days SET hold=NULL")
+    nba.commit()
+    old = {tuple(r)[:3]: r[3] for r in nba.execute("SELECT * FROM prop_means")}
+    r1 = iw.tune(nba, TODAY, now=NOW, limit=2)
+    assert r1["params"]["new_days_cached"] == 2 and r1["params"]["one_sided_hold"] == 0.08
+    assert r1["results"]["days"] == 2 and r1["results"]["days_waiting"] == 1       # the third still has the old cut
+    r2 = iw.tune(nba, TODAY, now=NOW, limit=2)["results"]
+    assert r2["days"] == 3 and r2["days_waiting"] == 0
+    new = {tuple(r)[:3]: r[3] for r in nba.execute("SELECT * FROM prop_means")}
+    assert set(new) == set(old) and all(new[k] < old[k] for k in new)
+
+
 def test_no_props_gives_an_empty_fit(nba):
     r = iw.tune(nba, TODAY, now=NOW)["results"]
     assert r["days"] == 0 and r["rows"] == 0 and r["folds"] == 0

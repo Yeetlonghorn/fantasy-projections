@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 
 import numpy as np
 import pytest
@@ -276,3 +277,15 @@ def test_only_a_full_nba_refresh_starts_it(monkeypatch):
     assert started == []
     app._refresh(sport="nba")
     assert started == ["nba"]
+
+
+def test_days_before_adr_0039_are_scored_with_the_new_cut_and_later_days_with_their_own(nba, monkeypatch):
+    """The scorecard compares each run's stats with prices cleaned the way that run cleaned them."""
+    from tests.test_api_nba_rerun import _over_only_day
+    _over_only_day(nba)
+    con = nba_db.connect(nba)
+    cuts = lambda: {json.loads(s)["one_sided_hold"] for s in nba_scorecard.measure_day(con, DAY)[1]["settings"]}  # noqa: E731
+    assert cuts() == {0.08}
+    monkeypatch.setattr(nba_scorecard, "BACKFILL_UNTIL", "2026-12-01")
+    assert cuts() == {0.045, 0.08}
+    con.close()

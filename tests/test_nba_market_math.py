@@ -60,6 +60,28 @@ def test_poisson_closed_form(con):
     assert nba_props.consensus(con, DAY)[("p1", "stl")]["mean"] == pytest.approx(-math.log(1 - p))
 
 
+def test_a_one_sided_price_loses_8_percent_whatever_the_stat(con):
+    from fp.model.devig import two_way_novig
+    prop(con, "p1", "stl", "dk", 0.5, 150, None)                 # over only: implied 40%
+    prop(con, "p1", "pts_reb_ast", "dk", 38.5, -110, None)
+    prop(con, "p2", "stl", "dk", 0.5, None, -150)                # under only: implied 60%
+    prop(con, "p3", "stl", "dk", 0.5, 150, -190)
+    c = nba_props.consensus(con, DAY)
+    assert c[("p1", "stl")]["quotes"]["dk"] == (0.5, pytest.approx(0.4 / 1.08))
+    assert c[("p1", "stl")]["mean"] == pytest.approx(-math.log(1 - 0.4 / 1.08))
+    assert c[("p1", "pts_reb_ast")]["quotes"]["dk"] == (38.5, pytest.approx(110 / 210 / 1.08))
+    assert c[("p2", "stl")]["quotes"]["dk"] == (0.5, pytest.approx(1 - 0.6 / 1.08))
+    assert c[("p3", "stl")]["quotes"]["dk"] == (0.5, two_way_novig(150, -190))
+
+
+def test_the_cut_of_an_older_run_changes_one_sided_prices_only(con):
+    prop(con, "p1", "stl", "dk", 0.5, 150, None)
+    prop(con, "p2", "stl", "dk", 0.5, 150, -190)
+    new, old = nba_props.consensus(con, DAY), nba_props.consensus(con, DAY, nba_db.ONE_SIDED_HOLD_BEFORE)
+    assert old[("p1", "stl")]["quotes"]["dk"] == (0.5, pytest.approx(0.4 / 1.045))
+    assert old[("p2", "stl")] == new[("p2", "stl")]
+
+
 def test_circa_weight_3x(con):
     prop(con, "p1", "pts", "circasports", 24.5, -110, -110)
     prop(con, "p1", "pts", "dk", 25.5, -110, -110)
