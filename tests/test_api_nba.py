@@ -396,6 +396,7 @@ def test_rate_params_and_recent_games_are_settings(client, dbs):
                  "points_fit": True, "minutes_warning": 40.0, "starter_minutes": 27.0, "fill_flag_factor": 1.5,
                  "fill_fit": nba_db.DEFAULT_SETTINGS["fill_fit"],
                  "play_chance": nba_db.DEFAULT_SETTINGS["play_chance"],
+                 "early_minutes": nba_db.DEFAULT_SETTINGS["early_minutes"],
                  "ranges": nba_db.DEFAULT_RANGES}
     one = {"half_life": None, "season_decay": 0.0, "shrinkage": 0.0}
     r = client.put("/api/nba/settings", json={"rate_params": {"pts": one}, "recent_games": 2})

@@ -2,6 +2,8 @@
 
 The team fill split the minutes left by the prop players strictly by position group (G/F/C), then by a flat average of the team's last 10 games (at least 5; RotoWire starters at least 27). The Owner (2026-12-20/21) wanted what a teammate's absence did last time to count, less the longer ago it was; players not boxed into one position; every number fitted instead of chosen; and the result made the default if it is proven better.
 
+Since ADR 0040 this fill decides the minutes only for teams with 5 or more prop players, and for players the model there cannot score.
+
 ## Method (`fp/model/nba_fill.py`, setting `fill_fit`)
 A player's baseline is the weighted mean of his minutes in the team's earlier games this season, plus a small prior. A game counts more when:
 - **it is recent**: weight (1 + games ago / 2.11)^-1.85. It falls fast but keeps a tail, which beat a plain half-life (MSE -0.26 +- 0.07): a month-old game still decides when it is the one that looks like today;

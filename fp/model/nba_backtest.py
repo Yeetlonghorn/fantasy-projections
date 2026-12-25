@@ -42,12 +42,15 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
     ("points_fit", {"label": "Points fit: fill minutes fitted so team points equal the team total (ADR 0019)",
                     "settings": {"points_fit": True, "minutes_warning": 40.0}, "options": {}}),
     ("fill_fit", {"label": "Fitted fill: no-prop players' minutes fitted on box scores (ADR 0031)",
-                  "settings": {"fill_fit": nba_db.DEFAULT_SETTINGS["fill_fit"], "play_chance": None}, "options": {}}),
+                  "settings": {"fill_fit": nba_db.DEFAULT_SETTINGS["fill_fit"], "play_chance": None, "early_minutes": None},
+                  "options": {}}),
     ("fill_old", {"label": "Fill before ADR 0031: last 10 games, starters at least 27, strict position groups",
-                  "settings": {"fill_fit": None, "play_chance": None}, "options": {}}),
+                  "settings": {"fill_fit": None, "play_chance": None, "early_minutes": None},
+                  "options": {}}),
     ("play_chance", {"label": "No-prop players: chance to play x minutes if he plays (ADR 0032)",
                      "settings": {"fill_fit": nba_db.DEFAULT_SETTINGS["fill_fit"],
-                                  "play_chance": nba_db.DEFAULT_SETTINGS["play_chance"]}, "options": {}}),
+                                  "play_chance": nba_db.DEFAULT_SETTINGS["play_chance"], "early_minutes": None},
+                     "options": {}}),
     ("ranges_before", {"label": "Floor/Median/Ceiling ranges as before Dec 21, 2026 (the same for every player; a chance to "
                                  "play stays)",
                        "settings": {"ranges": None}, "options": {}}),
@@ -56,6 +59,11 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
                           "settings": {"ranges": nba_db.RANGES_DEC21}, "options": {}}),
     ("props_off", {"label": "Props off: every player prop hidden, team totals still on (how good our own minutes and "
                             "rates are, ADR 0033)", "settings": {}, "options": {"props_off": True}}),
+    ("props_off_early", {"label": "Props off, minutes from the model for before the props are up (ADR 0040)",
+                         "settings": {"early_minutes": nba_db.DEFAULT_SETTINGS["early_minutes"]},
+                         "options": {"props_off": True}}),
+    ("props_off_fill", {"label": "Props off, minutes from the fill as before ADR 0040",
+                        "settings": {"early_minutes": None}, "options": {"props_off": True}}),
 ])
 
 
@@ -320,6 +328,7 @@ def _effective_settings(con, run_settings: Optional[str], override: Dict[str, An
         stored["points_fit"] = False
     stored.setdefault("fill_fit", None)   # a run before ADR 0031 re-runs with the fill it had
     stored.setdefault("play_chance", None)   # a run before ADR 0032 had no chance to play
+    stored.setdefault("early_minutes", None)   # nor one before ADR 0040 its minutes before the props
     if "ranges" not in stored:       # a run before ADR 0029 re-runs with the old fixed ranges
         stored["ranges"] = None
     base.update(stored)
