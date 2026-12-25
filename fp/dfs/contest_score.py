@@ -10,7 +10,9 @@ is played as active: past injuries are not stored.
 
 Every entry of the results file gets three numbers: Cash % against our field (what the site would have said), Cash %
 against the real field (every entry against all the others in the same simulated games, no random opponents), and
-whether it cashed. Contest results live in fp.db for both sports, and so do these rows.
+whether it cashed. A multi entry double-up's ownership is scored on the multi entry numbers saved before lock (before
+ADR 0040 there were none: then on the double-up numbers the site showed), its Cash % always on the single entry field,
+which is what Cash % plays against. Contest results live in fp.db for both sports, and so do these rows.
 """
 from __future__ import annotations
 
@@ -61,11 +63,13 @@ def field_points(lineups: List[List[int]], players: List[dict]) -> float:
 
 
 def measure(sport: str, players: List[dict], simulated: List[dict], entries: List[dict], our_field: List[List[int]], own: Dict[int, float],
-            base: Dict[int, float], actual: Dict[str, float], contest: dict, seed: Tuple[int, int]) -> Dict[str, scorecard.Row]:
-    """One contest's rows. simulated = the players the simulated games are drawn for. Each contest weighs the same in a measure, except the lineups given 60%, which are counted."""
+            base: Dict[int, float], actual: Dict[str, float], contest: dict, seed: Tuple[int, int],
+            cash_field: Optional[List[List[int]]] = None) -> Dict[str, scorecard.Row]:
+    """One contest's rows. simulated = the players the simulated games are drawn for. cash_field = the field Cash % was
+    played against, when it is not the contest type's own (our_field). Each contest weighs the same in a measure, except the lineups given 60%, which are counted."""
     ids = [e["ids"] for e in entries]
     cashed = np.array([e["cashed"] for e in entries], dtype=float)
-    said = lambda s: np.array([x["cash"] for x in cash.simulate(sport, simulated, ids, our_field, contest, seed=s)["lineups"]])  # noqa: E731
+    said = lambda s: np.array([x["cash"] for x in cash.simulate(sport, simulated, ids, cash_field or our_field, contest, seed=s)["lineups"]])  # noqa: E731
     ours, again = said(seed), said(tuple(seed) + (1,))
     scores, _rng = cash.slate_scores(sport, simulated, [ids], seed)
     real = against_each_other(scores[0], int(contest["entries"]), int(contest["paid"]))
@@ -107,20 +111,29 @@ def _rebuilt(con, c: dict, sl: dict, run_id: int) -> dict:
             "base": field.baseline(c["sport"], players, steepness(DOUBLE_UP, c["sport"]))}
 
 
+def _saved_field(con, c: dict, before: dict, players: List[dict], run_id: int) -> List[List[int]]:
+    """The lineups of a saved update; simulated again with the settings it was saved with when the last run before lock
+    ruled one of their players out, as cash.field_for does."""
+    lineups, out = before["lineups"], {p["dk_player_id"] for p in players if p["out"]}
+    if run_id != before["run_id"] and any(d in out for lu in lineups for d in lu):
+        lineups = field.simulate(c["sport"], ownership.load_players(con, c["sport"], c["gid"], run_id),
+                                 before["settings"], ownership.N_LINEUPS, seed=c["gid"])
+    return lineups
+
+
 def _saved(con, c: dict, sl: dict, run_id: int) -> dict:
-    before = ownership.at_lock(con, c["sport"], c["gid"])
-    if before is None:
+    single = ownership.at_lock(con, c["sport"], c["gid"])
+    before = (ownership.at_lock(con, c["sport"], c["gid"], c["kind"]) if c["kind"] != DOUBLE_UP else None) or single
+    if before is None or single is None:
         raise CannotScore("no ownership was saved before lock")
-    if not before["lineups"]:
+    if not before["lineups"] or not single["lineups"]:
         raise CannotScore("the lineups simulated before lock were not kept")
     players = cash.load_players(con, c["sport"], c["gid"], run_id)
     if not any(p["q"] is not None for p in players):
         raise CannotScore("no simulated scores were saved before lock")
-    lineups, out = before["lineups"], {p["dk_player_id"] for p in players if p["out"]}
-    if run_id != before["run_id"] and any(d in out for lu in lineups for d in lu):      # as cash.field_for does
-        lineups = field.simulate(c["sport"], ownership.load_players(con, c["sport"], c["gid"], run_id),
-                                 ownership.settings_for(c["sport"], sl["games"]), ownership.N_LINEUPS, seed=c["gid"])
-    return dict(before, field=lineups, players=players, simulated=players, seed=(c["gid"], run_id))
+    ours = _saved_field(con, c, before, players, run_id)
+    return dict(before, field=ours, players=players, simulated=players, seed=(c["gid"], run_id),
+                cash_field=ours if before is single else _saved_field(con, c, single, players, run_id))
 
 
 def score(fcon, con, c: dict) -> Tuple[Dict[str, scorecard.Row], Dict[str, Any]]:
@@ -143,7 +156,7 @@ def score(fcon, con, c: dict) -> Tuple[Dict[str, scorecard.Row], Dict[str, Any]]
     if len(entries) < max(2, MIN_READ * c["entries"]):
         raise CannotScore("only %d of its %d lineups match the slate's players" % (len(entries), c["entries"]))
     rows = measure(c["sport"], had["players"], had["simulated"], entries, had["field"], had["own"], had["base"], c["actual"], contest,
-                   had["seed"])
+                   had["seed"], had.get("cash_field"))
     unknown = [[p["name"], round(c["actual"].get(search_name(p["name"]), 0.0))] for p in had["players"]
                if p["proj"] is None and c["actual"].get(search_name(p["name"]), 0.0) >= POPULAR]
     games = sorted({p["game_id"] for p in had["players"] if p["game_id"]})

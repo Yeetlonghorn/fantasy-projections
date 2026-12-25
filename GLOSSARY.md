@@ -160,14 +160,14 @@ An optimizer setting (NBA): no player of that team appears in any generated line
 DraftKings' main NBA lineup format: 8 slots PG, SG, SF, PF, C, G (PG/SG), F (SF/PF), UTIL (any), $50,000 cap, players from at least two games. A player may fill any slot in his DK roster positions.
 
 **Ownership**:
-The share of one contest's whole field that drafts a player. It depends on the contest type: a double-up field crowds onto the same players more than a GPP field. *Projected* comes from the field simulation, one set per contest type, and means double-up ownership unless labeled otherwise; *actual* is DraftKings' "% Drafted" after lock. A player's projected ownership stops changing when his game starts; players still to play keep updating with late news.
+The share of one contest's whole field that drafts a player. It depends on the contest type: a double-up field crowds onto the same players more than a GPP field. *Projected* comes from the field simulation, one set per contest type, and means single entry double-up ownership unless labeled otherwise; *actual* is DraftKings' "% Drafted" after lock. A player's projected ownership stops changing when his game starts; players still to play keep updating with late news.
 _Avoid_: exposure (that's our own lineups)
 
 **Contest type** (ownership):
-Which field ownership is projected for: double-up; GPP single entry / 3-max; GPP up to 20 entries each; GPP up to 150 entries each (ADR 0035). GPP numbers are a guess until fitted on uploaded results.
+Which field ownership is projected for: double-up single entry; double-up multi entry (ADR 0040); GPP single entry / 3-max; GPP up to 20 entries each; GPP up to 150 entries each (ADR 0035). GPP numbers are a guess until fitted on uploaded results.
 
 **Single entry / multi entry** (contest):
-Whether one user may enter a contest once or several times. Read from DraftKings' contest name, else from the full results: somebody entering twice means multi entry; nobody doing so is only a guess at single entry. Both kinds of double-up share one projected ownership for now.
+Whether one user may enter a contest once or several times. Read from DraftKings' contest name, else from the full results: somebody entering twice means multi entry; nobody doing so is only a guess at single entry. Double-ups of each kind have their own projected ownership (ADR 0040).
 
 **Small / big slate**:
 Small = 5 games or fewer. Each has its own field settings (ADR 0030).

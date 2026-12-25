@@ -1,6 +1,6 @@
 // Projected ownership per contest type for both optimizer pages (ADR 0030, 0035). Loaded before optimizer.js; uses its esc helper.
 // ownershipBox({el, sport, dg: () => draft group on screen, redraw}) -> {load(), val(p), text(p), total(lu, other), line(lu, other)}
-// other = the lineup's total from Cash %'s field (a double-up), used only for double-ups while this slate has no saved numbers
+// other = the lineup's total from Cash %'s field (a single entry double-up), used only for that type while this slate has no saved numbers
 function ownershipBox(o){
   const POLL_MS=3000;
   const KEY="fp.ownContest."+o.sport,DU="double_up";
@@ -26,7 +26,9 @@ function ownershipBox(o){
       if(V.created_at&&V.can_update&&!V.running)t+=" · newer projections since";
       if(V.problem&&!V.running)err=V.problem}
     const menu=types.length?`<label class="mut" title="Own % = the share of this kind of contest's field projected to draft him.">Ownership for <select data-owntype>${types.map(x=>`<option value="${esc(x.id)}"${x.id===type?" selected":""}>${esc(x.label)}</option>`).join("")}</select></label> `:"";
-    const guess=V&&V.guess?` <span class="tagw" title="We have no results from this kind of contest yet. The guess: the double-up field, but entrants disagree more, so ownership is spread over more players. It does not know about stacks. Upload full GPP results on the Contests page so it can be measured.">Guess, not measured yet</span>`:"";
+    const why=type==="double_up_multi"?"We have no results from this sport's multi entry double-ups yet, so these are the single entry settings. Upload full results on the Contests page so it can be measured."
+      :"We have no results from this kind of contest yet. The guess: the double-up field, but entrants disagree more, so ownership is spread over more players. It does not know about stacks. Upload full GPP results on the Contests page so it can be measured.";
+    const guess=V&&V.guess?` <span class="tagw" title="${esc(why)}">Guess, not measured yet</span>`:"";
     o.el.innerHTML=V||err||(dg&&menu)?`${menu}<span class="mut">${esc(t)}</span>${guess} ${btn}${err?` <span class="err">${esc(err)}</span>`:""}`:"";
     const s=o.el.querySelector("[data-owntype]");if(s)s.onchange=()=>{type=s.value;try{localStorage.setItem(KEY,type)}catch(e){}load();o.redraw()};
     const b=o.el.querySelector("[data-own]");if(b)b.onclick=()=>ask(true);
