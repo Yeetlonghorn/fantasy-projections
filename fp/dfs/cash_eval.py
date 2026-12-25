@@ -137,7 +137,7 @@ def score_contest(fcon, con, c: dict, proj: Dict[str, dict], label: str) -> dict
                "prize": e["prize_pool"] / e["places_paid"]}
     players = slate_players(con, c["sport"], c["gid"], proj)
     sl = ownership.slate(con, c["sport"], c["gid"])
-    fld = field.simulate(c["sport"], players, ownership.settings_for(c["sport"], sl["games"]), ownership.N_LINEUPS,
+    fld = field.simulate(c["sport"], players, ownership.settings_for(c["sport"], sl["games"], c["kind"]), ownership.N_LINEUPS,
                          seed=c["gid"])
     ent = entries_of(fcon, c, players)
     res = cash.simulate(c["sport"], [p for p in players if p["proj"] is not None],

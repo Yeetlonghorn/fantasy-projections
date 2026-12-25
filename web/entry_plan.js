@@ -2,7 +2,8 @@
 // uses the optimizer page's esc() at call time. The server works it out on the nights behind the Cash % on screen, so
 // changing a setting here never simulates again.
 // entryPlan({el, sport, cash: () => the /api/cash answer, null while it is worked out, rerun: () => work out Cash % again, redraw})
-//   -> {run(), count(i): entries of lineup i or null, clear()}
+//   -> {run(), count(i): entries of lineup i or null, clear(), multi(): is the contest multi entry, setMulti(v): remember it;
+//       the choice is made in the Cash % panel, because it also picks the field, and Cash % must be worked out again after it}
 function entryPlan(o){
   const KEY="fp.entryPlan."+o.sport,NBA=o.sport==="nba";
   let P={multi:false,how:"bankroll",max:10,bankroll:"",stake:"balanced",give:50};
@@ -20,15 +21,15 @@ function entryPlan(o){
   const set=o.el.querySelector(".epset"),out=o.el.querySelector(".epout");
   function controls(){
     const opt=(v,l,cur)=>`<option value="${v}"${v===cur?" selected":""}>${l}</option>`;
-    set.innerHTML=`<label>Entries allowed<select data-e="multi">${opt("0","Single entry",P.multi?"1":"0")}${opt("1","Multi entry",P.multi?"1":"0")}</select></label>`+
-      (!P.multi?"":`<label title="The most entries you will play, over all contests with this fee and payout">Most entries<input type="number" data-e="max" value="${esc(P.max)}" min="1" max="500" step="1"></label>`+
+    set.hidden=!P.multi;
+    set.innerHTML=(!P.multi?"":`<label title="The most entries you will play, over all contests with this fee and payout">Most entries<input type="number" data-e="max" value="${esc(P.max)}" min="1" max="500" step="1"></label>`+
       `<label>Decide by<select data-e="how">${opt("bankroll","My bankroll",P.how)}${opt("choice","My own choice",P.how)}</select></label>`+
       (P.how==="bankroll"?`<label title="The money you set aside for DraftKings">Bankroll ($)<input type="number" data-e="bankroll" value="${esc(P.bankroll)}" min="0" step="any" placeholder="Enter yours"></label>`+
         `<label title="How much of the growth rule's stake to use. Balanced leaves room for Cash % being too high.">Stake<select data-e="stake">${opt("cautious","Cautious (quarter)",P.stake)}${opt("balanced","Balanced (half)",P.stake)}${opt("aggressive","Aggressive (full)",P.stake)}</select></label>`
         :`<label class="epslide">Profit against swings<span class="eprange"><span>Most profit</span><input type="range" data-e="give" min="0" max="100" step="5" value="${esc(P.give)}" aria-label="From most profit to smallest swings"><span>Smallest swings</span></span></label>`));
     set.querySelectorAll("[data-e]").forEach(e=>{const k=e.dataset.e;
-      const take=()=>{P[k]=k==="multi"?e.value==="1":k==="max"||k==="give"?+e.value:k==="bankroll"?(e.value===""?"":+e.value):e.value;save();
-        if(k==="multi"||k==="how")controls()};
+      const take=()=>{P[k]=k==="max"||k==="give"?+e.value:k==="bankroll"?(e.value===""?"":+e.value):e.value;save();
+        if(k==="how")controls()};
       e.onchange=()=>{take();run()};
       if(k==="give")e.oninput=()=>{take();clearTimeout(timer);timer=setTimeout(run,150)}});
   }
@@ -93,5 +94,5 @@ function entryPlan(o){
   function count(i){return R&&!err?R.counts[i]??null:null}
   function clear(){clearTimeout(timer);seq++;R=null;err="";busy=false;draw()}
   controls();draw();
-  return {run,count,clear};
+  return {run,count,clear,multi:()=>P.multi,setMulti:v=>{P.multi=v;save();controls()}};
 }

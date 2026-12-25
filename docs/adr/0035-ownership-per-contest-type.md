@@ -1,5 +1,7 @@
 # Projected ownership per contest type, GPPs on a labeled guess
 
+> Amended by ADR 0040: double-ups are two types, single and multi entry.
+
 > Amends ADR 0030, which made GPP ownership wait for uploaded GPP results.
 
 The Owner is starting GPPs and multi-entry and asked (2026-12-23) for ownership per contest type now, on a guess, to be adjusted once GPP results are uploaded. No GPP result has been uploaded yet: all 10 are double-ups.

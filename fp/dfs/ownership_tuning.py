@@ -19,23 +19,25 @@ import multiprocessing as mp
 import re
 from collections import defaultdict
 from datetime import datetime, timedelta
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from fp import contests as uploads
 from fp import db, nba_db
 from fp.dfs import field, ownership
-from fp.dfs.settings import CONTESTS, DOUBLE_UP, is_guess, steepness
+from fp.dfs.settings import CONTESTS, DOUBLE_UP, DOUBLE_UP_MULTI, DOUBLE_UPS, is_guess, steepness
 from fp.names import search_name
 
 GRID = [dict(noise=n, fill_trust=t) for n, t in
-        itertools.product((0.1, 0.2, 0.35, 0.55, 0.8, 1.1, 1.5), (1.0, 0.85, 0.7, 0.55, 0.4))]
+        itertools.product((0.1, 0.15, 0.2, 0.35, 0.55, 0.8, 1.1, 1.5), (1.0, 0.85, 0.7, 0.55, 0.4))]
 UNTUNED = GRID.index({"noise": 0.2, "fill_trust": 1.0})   # our projections taken at face value, shown for scale
 SWAPS = (0.25, 0.0, 0.5, 1.0)   # a tie keeps the first: no evidence either way
 STEEP = (0.1, 0.2, 0.3, 0.45, 0.6, 0.8, 1.1, 1.5, 2.0, 3.0, 4.5)
 # Small / big settings start from the sport's shared fit: it counts as this many slates of the group's own.
 PRIOR_SLATES = 5
+# Types with too few slates to fit every setting: only noise is, the rest is taken from single entry double-ups (ADR 0040).
+NOISE_ONLY = (DOUBLE_UP_MULTI,)
 
 
 # --------------------------------------------------------------------------- actuals
@@ -71,10 +73,12 @@ _OTHER = re.compile(r"50\W?50|\bvs\b|\b(triple|quadruple|quintuple|10x|5x|3x) ?u
 
 def contest_type(name: Optional[str], most_entries: Optional[int] = None) -> Optional[str]:
     """The contest type (fp.dfs.settings.CONTESTS) from DraftKings' contest name; None = none of ours. A GPP's entry limit
-    is its "[Single Entry]" / "[20 Entry Max]" tag; without one, the most entries anybody had (most_entries)."""
+    is its "[Single Entry]" / "[20 Entry Max]" tag; without one, the most entries anybody had (most_entries). A double-up
+    is multi entry when its tag allows it or somebody entered twice, else single entry."""
     name = name or ""
     if "double up" in name.lower():
-        return DOUBLE_UP
+        limit = uploads.entry_limit(name, most_entries)
+        return DOUBLE_UP_MULTI if limit and limit["multi"] else DOUBLE_UP
     if not name or _OTHER.search(name):
         return None
     limit = uploads.named_limit(name) or most_entries
@@ -83,31 +87,33 @@ def contest_type(name: Optional[str], most_entries: Optional[int] = None) -> Opt
     return "gpp_single" if limit <= 3 else "gpp_20" if limit <= 20 else "gpp_150"
 
 
-def contest(fcon, ncon, key: str, kind: str = DOUBLE_UP) -> Tuple[Optional[dict], Optional[str]]:
-    """(an uploaded Classic contest of one type with its saved slate, None) or (None, the plain reason it is left out)."""
+def contest(fcon, ncon, key: str, kinds: Sequence[str] = DOUBLE_UPS) -> Tuple[Optional[dict], Optional[str]]:
+    """(an uploaded Classic contest of one of these types with its saved slate, None) or (None, the plain reason it is
+    left out). 'kind' in it = its type."""
     r = fcon.execute("SELECT r.sport, r.n_entries, MIN(e.contest_name) AS name, MIN(e.contest_date) AS date,"
                      " MIN(e.game_type) AS type FROM dk_contest_results r LEFT JOIN dk_entries e"
                      " ON e.contest_key=r.contest_key WHERE r.contest_key=? GROUP BY r.contest_key", (key,)).fetchone()
     if r["name"] is None:
         return None, "not in the uploaded entry history"
     most = uploads.most_entries(fcon, key).get(key)
-    if r["sport"] not in ownership.START or (r["type"] or "Classic") != "Classic" or contest_type(r["name"], most) != kind:
-        return None, "not a Classic " + ("double-up" if kind == DOUBLE_UP else CONTESTS[kind])
+    kind = contest_type(r["name"], most)
+    if r["sport"] not in ownership.START or (r["type"] or "Classic") != "Classic" or kind not in kinds:
+        return None, "not a Classic " + ("double-up" if len(kinds) > 1 else CONTESTS[kinds[0]])
     actual = actual_ownership(fcon, key)
     gid = match_slate(ncon if r["sport"] == "nba" else fcon, r["sport"], r["date"], actual)
     if gid is None:
         return None, NO_SLATE
-    return {"contest_key": key, "sport": r["sport"], "entries": r["n_entries"], "name": r["name"], "date": r["date"],
+    return {"contest_key": key, "kind": kind, "sport": r["sport"], "entries": r["n_entries"], "name": r["name"], "date": r["date"],
             "gid": gid, "actual": actual, "entry_limit": uploads.entry_limit(r["name"], most)}, None
 
 
-def contests(fcon, ncon, kind: str = DOUBLE_UP) -> Tuple[List[dict], List[str]]:
-    """(contests of one type with full results and a saved slate, plain reasons for the ones left out)."""
+def contests(fcon, ncon, kinds: Sequence[str] = DOUBLE_UPS) -> Tuple[List[dict], List[str]]:
+    """(contests of these types with full results and a saved slate, plain reasons for the ones left out)."""
     out, skipped = [], []
     for r in fcon.execute("SELECT r.contest_key, MIN(e.contest_name) AS name, MIN(e.contest_date) AS date"
                           " FROM dk_contest_results r LEFT JOIN dk_entries e ON e.contest_key=r.contest_key"
                           " GROUP BY r.contest_key ORDER BY date").fetchall():
-        c, why = contest(fcon, ncon, r["contest_key"], kind)
+        c, why = contest(fcon, ncon, r["contest_key"], kinds)
         if c is None:
             skipped.append(f"{r['name'] or r['contest_key']} {r['date'] or ''}: {why}")
         else:
@@ -267,7 +273,7 @@ def _full_job(job):
 
 
 def load(fcon, ncon, contest: str = DOUBLE_UP) -> Tuple[List[dict], List[str]]:
-    cs, skipped = contests(fcon, ncon, contest)
+    cs, skipped = contests(fcon, ncon, (contest,))
     data = []
     for c in cs:
         h = replay_steps(ncon if c["sport"] == "nba" else fcon, c)
@@ -295,6 +301,8 @@ def in_use(contest: str, d: dict) -> Tuple[int, int]:
 def tune(data: List[dict], n: int, workers: int, contest: str = DOUBLE_UP) -> dict:
     """{'fitted', 'steepness': settings from every slate; 'slates': each slate's held-out scores; 'lock_losses'}."""
     grp = lambda i: data[i]["group"]
+    noise_only = contest in NOISE_ONLY
+    shared = lambda i: ownership.settings_for(data[i]["sport"], data[i]["slate"]["games"])
     games = [{p["game_id"] for p in d["steps"][0][2]} for d in data]
     shares = lambda a, b: bool(games[a] & games[b])
     of: Dict[str, List[int]] = defaultdict(list)
@@ -311,7 +319,8 @@ def tune(data: List[dict], n: int, workers: int, contest: str = DOUBLE_UP) -> di
         steep: Dict[int, float] = {}
         jobs = set()
         for s, ids in of.items():
-            loss = {i: lock[i] for i in ids}
+            trust = {shared(i)["fill_trust"] for i in ids}
+            loss = {i: {g: v for g, v in lock[i].items() if not noise_only or GRID[g]["fill_trust"] in trust} for i in ids}
             chosen[s] = {i: in_use(contest, data[i])[0] for i in ids}
             chosen[s].update(leave_one_out(loss, grp, shares))
             base = {i: {k: average_miss(field.baseline(s, data[i]["steps"][0][2], x), data[i]["target"])
@@ -325,10 +334,11 @@ def tune(data: List[dict], n: int, workers: int, contest: str = DOUBLE_UP) -> di
     misses = {(i, g): {k: average_miss(r["final"], data[i]["target"]) for k, r in enumerate(got)}
               for (i, g), got in full.items()}
     for s, ids in of.items():
-        swap = held_out_swaps(chosen[s], misses, grp, shares, lambda i: in_use(contest, data[i])[1])
+        swap = {i: SWAPS.index(shared(i)["swap_share"]) for i in ids} if noise_only else \
+            held_out_swaps(chosen[s], misses, grp, shares, lambda i: in_use(contest, data[i])[1])
         out["fitted"][s] = {
-            g: dict(GRID[final[s][g]], swap_share=SWAPS[pick({i: misses[(i, final[s][g])] for i in ids},
-                                                             [i for i in ids if grp(i) == g], ids)])
+            g: dict(GRID[final[s][g]], swap_share=shared(ids[0])["swap_share"] if noise_only else
+                    SWAPS[pick({i: misses[(i, final[s][g])] for i in ids}, [i for i in ids if grp(i) == g], ids)])
             for g in ("small", "big")}
         for i in ids:
             d, r, t = data[i], full[(i, chosen[s][i])][swap[i]], data[i]["target"]
@@ -391,7 +401,7 @@ def main() -> None:
     results = {}
     for c, (data, skipped) in found.items():
         print(f"\n=== {CONTESTS[c]} ({c})")
-        for s in [x for x in skipped if a.contest or c == DOUBLE_UP or "not a Classic" not in x]:
+        for s in [x for x in skipped if a.contest or "not a Classic" not in x]:
             print("[skip]", s)
         if not data:
             print("no uploaded results to fit on; upload full contest results on the Contests page")

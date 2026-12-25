@@ -2,6 +2,8 @@
 
 The Owner asked whether several lineups reduce variance in double-ups and 50/50s, and when that is worth the lower expected profit (2026-12-23). Cash % (ADR 0029) judges each lineup alone, so it cannot say. The entry plan counts, on the same simulated nights, how often the built lineups win and miss together.
 
+> Amended by ADR 0040: single or multi entry is chosen in the Cash % panel and also picks the simulated field.
+
 ## Decisions
 - **Single entry**: the lineup with the highest expected profit, or skip the contest when none beats break-even.
 - **My bankroll**: the counts with the highest expected profit - variance / (2 x stake x bankroll), the Kelly growth rule. Fewer entries than allowed, or none, is a valid answer: a small bankroll calls for fewer entries before it calls for more lineups. It never costs more than the bankroll.

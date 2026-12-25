@@ -1,6 +1,6 @@
 // Projected ownership per contest type for both optimizer pages (ADR 0030, 0035). Loaded before optimizer.js; uses its esc helper.
 // ownershipBox({el, sport, dg: () => draft group on screen, redraw}) -> {load(), val(p), text(p), total(lu, other), line(lu, other)}
-// other = the lineup's total from Cash %'s field (a double-up), used only for double-ups while this slate has no saved numbers
+// other = {own, contest}: the lineup's total from Cash %'s field, used only for that contest type while this slate has no saved numbers
 function ownershipBox(o){
   const POLL_MS=3000;
   const KEY="fp.ownContest."+o.sport,DU="double_up";
@@ -11,7 +11,7 @@ function ownershipBox(o){
   const val=p=>has(p)?V.own[p.dk_player_id]:-1;                                   // for sorting: no number last
   const text=p=>has(p)?V.own[p.dk_player_id].toFixed(1):"–";
   const none=()=>!V||!V.created_at;
-  const total=(lu,other)=>none()?(other==null||type!==DU?null:other):lu.players.reduce((a,p)=>a+(has(p)?V.own[p.dk_player_id]:0),0);
+  const total=(lu,other)=>none()?(other&&other.contest===type?other.own:null):lu.players.reduce((a,p)=>a+(has(p)?V.own[p.dk_player_id]:0),0);
   function line(lu,other){const t=total(lu,other);if(t==null)return "";
     const no=none()?[]:lu.players.filter(p=>!has(p)).map(p=>p.name);
     return `<div class="cashl"><b>Total ownership ${Math.round(t)}%</b>${type!==DU?` <span class="mut">${esc(label())}${V&&V.guess?", guess":""}</span>`:""}${no.length?` <span class="mut">without ${esc(no.join(", "))} (no number)</span>`:""}</div>`}
@@ -26,7 +26,9 @@ function ownershipBox(o){
       if(V.created_at&&V.can_update&&!V.running)t+=" · newer projections since";
       if(V.problem&&!V.running)err=V.problem}
     const menu=types.length?`<label class="mut" title="Own % = the share of this kind of contest's field projected to draft him.">Ownership for <select data-owntype>${types.map(x=>`<option value="${esc(x.id)}"${x.id===type?" selected":""}>${esc(x.label)}</option>`).join("")}</select></label> `:"";
-    const guess=V&&V.guess?` <span class="tagw" title="We have no results from this kind of contest yet. The guess: the double-up field, but entrants disagree more, so ownership is spread over more players. It does not know about stacks. Upload full GPP results on the Contests page so it can be measured.">Guess, not measured yet</span>`:"";
+    const why=type==="double_up_multi"?"We have no results from this sport's multi entry double-ups yet, so these are the single entry settings. Upload full results on the Contests page so it can be measured."
+      :"We have no results from this kind of contest yet. The guess: the double-up field, but entrants disagree more, so ownership is spread over more players. It does not know about stacks. Upload full GPP results on the Contests page so it can be measured.";
+    const guess=V&&V.guess?` <span class="tagw" title="${esc(why)}">Guess, not measured yet</span>`:"";
     o.el.innerHTML=V||err||(dg&&menu)?`${menu}<span class="mut">${esc(t)}</span>${guess} ${btn}${err?` <span class="err">${esc(err)}</span>`:""}`:"";
     const s=o.el.querySelector("[data-owntype]");if(s)s.onchange=()=>{type=s.value;try{localStorage.setItem(KEY,type)}catch(e){}load();o.redraw()};
     const b=o.el.querySelector("[data-own]");if(b)b.onclick=()=>ask(true);

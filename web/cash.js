@@ -1,5 +1,6 @@
 // Cash % panel for both optimizer pages (ADR 0029): the contest, then each built lineup's chance of cashing against
 // the simulated field. The entry plan (entry_plan.js) sits under it. Loaded before optimizer.js; uses its $ / esc helpers at call time.
+// "Entries allowed" picks the field it plays against (ADR 0040) and is the entry plan's setting too.
 // cashBox({el, sport, state: () => ({dg, run, lus}), owned: i => total ownership or null, redraw})
 //   -> {run(), line(i), own(i), order(n), clear()}
 function cashBox(o){
@@ -16,7 +17,7 @@ function cashBox(o){
   const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(C))}catch(e){}};
   function preset(){const p=PRESET[C.type];if(!p)return;C.paid=Math.max(1,Math.min(C.entries-1,Math.round(p.share*C.entries)));C.prize=+(p.x*C.fee).toFixed(2)}
   function draw(){
-    const opts=Object.entries(PRESET).map(([k,p])=>`<option value="${k}"${C.type===k?" selected":""}>${p.label}</option>`).join("")+`<option value="custom"${C.type==="custom"?" selected":""}>Custom</option>`;
+    const opts=Object.entries(PRESET).map(([k,p])=>`<option value="${k}"${C.type===k?" selected":""}>${p.label}</option>`).join("")+`<option value="custom"${C.type==="custom"?" selected":""}>Custom</option>`,M=PLAN.multi();
     const num=(k,l,step,t)=>`<label title="${t}">${l}<input type="number" data-c="${k}" value="${C[k]}" min="0" step="${step}"></label>`;
     let out="";
     if(busy)out=`<div class="mut">Working out Cash %…</div>`;
@@ -24,14 +25,16 @@ function cashBox(o){
     else if(R){const n=R.lineups.length;
       out=`<div class="cashsum"><b>Cash % average ${pct(R.average)}</b> <span class="mut">(break-even ${pct(R.break_even)})</span> · `+
         `cashing of your ${n}: bad night <b>${R.nights.bad}</b>, typical <b>${R.nights.typical}</b>, good <b>${R.nights.good}</b></div>`+
-        `<div class="mut">Against ${R.field.lineups} simulated field lineups${R.field.source==="saved"?" (the saved ownership simulation)":""}, in the same simulated games. Every player is assumed active; OUT scores 0.`+
+        `<div class="mut">Against ${R.field.lineups} simulated ${R.field.contest==="double_up_multi"?"multi":"single"} entry field lineups${R.field.source==="saved"?" (the saved ownership simulation)":""}, in the same simulated games. Every player is assumed active; OUT scores 0.`+
         `${R.missing&&R.missing.length?` No simulated numbers for: ${esc(R.missing.join(", "))} (they score 0).`:""}</div>`}
     el.innerHTML=`<h2>Cash %</h2><div class="settings cashset"><label>Contest<select data-c="type">${opts}</select></label>`+
+      `<label title="Whether each user may enter this contest once or several times. Multi entry fields crowd onto the popular players a little more.">Entries allowed<select data-c="multi"><option value="0"${M?"":" selected"}>Single entry</option><option value="1"${M?" selected":""}>Multi entry</option></select></label>`+
       num("entries","Entries",1,"How many entries the contest takes")+num("paid","Places paid",1,"How many entries get paid")+
       num("fee","Entry fee ($)",0.01,"Entry fee")+num("prize","Prize per paid place ($)",0.01,"What each paid place wins")+
       `<label>Order cards<select data-c="sort"><option value="built"${sort==="built"?" selected":""}>As built</option><option value="cash"${sort==="cash"?" selected":""}>Cash %</option><option value="own_hi"${sort==="own_hi"?" selected":""}>Total ownership, highest first</option><option value="own_lo"${sort==="own_lo"?" selected":""}>Total ownership, lowest first</option></select></label></div>`+out;
     el.querySelectorAll("[data-c]").forEach(e=>e.onchange=()=>{const k=e.dataset.c;
       if(k==="sort"){sort=e.value;o.redraw();return}
+      if(k==="multi"){PLAN.setMulti(e.value==="1");draw();run();return}
       if(k==="type"){C.type=e.value;preset()}
       else{C[k]=+e.value;if(k==="paid"||k==="prize")C.type="custom";else preset()}
       save();draw();run()});
@@ -40,7 +43,7 @@ function cashBox(o){
     const st=o.state();if(!st.lus||!st.lus.length||!st.dg||!st.run){R=null;err="";PLAN.clear();draw();return}
     const my=++seq;busy=true;err="";PLAN.clear();draw();o.redraw();   // the old plan leaves the cards at once
     try{const r=await fetch("/api/cash",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sport:o.sport,draft_group_id:st.dg,run_id:st.run,
-        lineups:st.lus.map(lu=>lu.players.map(p=>p.dk_player_id)),entries:C.entries,paid:C.paid,fee:C.fee,prize:C.prize})});
+        lineups:st.lus.map(lu=>lu.players.map(p=>p.dk_player_id)),entries:C.entries,paid:C.paid,fee:C.fee,prize:C.prize,multi:PLAN.multi()})});
       if(my!==seq)return;
       if(!r.ok){let d=r.status;try{const j=await r.json();d=Array.isArray(j.detail)?j.detail.map(x=>x.msg).join("; "):j.detail||d}catch(e){}R=null;err="Cash %: "+d}
       else R=await r.json();
@@ -57,7 +60,7 @@ function cashBox(o){
     if(sort==="own_hi"||sort==="own_lo"){const w=ix.map(o.owned),d=sort==="own_hi"?-1:1;
       ix.sort((a,b)=>(w[a]==null)-(w[b]==null)||(w[a]==null?0:d*(w[a]-w[b]))||a-b)}
     return ix}
-  const own=i=>R&&R.lineups[i]?R.lineups[i].ownership:null;   // total ownership in the field it was played against
+  const own=i=>R&&R.lineups[i]?{own:R.lineups[i].ownership,contest:R.field.contest}:null;   // total ownership in the field it was played against
   function clear(){seq++;R=null;err="";busy=false;PLAN.clear();draw()}
   draw();
   return {run,line,own,order,clear};
