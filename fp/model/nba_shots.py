@@ -1,8 +1,8 @@
 """NBA points built from made shots (ADR 0038): points = 3 x threes + 2 x twos + free throws, each a count of its own.
 
-One bell-like count for points (negative binomial, ADR 0029) has the right width but too long a high side, and an
-average solved from a 50/50 price then lands too high. Made shots give the real shape: threes and twos are close to
-Poisson, free throws come in bunches.
+One bell-like count for points (negative binomial, ADR 0029) has the right width but too long a high side. Made shots
+come closer to the real shape: threes and twos are close to Poisson, free throws come in bunches. Only the simulation
+uses it (draw_points); his average comes from fp.model.nba_props.solve_mean. Curves is for the fit.
 
 Fitted part (nba_db.DEFAULT_RANGES["stats"]["pts"]["shots"], fp.model.nba_ranges_fit):
   spread        variance / average of made threes, twos and free throws, given his minutes

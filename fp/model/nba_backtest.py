@@ -51,8 +51,8 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
     ("ranges_before", {"label": "Floor/Median/Ceiling ranges as before Dec 21, 2026 (the same for every player; a chance to "
                                  "play stays)",
                        "settings": {"ranges": None}, "options": {}}),
-    ("points_one_curve", {"label": "Points ranges as Dec 21 to 24, 2026: one curve for points, not threes, twos and free "
-                                   "throws (ADR 0038)",
+    ("points_one_curve", {"label": "Points as Dec 21 to 24, 2026: one curve for both the average and the range (before "
+                                   "ADR 0038)",
                           "settings": {"ranges": nba_db.RANGES_DEC21}, "options": {}}),
     ("props_off", {"label": "Props off: every player prop hidden, team totals still on (how good our own minutes and "
                             "rates are, ADR 0033)", "settings": {}, "options": {"props_off": True}}),

@@ -465,8 +465,9 @@ DEFAULT_RATE_PARAMS: Dict[str, Dict[str, Any]] = {
 # Player ranges (ADR 0029): how far minutes and stats spread, per player (fp.model.nba_ranges). Fitted on 2024-25 to
 #   2026-27 box scores by fp.model.nba_ranges_fit; a stat missing here (tov) did not beat its old range on the seasons
 #   left out and keeps it. k = how many games everyone's range counts against the player's own past (None = his own past
-#   adds nothing); season_decay = what each older season of it counts. Points are built from threes, twos and free
-#   throws since 2026-12-24 (ADR 0038, fp.model.nba_shots); POINTS_CURVE_DEC21 is the one curve they had before.
+#   adds nothing); season_decay = what each older season of it counts. Since 2026-12-24 points' simulated games
+#   are threes, twos and free throws ("shots", fp.model.nba_shots) around the average of the first solve
+#   (fp.model.nba_props.solve_mean); POINTS_CURVE_DEC21 is the one curve that did both before (ADR 0038).
 DEFAULT_RANGES: Dict[str, Any] = {
     "minutes": {"k": 20.0, "season_decay": 0.5, "miss_mean": 0.9151, "position": {"C": 0.916, "PF": 0.993, "PG": 0.96,
         "SF": 1.052, "SG": 1.062}, "fill": [58.0429, -0.49576, -0.01128], "props": [49.57797, -0.25551, -0.01354]},

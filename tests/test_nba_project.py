@@ -168,9 +168,9 @@ def test_implied_minutes_use_the_settings_weights_and_old_runs_the_old_ones(con,
     assert got_old == pytest.approx(want_old, abs=0.06)
 
 
-def test_ranges_solve_the_means_again_and_a_run_without_them_is_unchanged(con):
-    """ADR 0029 and 0038: the setting solves an even-money points line again and widens the Floor-Ceiling band, but points
-    built from shots do not lift the mean the way the one curve of Dec 21 did; a run whose settings lack it is exactly the old projection."""
+def test_ranges_widen_the_spread_and_keep_the_points_average_and_a_run_without_them_is_unchanged(con):
+    """ADR 0029 and 0038: the setting spreads the simulated games wider and leaves the points average at the first solve,
+    where the one curve of Dec 21 lifted it; a run whose settings lack it is exactly the old projection."""
     prop(con, "E", "pts", line=20.5)
     first = nba_props.consensus(con, DAY)[("E", "pts")]["mean"]
     old = dict(nba_db.DEFAULT_SETTINGS)
@@ -179,7 +179,7 @@ def test_ranges_solve_the_means_again_and_a_run_without_them_is_unchanged(con):
     runs = {k: nba_project.compute_run(con, DAY, now, settings=s) for k, s in
             (("old", old), ("new", nba_db.DEFAULT_SETTINGS), ("dec21", dict(old, ranges=nba_db.RANGES_DEC21)))}
     mean = {k: next(r[2] for r in v["stat_rows"] if r[0] == "E" and r[1] == "pts") for k, v in runs.items()}
-    assert mean["old"] == first and mean["new"] != first and abs(mean["new"] - first) < 0.3
+    assert mean["old"] == mean["new"] == first
     assert mean["dec21"] - mean["new"] > 0.1
     row = {k: next(r for r in v["fp_rows"] if r[0] == "E") for k, v in runs.items()}
-    assert row["new"][18] - row["new"][16] > row["old"][18] - row["old"][16]
+    assert row["dec21"][15] > row["new"][15] > row["old"][15]             # sd of his simulated DK points

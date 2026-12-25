@@ -14,7 +14,9 @@ it empty, keep the old ranges (minutes sd 6 and the fixed sizes of fp.model.nba_
            per-minute rate x the minutes he played.
 
 The price solver (`resolve`) and the simulation (fp.model.nba_simulate) use the same minutes and stat ranges, so
-half of the simulated games land over a line the books price 50/50.
+half of the simulated games land over a line the books price 50/50. Not so for points built from `shots`: their average
+is the first solve's (fp.model.nba_props.solve_mean, no minutes spread) and the shots only spread the simulated games
+around it, so slightly fewer than half land over such a line (ADR 0038 says how many and why).
 """
 from __future__ import annotations
 
@@ -157,7 +159,7 @@ class PlayerRanges:
 
     def factor(self, player_id: str, part: str) -> float:
         i = self._ix.get(player_id)
-        if i is None or part not in self._factors:
+        if i is None:
             return float((self._parts[part].get("position") or {}).get(self._positions.get(player_id), 1.0))
         return float(self._factors[part][i])
 
@@ -181,32 +183,22 @@ class PlayerRanges:
 
     def resolve(self, single: Dict[str, Dict[str, dict]], minutes: Dict[str, Optional[float]]) -> Dict[str, Dict[str, dict]]:
         """Each player's single-stat consensus with every book's mean solved again from the same line and fair
-        price under the player's range at the given minutes. Stats that keep the old range are returned as they are."""
+        price under the player's range at the given minutes. Stats that keep the old range are returned as they are, and so
+        are points built from shots: their average stays the first solve's (ADR 0038)."""
         out = {pid: dict(by_stat) for pid, by_stat in single.items()}
         for stat, c in self.cfg["stats"].items():
+            if "shots" in c:
+                continue
             keys = [(pid, book) for pid in out if stat in out[pid] for book in out[pid][stat]["quotes"]]
             if not keys:
                 continue
             quotes = np.array([out[pid][stat]["quotes"][book] for pid, book in keys], dtype=float)
             sd = {pid: self.minutes_sd(pid, minutes.get(pid), True) for pid, _b in keys}
             scale = np.stack([minutes_scale(minutes.get(pid), sd[pid]) for pid, _b in keys])
-            if "shots" in c:
-                shape = [tuple(c["shots"]["spread"]) + tuple(self.shots(pid)["mix"]) for pid, _b in keys]
-            else:
-                shape = [(self.factor(pid, stat), c["phi"], c["tau"]) for pid, _b in keys]
+            factor = [self.factor(pid, stat) for pid, _b in keys]
 
             def solve(rows):
-                line, scaled = quotes[rows, 0], scale[rows]
-                if "shots" in c:
-                    mix = np.array([shape[i][3:] for i in rows])
-                    above = nba_shots.Curves(line, mix, c["shots"]["spread"])
-                    below = nba_shots.Curves(np.ceil(line) - 1, mix, c["shots"]["spread"])
-
-                    def points_over_under(mean):
-                        mu = mean[:, None] * scaled
-                        return 1.0 - above(mu).mean(1), below(mu).mean(1)
-                    return ranges.solve_means(points_over_under, line, quotes[rows, 1])
-                f = np.array([shape[i][0] for i in rows])[:, None]
+                line, f, scaled = quotes[rows, 0], np.array(factor)[rows][:, None], scale[rows]
 
                 def over_under(mean):
                     mu = mean[:, None] * scaled
@@ -214,8 +206,8 @@ class PlayerRanges:
                     return (1.0 - ranges.nb_cdf(np.floor(line)[:, None], mu, r).mean(1),
                             ranges.nb_cdf(np.ceil(line)[:, None] - 1, mu, r).mean(1))
                 return ranges.solve_means(over_under, line, quotes[rows, 1])
-            means = solved_prices.means([(line, p, minutes.get(pid), sd[pid]) + how
-                                         for (pid, _b), (line, p), how in zip(keys, quotes.tolist(), shape)], solve)
+            means = solved_prices.means([(line, p, minutes.get(pid), sd[pid], f, c["phi"], c["tau"])
+                                         for (pid, _b), (line, p), f in zip(keys, quotes.tolist(), factor)], solve)
             books: Dict[str, Dict[str, float]] = {}
             for (pid, book), m in zip(keys, means):
                 books.setdefault(pid, {})[book] = float(m)

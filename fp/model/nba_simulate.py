@@ -16,8 +16,8 @@ is WIDER than the prop distribution (minutes variance sits on top of it).
 
 Player ranges (ADR 0029, setting `ranges`): simulate_player(ranges=...) replaces the minutes sd and, for the stats
 listed there, draws the stat given minutes with its own fitted variance (fp.model.ranges), the same one the price
-solver used. With ranges["shots"] (ADR 0038) points are his threes, twos and free throws (fp.model.nba_shots), in the
-solver too. Stats not listed, and runs without the setting, work as above. Seeded per player and game day, so reruns give identical numbers.
+solver used. With ranges["shots"] (ADR 0038) points are his threes, twos and free throws (fp.model.nba_shots)
+around an average the solver took without them. Stats not listed, and runs without the setting, work as above. Seeded per player and game day, so reruns give identical numbers.
 
 Chance to play (ADR 0032, setting `play_chance`): simulate_player(split=...) for a player without props. In 1 - chance
 of the draws he never enters and scores exactly 0. In the rest his minutes come from a Beta on 0-48 around his minutes

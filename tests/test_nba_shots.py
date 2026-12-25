@@ -1,12 +1,12 @@
-"""Points built from threes, twos and free throws (ADR 0038): the curve, the price solver agreeing with the simulation,
-and runs stored before it unchanged."""
+"""Points built from threes, twos and free throws (ADR 0038): the curve, the average kept from the
+first solve, and runs stored before it unchanged."""
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
 from fp import nba_db
-from fp.model import nba_ranges, nba_shots, nba_simulate
+from fp.model import nba_props, nba_ranges, nba_shots, nba_simulate
 from tests.test_ranges import DAY, _nba_con
 
 SPREAD = nba_db.DEFAULT_RANGES["stats"]["pts"]["shots"]["spread"]
@@ -42,18 +42,23 @@ def test_threes_are_the_same_shots_in_points_and_in_the_threes_stat():
 
 @pytest.mark.parametrize("line,p", [(24.5, 0.5), (24.5, 0.58), (8.5, 0.45), (20.0, 0.5)])
 @pytest.mark.parametrize("pid,minutes", [("B", 34.0), ("C", 18.0)])
-def test_simulated_games_land_over_the_line_as_often_as_the_price_says(line, p, pid, minutes):
+def test_points_average_is_the_first_solve_and_the_simulated_games_land_on_it(line, p, pid, minutes):
+    first = nba_props.solve_mean("pts", line, p)
+    single = {pid: {"pts": {"mean": first, "n_books": 1, "books": {"x": first}, "quotes": {"x": (line, p)}},
+                    "reb": {"mean": 7.0, "n_books": 1, "books": {"x": 7.0}, "quotes": {"x": (6.5, 0.5)}}}}
     r = nba_ranges.PlayerRanges(_nba_con(), DAY, nba_db.DEFAULT_SETTINGS)
-    single = {pid: {"pts": {"mean": line, "n_books": 1, "books": {"x": line}, "quotes": {"x": (line, p)}}}}
-    mean = r.resolve(single, {pid: minutes})[pid]["pts"]["mean"]
-    got = {}
-    nba_simulate.simulate_player({"pts": mean}, minutes, 3, n=200000, ranges=r.for_player(pid, minutes, True),
-                                 keep_draws=lambda _m, stats: got.update(stats))
-    over, under = (got["pts"] > line).mean(), (got["pts"] < line).mean()
-    assert over / (over + under) == pytest.approx(p, abs=0.006)
     old = nba_ranges.PlayerRanges(_nba_con(), DAY, dict(nba_db.DEFAULT_SETTINGS, ranges=nba_db.RANGES_DEC21))
-    if pid == "C" and p == 0.5:
-        assert mean < old.resolve(single, {pid: minutes})[pid]["pts"]["mean"]     # the Dec 21 curve set it higher
+    now, dec21 = r.resolve(single, {pid: minutes})[pid], old.resolve(single, {pid: minutes})[pid]
+    assert now["pts"] == single[pid]["pts"]
+    assert now["reb"] == dec21["reb"] and now["reb"]["mean"] != 7.0               # the other stats are solved again
+    assert dec21["pts"]["mean"] != first
+    got = {}
+    nba_simulate.simulate_player({"pts": first}, minutes, 3, n=200000, ranges=r.for_player(pid, minutes, True),
+                                 keep_draws=lambda _m, stats: got.update(stats))
+    assert got["pts"].mean() == pytest.approx(first, abs=0.1)
+    over, under = (got["pts"] > line).mean(), (got["pts"] < line).mean()
+    # the known cost (ADR 0038): the share over the line is close to the price, no longer equal to it
+    assert over / (over + under) == pytest.approx(p, abs=0.05)
 
 
 def test_mix_comes_from_his_past_games_only():
