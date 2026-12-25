@@ -23,7 +23,7 @@ from fp.ids import surname
 from fp.teams import norm_team
 
 SETTING = "nfl_no_props_hours"      # app_settings: 'on', 'off', or hours before kickoff. No row = DEFAULT
-DEFAULT = "off"                     # the Owner decides: teammates' average miss grew a little (ADR 0041)
+DEFAULT = "on"                      # the Owner, 2026-12-25, knowing teammates' average miss grew a little (ADR 0041)
 HOURS = 12.0                        # 'on': the earliest time that passed in weeks 14 and 15 (fp.model.no_props_check)
 MIN_PRICED = 5
 MAX_AGE = timedelta(hours=2)        # refreshes are hourly on a game day: one may fail

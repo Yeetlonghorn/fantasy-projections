@@ -47,7 +47,7 @@ One of the two in week 15 is Knight, whose props match now. That leaves 4 of 394
 
 The teammates' average miss grows by 0.04 points, and the range leaves out zero. Their squared miss does not change by an amount we can tell from zero. Their total points move toward the real one: 5,293 before, 5,430 after, 5,495 real. So do their targets: 1,876, 1,915, 1,924. Their carries go from 18 too few to 19 too many: 1,679, 1,716, 1,697.
 
-**The switch is off until the Owner decides.** The build was to be the default only if teammates got no worse, or after reporting that they did. `DEFAULT` in `fp/model/no_props.py` holds it; `python -m fp.model.no_props on` (or `off`) sets it for one database, in `app_settings`.
+**The rule is on.** The build was to be the default only if teammates got no worse, or after reporting that they did. The Owner saw these numbers on 2026-12-25 and chose on. `DEFAULT` in `fp/model/no_props.py` holds it; `python -m fp.model.no_props off` (or `on`) sets it for one database, in `app_settings`.
 
 ## Consequences
 - ADR 0017 asks for 10 scored game days before a default changes. This is two weeks. The Owner knew the evidence was thinner and asked for the build anyway.

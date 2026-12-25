@@ -153,6 +153,7 @@ def test_a_started_game_keeps_the_mark(fx):
 def test_the_switch(fx, tmp_path, capsys):
     path = str(tmp_path / "fp.db")
     zero = lambda: _dk(fx, run_projections(fx, SEASON, WEEK, now=NOW))["NYG_RB2"]["mean"] == 0  # noqa: E731
+    assert no_props.hours_set(fx) == no_props.HOURS and zero()     # on unless switched off
     for value, hours in (("on", no_props.HOURS), ("3", 3.0), ("0.5", 0.5), ("off", 0.0)):
         assert no_props.main([value, "--db", path]) == 0
         assert no_props.hours_set(fx) == hours and zero() == (hours >= 1)
