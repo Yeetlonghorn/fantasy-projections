@@ -117,7 +117,7 @@
     const head = M.over ? (M.win === 0.5 ? `Level with ${foe}` : `${M.win > 0.5 ? "Ahead of" : "Behind"} ${foe}`) + `, ${a.total.toFixed(2)} to ${b.total.toFixed(2)}`
       : part ? `${pct(M.win)} chance to be ahead of ${foe} after week ${M.week}` : `${pct(M.win)} chance to beat ${foe}`;
     const better = M.win_optimal == null ? null : M.win_optimal - M.win;
-    const live = starters.filter(p => p.started && p.final == null && !p.why), none = starters.filter(p => p.why === "no_projection" && p.final == null), idle = M.rows.map(r => foes[r.theirs]).filter(p => p && p.final == null && (p.why === "bye" || p.why === "out"));
+    const live = starters.filter(p => p.started && p.final == null && !p.why), none = starters.filter(p => p.why === "no_projection" && p.final == null), idle = M.rows.map(r => foes[r.theirs]).filter(p => p && p.final == null && p.why && p.why !== "no_projection");
     const empty = M.rows.filter(r => r.theirs == null).length, open = box.querySelector("details") ? box.querySelector("details").open : !small;
     const cell = p => who(p && p.final != null ? { ...p, points: p.final, done: true, why: null, team: (p.team || "") + ", final" } : p);
     const notes = [
