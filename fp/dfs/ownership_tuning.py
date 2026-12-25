@@ -2,6 +2,7 @@
 0035). Evidence only: it prints the settings and accuracy; fp/dfs/settings.py is changed by hand.
 
 python -m fp.dfs.ownership_tuning [--contest gpp_20] [--n 150] [--workers 6]      (no --contest = every type)
+python -m fp.dfs.ownership_tuning --entries      (only compares real ownership in single and multi entry double-ups)
 
 Every slate is replayed with what the site knew: the last projections before lock, then the last ones before each
 later start. Score = average miss: the mean gap between projected and actual ownership, in points, over everyone who
@@ -22,6 +23,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from fp import contests as uploads
 from fp import db, nba_db
 from fp.dfs import field, ownership
 from fp.dfs.settings import CONTESTS, DOUBLE_UP, is_guess, steepness
@@ -65,7 +67,6 @@ def match_slate(con, sport: str, contest_date: Optional[str], names) -> Optional
 NO_SLATE = "no saved salary slate matches"
 # Not a double-up, but not a GPP either: half the field or more is paid, one opponent, or the prize is a ticket.
 _OTHER = re.compile(r"50\W?50|\bvs\b|\b(triple|quadruple|quintuple|10x|5x|3x) ?up|booster|satellite|qualifier|supersat", re.I)
-_MAX_TAG = re.compile(r"(\d+)[ -]?(?:entry|entries)[ -]max|\b(\d+)-max\b", re.I)
 
 
 def contest_type(name: Optional[str], most_entries: Optional[int] = None) -> Optional[str]:
@@ -76,22 +77,10 @@ def contest_type(name: Optional[str], most_entries: Optional[int] = None) -> Opt
         return DOUBLE_UP
     if not name or _OTHER.search(name):
         return None
-    tag = _MAX_TAG.search(name)
-    if "single entry" in name.lower():
-        limit = 1
-    elif tag:
-        limit = int(tag.group(1) or tag.group(2))
-    elif most_entries:
-        limit = most_entries
-    else:
+    limit = uploads.named_limit(name) or most_entries
+    if not limit:
         return None
     return "gpp_single" if limit <= 3 else "gpp_20" if limit <= 20 else "gpp_150"
-
-
-def most_entries(fcon, contest_key: str) -> Optional[int]:
-    """The most lineups one user entered in an uploaded contest; None = no standings saved."""
-    return fcon.execute("SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM dk_contest_standings WHERE contest_key=?"
-                        " AND username IS NOT NULL AND username<>'' GROUP BY username)", (contest_key,)).fetchone()[0]
 
 
 def contest(fcon, ncon, key: str, kind: str = DOUBLE_UP) -> Tuple[Optional[dict], Optional[str]]:
@@ -101,15 +90,15 @@ def contest(fcon, ncon, key: str, kind: str = DOUBLE_UP) -> Tuple[Optional[dict]
                      " ON e.contest_key=r.contest_key WHERE r.contest_key=? GROUP BY r.contest_key", (key,)).fetchone()
     if r["name"] is None:
         return None, "not in the uploaded entry history"
-    if r["sport"] not in ownership.START or (r["type"] or "Classic") != "Classic" \
-            or contest_type(r["name"], most_entries(fcon, key)) != kind:
+    most = uploads.most_entries(fcon, key).get(key)
+    if r["sport"] not in ownership.START or (r["type"] or "Classic") != "Classic" or contest_type(r["name"], most) != kind:
         return None, "not a Classic " + ("double-up" if kind == DOUBLE_UP else CONTESTS[kind])
     actual = actual_ownership(fcon, key)
     gid = match_slate(ncon if r["sport"] == "nba" else fcon, r["sport"], r["date"], actual)
     if gid is None:
         return None, NO_SLATE
     return {"contest_key": key, "sport": r["sport"], "entries": r["n_entries"], "name": r["name"], "date": r["date"],
-            "gid": gid, "actual": actual}, None
+            "gid": gid, "actual": actual, "entry_limit": uploads.entry_limit(r["name"], most)}, None
 
 
 def contests(fcon, ncon, kind: str = DOUBLE_UP) -> Tuple[List[dict], List[str]]:
@@ -161,6 +150,46 @@ def sampling_miss(target: List[Tuple[int, float]], entries: int) -> float:
     """The average miss a perfect prediction would still have, from the luck of who entered (field of that size)."""
     p = np.array([a for _, a in target]) / 100
     return float(np.mean(100 * np.sqrt(2 / np.pi) * np.sqrt(p * (1 - p) / entries)))
+
+
+# --------------------------------------------------------------------------- single against multi entry
+def _lineups_per_user(fcon, key: str) -> List[int]:
+    return [r[0] for r in fcon.execute("SELECT COUNT(*) FROM dk_contest_standings WHERE contest_key=? AND username IS NOT"
+                                       " NULL AND username<>'' GROUP BY username", (key,))]
+
+
+def entry_gaps(fcon, cs: List[dict]) -> List[dict]:
+    """Real ownership in single against multi entry contests of one type on the same slate: every such pair, over the
+    players 10%+ owned in either. 'gap' = the average difference in points. 'luck' = the gap two equal fields would show
+    by chance: (lowest, highest) = every lineup picked on its own, all lineups of one user the same."""
+    out = []
+    for a, b in itertools.combinations(cs, 2):
+        la, lb = a["entry_limit"], b["entry_limit"]
+        if (a["sport"], a["gid"]) != (b["sport"], b["gid"]) or not la or not lb or la["multi"] == lb["multi"]:
+            continue
+        single, multi = (b, a) if la["multi"] else (a, b)
+        s, m = single["actual"], multi["actual"]
+        top = [(n, s.get(n, 0.0), m.get(n, 0.0)) for n in sorted(set(s) | set(m)) if max(s.get(n, 0), m.get(n, 0)) >= 10]
+        per = [_lineups_per_user(fcon, c["contest_key"]) for c in (single, multi)]
+        p = np.array([(x * sum(per[0]) + y * sum(per[1])) / (sum(per[0]) + sum(per[1])) for _, x, y in top]) / 100
+        luck = [float(np.mean(100 * np.sqrt(2 / np.pi * p * (1 - p) * sum(1 / size(u) for u in per))))
+                for size in (sum, lambda u: sum(u) ** 2 / sum(k * k for k in u))]
+        out.append({"sport": a["sport"], "date": a["date"][:10], "single": single["entries"], "multi": multi["entries"],
+                    "guess": single["entry_limit"]["guess"], "most": multi["entry_limit"]["most"], "players": len(top),
+                    "gap": float(np.mean([abs(x - y) for _, x, y in top])), "luck": luck,
+                    "names": [(n, round(x), round(y)) for n, x, y in sorted(top, key=lambda t: -abs(t[1] - t[2]))[:6]]})
+    return out
+
+
+def report_entries(gaps: List[dict], log=print) -> None:
+    log("real ownership, single against multi entry double-ups on the same slate; players 10%+ owned in either")
+    if not gaps:
+        log("no slate has full results of both yet")
+    for g in gaps:
+        log(f"{g['sport']} {g['date']}: single {g['single']} entries{' (a guess: nobody entered twice)' if g['guess'] else ''}, multi"
+            f" {g['multi']} (one user entered {g['most']}): {g['players']} players, average gap {g['gap']:.1f} points; luck"
+            f" alone gives {g['luck'][0]:.1f} to {g['luck'][1]:.1f}")
+        log("        biggest gaps (name, single, multi): " + str(g["names"]))
 
 
 # --------------------------------------------------------------------------- fitting
@@ -348,8 +377,14 @@ def main() -> None:
     ap.add_argument("--n", type=int, default=150)
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--out")
+    ap.add_argument("--entries", action="store_true", help="only compare single and multi entry double-ups")
     a = ap.parse_args()
     fcon, ncon = db.connect(), nba_db.connect()
+    if a.entries:
+        report_entries(entry_gaps(fcon, contests(fcon, ncon)[0]))
+        fcon.close()
+        ncon.close()
+        return
     found = {c: load(fcon, ncon, c) for c in ([a.contest] if a.contest else CONTESTS)}
     fcon.close()
     ncon.close()
