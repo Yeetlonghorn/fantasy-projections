@@ -177,3 +177,26 @@ def test_best_single_swap(page):
                     [by[i] for i in forced], 1, locks=forced, qb_stack=0, no_opp_dst=False):
                 best = p["proj"] - by[o]["proj"]
     assert got[0] != keep and got[2] == pytest.approx(best)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_nba_matches_the_server_with_questionable_players(page, tmp_path, seed):
+    """From the database on: the pool the page gets already holds the lowered points (ADR 0042), so both build from them."""
+    from fp import nba_db
+    con = nba_db.connect(tmp_path / "nba.db")
+    con.execute("INSERT INTO projection_runs (run_id, game_day, created_at, settings) VALUES (1, '2026-12-06', 'x', ?)",
+                ('{"questionable_share": 0.63}',))
+    for i, p in enumerate(nba_pool(seed)):
+        con.execute("INSERT INTO dk_salaries (draft_group_id, dk_player_id, player_id, name, position, roster_positions, salary, team,"
+                    " opp, game_id, tip_utc, fetched_at) VALUES (1,?,?,?,?,?,?,?,?,?,?,'x')",
+                    (p["dk_player_id"], p["name"], p["name"], p["position"], p["roster_positions"], p["salary"], p["team"], p["opp"],
+                     p["game_id"], p["tip_utc"]))
+        con.execute("INSERT INTO fp_projections (run_id, player_id, scoring, name, team, mean, status) VALUES (1,?,'dk',?,?,?,?)",
+                    (p["name"], p["name"], p["team"], p["proj"], "QUES" if i % 3 == 0 else None))
+    pool, _ = nba.load_pool(con, 1, 1)
+    con.close()
+    assert any(p["play_share"] for p in pool)
+    full = [dict(p, proj=p["full_proj"]) for p in pool]
+    assert compare(page, "nba", pool)["proj"] < compare(page, "nba", full)["proj"]
+    tagged = next(p["dk_player_id"] for p in pool if p["play_share"])
+    compare(page, "nba", pool, locks=[tagged])

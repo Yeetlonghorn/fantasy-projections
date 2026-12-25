@@ -526,6 +526,10 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
                                 "prior_games": 3.32, "prior_starter": 13.3, "prior_bench": 8.34,
                                 "traded_share": 0.00569, "power": 0.827, "group_weight": 0.036, "chance_power": 1.86},
                     "spread": [30.7, -0.06031, 0.04363]},
+    # What the optimizer counts of a Questionable player's DK points until the news is in (ADR 0042, Owner decision
+    # 2026-12-25; fp.optimizer.nba.play_share). The projection itself never changes. 1 = off. A run's settings without
+    # this key (runs before that day) count him in full.
+    "questionable_share": 0.63,
     # Player ranges (ADR 0029). A run's settings without this key (runs before 2026-12-21) keep the old fixed ranges.
     "ranges": DEFAULT_RANGES,
 }

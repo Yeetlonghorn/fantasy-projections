@@ -320,6 +320,7 @@ def _effective_settings(con, run_settings: Optional[str], override: Dict[str, An
         stored["points_fit"] = False
     stored.setdefault("fill_fit", None)   # a run before ADR 0031 re-runs with the fill it had
     stored.setdefault("play_chance", None)   # a run before ADR 0032 had no chance to play
+    stored.setdefault("questionable_share", None)   # a run before ADR 0042; the optimizer's setting, no projection uses it
     if "ranges" not in stored:       # a run before ADR 0029 re-runs with the old fixed ranges
         stored["ranges"] = None
     base.update(stored)

@@ -268,3 +268,70 @@ def test_bad_swap_time_is_422(client):
     r = build(client, swap_utc="soon")
     assert r.status_code == 422
     assert "Swap time" in r.json()["detail"]
+
+
+# ---- Questionable players until the news is in (ADR 0042)
+def _tag(tmp_path, status, starter=None, settings='{"questionable_share": 0.63}', who=("P114",)):
+    from fp import nba_db
+    con = nba_db.connect(tmp_path / "nba.db")
+    con.execute("UPDATE projection_runs SET settings=? WHERE run_id=1", (settings,))
+    con.executemany("UPDATE fp_projections SET status=?, starter=? WHERE player_id=?", [(status, starter, p) for p in who])
+    con.commit()
+    con.close()
+
+
+def _row(client, dk_id):
+    rows = client.get("/api/nba/pool", params={"game_day": DAY, "draft_group_id": DG}).json()["rows"]
+    return next(r for r in rows if r["dk_player_id"] == dk_id)
+
+
+@pytest.mark.parametrize("status,starter,share,want", [
+    ("QUES", None, 0.63, 0.63), ("GTD", None, 0.63, 0.63), ("DTD", "expected", 0.63, 0.63), ("QUES", "confirmed", 0.63, None),
+    ("PROB", None, 0.63, None), ("DOUBT", None, 0.63, None), ("OUT", None, 0.63, None), (None, None, 0.63, None),
+    ("QUES", None, None, None), ("QUES", None, 1, None)])
+def test_play_share(status, starter, share, want):
+    from fp.optimizer.nba import play_share
+    assert play_share(status, starter, share) == want
+
+
+def test_questionable_player_counts_in_part_everywhere_on_the_optimizer(client, tmp_path):
+    _tag(tmp_path, "QUES", who=("P104",))
+    r = _row(client, 104)
+    assert r["proj"] == pytest.approx(34.02) and r["full_proj"] == 54.0 and r["play_share"] == 0.63
+    assert (r["sd"], r["p10"], r["p50"], r["p90"]) == pytest.approx((13.5, 32.4, 54.0, 75.6))     # they hold his chance to sit already
+    top = build(client, n=1).json()["lineups"][0]
+    assert 104 not in ids(top) and top["proj"] < 333.0
+    j = build(client, n=1, locks=[104]).json()                                     # the Owner's lock wins
+    lu = j["lineups"][0]
+    him = next(p for p in lu["players"] if p["dk_player_id"] == 104)
+    assert him["proj"] == pytest.approx(34.02) and him["salary"] == 9500
+    assert lu["proj"] == pytest.approx(sum(p["proj"] for p in lu["players"]))
+    assert next(e for e in j["exposure"] if e["dk_player_id"] == 104)["proj"] == pytest.approx(34.02)
+    body = {"game_day": DAY, "draft_group_id": DG, "n": 1}
+    assert [int(x) for x in client.post("/api/nba/optimize/csv", json=body).text.splitlines()[1].split(",")] == ids(top)
+
+
+@pytest.mark.parametrize("status,starter,settings", [
+    ("QUES", "confirmed", '{"questionable_share": 0.63}'), (None, None, '{"questionable_share": 0.63}'),
+    ("PROB", None, '{"questionable_share": 0.63}'), ("QUES", None, '{"questionable_share": 1}'), ("QUES", None, "{}"),
+    ("QUES", None, None)])                                                          # {} and None: a run from before the setting
+def test_everyone_counts_in_full_without_a_cut(client, tmp_path, status, starter, settings):
+    before = build(client, n=5, randomness=0.3, seed=4).json()["lineups"]
+    _tag(tmp_path, status, starter, settings)
+    after = build(client, n=5, randomness=0.3, seed=4).json()["lineups"]
+    assert [ids(x) for x in after] == [ids(x) for x in before] and [x["proj"] for x in after] == [x["proj"] for x in before]
+    assert _row(client, 114)["proj"] == 40.0 and _row(client, 114)["play_share"] is None
+
+
+def test_rankings_keep_the_full_points_and_show_the_optimizers(client, tmp_path):
+    _tag(tmp_path, "GTD")
+    rows = {r["player_id"]: r for r in client.get("/api/nba/projections", params={"game_day": DAY}).json()["rows"]}
+    assert rows["P114"]["mean"] == 40.0 and rows["P114"]["optimizer_points"] == pytest.approx(25.2)
+    assert rows["P114"]["play_share"] == 0.63
+    assert rows["P101"]["mean"] == 60.0 and rows["P101"]["optimizer_points"] is None and rows["P101"]["play_share"] is None
+
+
+def test_a_new_run_stores_the_setting_and_it_can_be_turned_off(client):
+    assert client.get("/api/nba/settings").json()["questionable_share"] == 0.63
+    assert client.put("/api/nba/settings", json={"questionable_share": 1}).json()["questionable_share"] == 1
+    assert client.put("/api/nba/settings", json={"questionable_share": 0}).status_code == 422

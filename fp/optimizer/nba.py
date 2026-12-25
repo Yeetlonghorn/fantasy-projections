@@ -4,17 +4,36 @@ Same MILP loop as the NFL optimizer (fp.optimizer.dk.build_lineups); this module
 player vars y_i, slot vars z[i, s] for eligible pairs, game vars (at least 2 distinct games)."""
 from __future__ import annotations
 
+import json
 from typing import Dict, List, Optional, Tuple
 
 from fp.optimizer.dk import add_game_rows, build_lineups
 
 SLOTS = ["PG", "SG", "SF", "PF", "C", "G", "F", "UTIL"]
 CAP = 50000
+QUESTIONABLE = ("QUES", "GTD", "DTD")      # DOUBT is OUT already (ADR 0017); PROB counts in full
+
+
+def play_share(status: Optional[str], starter: Optional[str], share: Optional[float]) -> Optional[float]:
+    """The part of a player's DK points the optimizer counts (ADR 0042), or None = all of them. share: the run's
+    setting questionable_share (None or 1 = off). A confirmed starter plays; an expected one is still in doubt."""
+    if share is None or share >= 1 or status not in QUESTIONABLE or starter == "confirmed":
+        return None
+    return float(share)
+
+
+def run_share(con, run_id: int) -> Optional[float]:
+    """questionable_share as stored with the projection run; None for a run from before the setting."""
+    r = con.execute("SELECT settings FROM projection_runs WHERE run_id=?", (run_id,)).fetchone()
+    return json.loads(r[0]).get("questionable_share") if r and r[0] else None
 
 
 def load_pool(con, run_id: int, draft_group_id: int) -> Tuple[List[dict], List[dict]]:
     """(pool, left_out). pool = salary rows with a projection; left_out = {dk_player_id, player_id, name, team, salary,
-    reason 'OUT' | 'no projection'}. Both sorted salary desc, then name."""
+    reason 'OUT' | 'no projection'}. Both sorted salary desc, then name.
+    proj = the points the optimizer counts: full_proj (his DK points) x play_share, or full_proj when that is None.
+    sd, p10, p50 and p90 are the run's own: they already hold a tagged player's chance to sit (ADR 0017)."""
+    share = run_share(con, run_id)
     rows = con.execute(
         """SELECT s.dk_player_id, s.player_id, s.name, s.position, s.roster_positions, s.salary, s.team, s.opp,
                   s.game_id, s.tip_utc, s.dk_status,
@@ -39,11 +58,13 @@ def load_pool(con, run_id: int, draft_group_id: int) -> Tuple[List[dict], List[d
                              "position": r["position"], "roster_positions": r["roster_positions"], "opp": r["opp"],
                              "game_id": r["game_id"], "tip_utc": r["tip_utc"]})
             continue
+        full, part = float(r["mean"] or 0.0), play_share(r["status"], r["starter"], share)
         pool.append({
             "dk_player_id": r["dk_player_id"], "player_id": r["player_id"], "name": r["name"],
             "position": r["position"], "roster_positions": r["roster_positions"], "salary": r["salary"],
             "team": r["team"], "opp": r["opp"], "game_id": r["game_id"], "tip_utc": r["tip_utc"],
-            "dk_status": r["dk_status"], "proj": float(r["mean"] or 0.0), "sd": r["sd"], "p10": r["p10"],
+            "dk_status": r["dk_status"], "proj": full if part is None else full * part,
+            "full_proj": full, "play_share": part, "sd": r["sd"], "p10": r["p10"],
             "p50": r["p50"], "p90": r["p90"], "minutes": r["minutes"], "status": r["status"], "starter": r["starter"],
             "frozen": r["frozen_run_id"] is not None, "market_share": r["market_share"],
         })

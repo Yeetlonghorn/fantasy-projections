@@ -62,7 +62,13 @@ function leftUi(){const L=S.left||[];$("nleft").hidden=!L.length;if(!L.length)re
 const INJ={OUT:["O","Out"],DOUBT:["D","Doubtful"],QUES:["Q","Questionable"],GTD:["G","Game-time decision"],DTD:["D","Day-to-day"],PROB:["P","Probable"]};
 const injChip=p=>{if(!p.status)return "";const [l,w]=INJ[p.status]||[String(p.status).charAt(0),p.status];
   const c=p.status==="PROB"?"":" Out"; // red except Probable
-  return `<span class="inj${c}" title="${esc(w)} (${esc(p.status)})">${esc(l)}</span>`};
+  return `<span class="inj${c}" title="${esc(w)} (${esc(p.status)})${p.play_share==null?"":". "+esc(cutTip(p))}">${esc(l)}${p.play_share==null?"":" "+pc(p)}</span>`};
+// ---- a Questionable player until the news is in: p.proj is already his part (ADR 0042), so every total here uses it
+const pc=p=>Math.round(p.play_share*100)+"%";
+const cutTip=p=>`${pc(p)} to play: counts ${p.proj.toFixed(1)} of his ${p.full_proj.toFixed(1)} DK points in lineups, totals and Value`;
+function cutUi(){const c=S.pool.filter(p=>p.play_share!=null);$("ncut").hidden=!c.length;if(!c.length)return;
+  $("ncut").textContent=`${c.length} Questionable, game-time or day-to-day player${c.length===1?" counts":"s count"} at ${pc(c[0])} of ${c.length===1?"his":"their"} points in lineups, totals and Value on this page. A player counts in full again once RotoWire confirms him as a starter or his tag is gone.`;
+  $("ncut").title=c.map(p=>`${p.name} (${p.team}): ${p.proj.toFixed(1)} of ${p.full_proj.toFixed(1)}`).join("\n")}
 let LT=null,LTpool=null; // teams whose RotoWire lineup is posted (cached per pool)
 const startChip=p=>{if(LTpool!==S.pool){LTpool=S.pool;LT=new Set(S.pool.filter(x=>x.starter).map(x=>x.team))}const lt=LT;
   return p.starter?`<span class="st${p.starter==="confirmed"?" on":""}" title="${p.starter==="confirmed"?"Confirmed starter":"Expected starter"} (RotoWire lineups)">S</span>`
@@ -73,7 +79,7 @@ function render(){
   document.querySelectorAll("#nthead th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;
     if(S.sort===k)S.dir*=-1;else{S.sort=k;S.dir=k==="name"||k==="team"?1:-1}render()});
   const q=S.q.toLowerCase();
-  swapUi();
+  swapUi();cutUi();
   const rows=S.pool.filter(p=>(S.pos==="ALL"||rp(p).includes(S.pos))&&(!q||(p.name+" "+p.team).toLowerCase().includes(q)));
   const f=col[S.sort];
   rows.sort(bySort(f,S.dir));
@@ -81,7 +87,7 @@ function render(){
     const st=injChip(p),sc=startChip(p);
     const fz=p.frozen?`<span class="tipd" title="Tipped off: projection frozen, numbers will not change">🔒</span>`:"";
     return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game tips before the swap time: left out unless locked"':M?' title="Low market share: left out by the setting unless locked"':""}><td class="l">${posBadge(p.position)} ${esc(p.name)}${st}${fz}${sc}${lowMkt(p)}</td>
-    <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${n1(p.p10)}</td><td>${n1(p.p90)}</td><td>${OWN.text(p)}</td>
+    <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj"${p.play_share==null?"":` title="${esc(cutTip(p))}"`}>${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${n1(p.p10)}</td><td>${n1(p.p90)}</td><td>${OWN.text(p)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
     <td class="nw"><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button>${L?slotSel(id,nbaSlots(p),S.slot[id]):""}</td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td><td>${FAST.poolBtn(id)}</td></tr>`}).join("");
   $("npinfo").textContent=`(${rows.length}/${S.pool.length})`;

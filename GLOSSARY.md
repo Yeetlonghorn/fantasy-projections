@@ -38,8 +38,12 @@ The average minutes of a player's last few NBA games played (setting, default 5)
 _Avoid_: projected minutes
 
 **Status** (NBA):
-Whether a player is expected to play on a game day: from his entry on RotoWire's lineups page, else his Sleeper injury status. OUT means 0 minutes; Doubtful, Questionable, Probable, GTD and DTD are shown only.
+Whether a player is expected to play on a game day: from his entry on RotoWire's lineups page, else his Sleeper injury status. OUT and Doubtful mean 0 minutes; Questionable, GTD, DTD and Probable leave his minutes and DK points as they are and put his chance to sit into Floor, Median and Ceiling.
 _Avoid_: injury status (that's Sleeper's own field, one of the two sources)
+
+**Questionable share** (NBA):
+The part of a Questionable, GTD or DTD player's DK points the Optimizer counts until he is a confirmed starter or his tag is gone: 63% (ADR 0042). Shown on Rankings as "63% to play". His projection does not change.
+_Avoid_: play chance (a player without props entering the game if he is active)
 
 **Leftover Out** (NFL):
 An Out from last week's game with no news since the new week started. Shown as Questionable and projected as if he plays (ADR 0028).

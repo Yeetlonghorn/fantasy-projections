@@ -595,7 +595,7 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
     """DK points per player for one game day (players with props plus the 240-minute fill players, #4/#6).
     Each row: fp_projections columns (mean = DK points of the minutes-first simulation (#8) INCLUDING the expected DD/TD bonus, bonus = that expected bonus, sd/p10/p50/p90 = simulated DK points spread and Floor/Median/Ceiling (all 0 for OUT rows), frozen_run_id = None live or the pre-tip run a tipped game's rows were copied from (freeze), market_share 0-1 (0 = fill player),
     minutes = projected minutes, implied_minutes (from props, None for fill players), recent_minutes,
-    combo_minutes (check), minutes_source 'props'|'props-thin'|'props-position'|'recent'|'fill'|'out' (status OUT: 0 minutes, mean 0, no stats, market_share None; his position's fill players take his minutes); recent_minutes of a prop player = this season only) plus status ('OUT'|'DOUBT'|'QUES'|'PROB'|'GTD'|'DTD'|None, as of the run), status_source ('rotowire'|'sleeper'|None), starter ('expected'|'confirmed'|None = RotoWire starter), props_pulled_at (when his props disappeared, None = still posted; a warning only), minutes_flag (ADR 0023: plain words on his minutes, parts joined by "; ": 'Spot starter: ...' and/or '... (flag above 1.5x)'; None = none; a warning only), play_chance and minutes_if_plays (ADR 0032: a player without props: his chance 0-1 to enter the game if he is active, and his minutes if he does; minutes = the product; None = props, OUT, or a run before it), tip_utc, injury_status (Sleeper's players.status, not the #7 status), one key per nba_db.STATS stat (mean or None = no number), sources
+    combo_minutes (check), minutes_source 'props'|'props-thin'|'props-position'|'recent'|'fill'|'out' (status OUT: 0 minutes, mean 0, no stats, market_share None; his position's fill players take his minutes); recent_minutes of a prop player = this season only) plus status ('OUT'|'DOUBT'|'QUES'|'PROB'|'GTD'|'DTD'|None, as of the run), status_source ('rotowire'|'sleeper'|None), starter ('expected'|'confirmed'|None = RotoWire starter), props_pulled_at (when his props disappeared, None = still posted; a warning only), minutes_flag (ADR 0023: plain words on his minutes, parts joined by "; ": 'Spot starter: ...' and/or '... (flag above 1.5x)'; None = none; a warning only), play_chance and minutes_if_plays (ADR 0032: a player without props: his chance 0-1 to enter the game if he is active, and his minutes if he does; minutes = the product; None = props, OUT, or a run before it), play_share and optimizer_points (ADR 0042: a Questionable, GTD or DTD player not yet a confirmed starter: the share of his DK points the optimizer counts and the result; mean stays the full number; None = counted in full), tip_utc, injury_status (Sleeper's players.status, not the #7 status), one key per nba_db.STATS stat (mean or None = no number), sources
     {stat: 'market'|'fill'} and n_books {stat: n}. unmatched = prop names not matched to a player:
     [{name, team, rows}], most rows first. teams = the run's team_minutes rows [{team, game_id, target_minutes,
     minutes_sum, market_minutes, fill_scale, points_scale, implied_points, flag, out_minutes (team-recent minutes of the team's OUT players)}] ([] when no run); fill_scale = fill minutes / the fill
@@ -617,6 +617,8 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
             """SELECT f.*, g.tip_utc, p.status AS injury_status FROM fp_projections f
                LEFT JOIN games g ON g.game_id = f.game_id LEFT JOIN players p ON p.player_id = f.player_id
                WHERE f.run_id=? AND f.scoring='dk' ORDER BY f.mean DESC, f.name""", (run_id,))]
+        from fp.optimizer import nba as nbaopt
+        share = nbaopt.run_share(con, run_id) if run_id is not None else None
         stats: dict = {}
         if run_id is not None:
             marks = ",".join("?" * len(nba_db.STATS))
@@ -629,6 +631,8 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
             r.update({x["stat"]: x["mean"] for x in mine})
             r["sources"] = {x["stat"]: x["source"] for x in mine}
             r["n_books"] = {x["stat"]: x["n_books"] for x in mine if x["n_books"] is not None}
+            part = nbaopt.play_share(r["status"], r["starter"], share)
+            r["play_share"], r["optimizer_points"] = part, None if part is None else (r["mean"] or 0.0) * part
         teams = [] if run_id is None else [dict(r) for r in con.execute(
             """SELECT team, game_id, target_minutes, minutes_sum, market_minutes, fill_scale, points_scale,
                implied_points, flag, out_minutes FROM team_minutes WHERE run_id=? ORDER BY team""", (run_id,))]
@@ -694,6 +698,7 @@ class NbaSettings(BaseModel):
     minutes_warning: Optional[float] = Field(None, ge=0, le=48)   # flag players fitted over this many minutes
     starter_minutes: Optional[float] = Field(None, ge=0, le=48)   # ADR 0023: a fill starter's baseline floor
     fill_flag_factor: Optional[float] = Field(None, gt=1, le=10)  # ADR 0023: flag fill players past this x baseline
+    questionable_share: Optional[float] = Field(None, gt=0, le=1)  # ADR 0042: optimizer only; 1 = off
 
 
 @app.get("/api/nba/settings")
@@ -1020,7 +1025,8 @@ def _nba_pool(game_day: str, draft_group_id: int, run_id: Optional[int]):
 @app.get("/api/nba/pool")
 def nba_pool(game_day: str, draft_group_id: int, run_id: Optional[int] = None):
     """Player pool of one DK NBA slate for the optimizer. rows = salary rows with a projection in the run
-    (proj = fp_projections mean incl. the expected DD/TD bonus; sd, p10/p50/p90 = Floor/Median/Ceiling, minutes,
+    (proj = the points the optimizer counts: fp_projections mean incl. the expected DD/TD bonus (full_proj), times
+    play_share for a Questionable player until the news is in (ADR 0042; None = counted in full); sd, p10/p50/p90 = Floor/Median/Ceiling, minutes,
     status, frozen = the game had tipped and the row is the frozen pre-tip one, market_share 0-1) plus dk_player_id, player_id, name,
     position (DK listed), roster_positions (slots 'PG/SG/G/UTIL'), salary, team, opp, game_id, tip_utc, dk_status.
     left_out = salary rows not in the pool [{dk_player_id, player_id, name, team, salary, reason 'OUT'|'no projection',
