@@ -41,8 +41,12 @@ The average minutes of a player's last few NBA games played (setting, default 5)
 _Avoid_: projected minutes
 
 **Status** (NBA):
-Whether a player is expected to play on a game day: from his entry on RotoWire's lineups page, else his Sleeper injury status. OUT means 0 minutes; Doubtful, Questionable, Probable, GTD and DTD are shown only.
+Whether a player is expected to play on a game day: from his entry on RotoWire's lineups page, else his Sleeper injury status. OUT and Doubtful mean 0 minutes; Questionable, GTD, DTD and Probable leave his minutes and DK points as they are and put his chance to sit into Floor, Median and Ceiling.
 _Avoid_: injury status (that's Sleeper's own field, one of the two sources)
+
+**Questionable share** (NBA):
+The part of a Questionable, GTD or DTD player's DK points the Optimizer counts until he is a confirmed starter or his tag is gone: 63% (ADR 0046). Shown on Rankings as "63% to play". His projection does not change.
+_Avoid_: play chance (a player without props entering the game if he is active)
 
 **Leftover Out** (NFL):
 An Out from last week's game with no news since the new week started. Shown as Questionable and projected as if he plays (ADR 0028).
@@ -63,7 +67,7 @@ The chance that a player without props enters the game at all, given that he is 
 _Avoid_: play probability (RotoWire's injury class)
 
 **Minutes if he plays** (NBA, "If plays" on the page):
-The minutes a player without props averages in the games he enters. Chance to play x minutes if he plays = his projected minutes, the number behind DK points and the optimizer.
+The minutes a player without props averages in the games he enters. Chance to play x minutes if he plays = his projected minutes, the number behind DK points and the optimizer (which counts part of them for a Questionable player, see *Questionable share*).
 
 **Points fit** (NBA):
 Replaced by the *bench match* on 2026-12-25; used by older runs and when `props_locked` is off. Fill players' minutes moved up or down so the team's projected points equal its implied points (ADR 0019): the minutes a position group's fill players lose go to that group's prop players and the other way round, never past 48; prop players' market stats stay. A player fitted over the minutes warning (setting, default 40) is flagged by name; a team the limits stop short is flagged with the gap in points.

@@ -398,6 +398,7 @@ def test_rate_params_and_recent_games_are_settings(client, dbs):
                  "play_chance": nba_db.DEFAULT_SETTINGS["play_chance"],
                  "early_minutes": nba_db.DEFAULT_SETTINGS["early_minutes"],
                  "props_locked": True, "bench_split": nba_db.DEFAULT_SETTINGS["bench_split"],
+                 "questionable_share": 0.63,
                  "ranges": nba_db.DEFAULT_RANGES, "one_sided_hold": 0.08,
                  "box_sim": nba_db.DEFAULT_BOX_SIM}
     one = {"half_life": None, "season_decay": 0.0, "shrinkage": 0.0}

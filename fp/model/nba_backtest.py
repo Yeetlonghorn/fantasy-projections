@@ -338,6 +338,7 @@ def _effective_settings(con, run_settings: Optional[str], override: Dict[str, An
     stored.setdefault("play_chance", None)   # a run before ADR 0032 had no chance to play
     stored.setdefault("props_locked", False)   # a run before ADR 0044 re-runs with the points fit
     stored.setdefault("early_minutes", None)   # nor one before ADR 0045 its minutes before the props
+    stored.setdefault("questionable_share", None)   # a run before ADR 0046; the optimizer's setting, no projection uses it
     if "ranges" not in stored:       # a run before ADR 0029 re-runs with the old fixed ranges
         stored["ranges"] = None
     stored.setdefault("one_sided_hold", nba_db.ONE_SIDED_HOLD_BEFORE)   # a run before ADR 0039 had the smaller cut

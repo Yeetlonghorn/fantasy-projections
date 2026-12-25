@@ -1,5 +1,7 @@
 # NBA injuries, traded players, and when a default setting changes
 
+Changed by ADR 0046 (2026-12-25) for the optimizer only: it counts QUES, GTD and DTD players at 63% of their DK points until the news is in.
+
 The Owner answered the open NBA build questions on 2026-12-11 (`docs/owner-questions.md`). Most kept the temporary answer until the backtest has 10 scored game days. Four changed how projections are built:
 
 - **Doubtful counts as OUT.** Setting `out_statuses` = OUT, DOUBT. Doubtful players rarely play, so leaving them their full minutes overstated them and starved their teammates. Their minutes flow to teammates through the position mix, exactly like OUT (ADR 0015). The page shows "DOUBT" in the Status column.

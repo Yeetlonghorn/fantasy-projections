@@ -567,6 +567,10 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     # (fp/model/nba_early_minutes_<model>_*.npz, fitted by fp.model.nba_early_minutes_fit). None, or a run's settings
     # without this key: the fill above.
     "early_minutes": {"model": "2026-12-25", "under_props": 5},
+    # What the optimizer counts of a Questionable player's DK points until the news is in (ADR 0046, Owner decision
+    # 2026-12-25; fp.optimizer.nba.play_share). The projection itself never changes. 1 = off. A run's settings without
+    # this key (runs before that day) count him in full.
+    "questionable_share": 0.63,
     # Player ranges (ADR 0029). A run's settings without this key (runs before 2026-12-21) keep the old fixed ranges.
     "ranges": DEFAULT_RANGES,
     # The book's cut taken off a player prop with a price on one side only (ADR 0039, Owner decision 2026-12-24):

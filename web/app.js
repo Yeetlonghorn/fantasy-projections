@@ -118,6 +118,8 @@ async function initNba(){
   const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
   const PTIP={p10:"10th percentile of simulated DK points (a bad night). For a player tagged Questionable, GTD, DTD or Probable, Floor, Median and Ceiling include his chance of sitting; DK points do not. For a player without props they also include the chance he never enters the game (Play %), so under 50% his Median is 0",p50:"50th percentile (a typical night)",p90:"90th percentile (a great night)"};
   const dkTip=r=>DKT+(r.bonus>0.05?" · includes +"+r.bonus.toFixed(1)+" expected DD/TD bonus":"");
+  // ADR 0046: until the news is in, the optimizer counts part of a Questionable player's points. DK points stay the full number.
+  const cut=r=>r.optimizer_points==null?"":` <span class="mut sm" title="${esc(`The optimizer counts ${f1(r.optimizer_points)} of his ${f1(r.mean)} DK points until RotoWire confirms him as a starter or his tag is gone. Value uses the same number.`)}">${Math.round(r.play_share*100)}% to play: ${f1(r.optimizer_points)}</span>`;
   const DKT="DraftKings Classic points: average of 5,000 simulated games (each a whole box score: 240 minutes a team, and every stat adds up), including the expected double-double/triple-double bonus";
   const drawPl=()=>{
     const q=$("nbaq").value.trim().toLowerCase();
@@ -150,7 +152,7 @@ async function initNba(){
       if(src==="market"){const n=(r.n_books||{})[s];return `<td title="Prop consensus, ${n==null?"?":n} book${n===1?"":"s"}">${f1(v)}</td>`}
       return `<td>${f1(v)}</td>`};
     $("nbaptable").innerHTML=`<table><thead><tr>`+COLS.map(c=>`<th class="${c[2]==="l"?"l":""}${psort===c[0]?" on":""}" data-k="${c[0]}"${!sal&&(c[0]==="salary"||c[0]==="value")?` title="Pick a slate to see salaries"`:c[0]==="minutes"?` title="${esc(tipMin)}"`:c[0]==="play_chance"?` title="${esc(tipChance)}"`:c[0]==="minutes_if_plays"?` title="${esc(tipIf)}"`:c[0]==="mean"?` title="${esc(DKT)}"`:PTIP[c[0]]?` title="${esc(PTIP[c[0]])}"`:""}>${c[1]}${psort===c[0]?(pdir>0?" ▲":" ▼"):""}</th>`).join("")+`</tr></thead><tbody>`+
-      (rows.length?rows.map(r=>`<tr${isOut(r)?' class="mut"':""}><td class="l">${esc(r.name)}${sal&&r.dkpos?` <span class="mut sm" title="DK roster slots: ${esc(r.dkslots)}">${esc(r.dkpos)}</span>`:r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}${injChip(r)}${pulledChip(r)}</td><td class="l">${teamCell(r)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tipFmt(r.tip_utc))}</td>${stCell(r)}<td title="${esc(minTip(r))}">${f1(isOut(r)?0:r.minutes)}</td>${r.play_chance==null?"<td class=\"mut\">–</td><td class=\"mut\">–</td>":`<td title="${esc(chanceTip(r))}">${Math.round(r.play_chance*100)}%</td><td title="${esc(chanceTip(r))}">${f1(r.minutes_if_plays)}</td>`}`+STATS.map(s=>cell(r,s)).join("")+`<td title="${esc(dkTip(r))}">${f1(r.mean)}${r.frozen_run_id!=null?` <span class="lock" title="Frozen at tip-off (numbers from run ${esc(r.frozen_run_id)})">🔒</span>`:""}</td><td>${f1(r.p10)}</td><td>${f1(r.p50)}</td><td>${f1(r.p90)}</td><td>${sal&&r.salary!=null?"$"+r.salary.toLocaleString("en-US"):"–"}</td><td>${sal&&r.value!=null?r.value.toFixed(2):"–"}</td><td>${r.market_share==null?"–":Math.round(r.market_share*100)+"%"}</td></tr>`).join(""):`<tr><td class="l mut" colspan="${COLS.length}">No match.</td></tr>`)+"</tbody></table>";
+      (rows.length?rows.map(r=>`<tr${isOut(r)?' class="mut"':""}><td class="l">${esc(r.name)}${sal&&r.dkpos?` <span class="mut sm" title="DK roster slots: ${esc(r.dkslots)}">${esc(r.dkpos)}</span>`:r.position?` <span class="mut sm">${esc(r.position)}</span>`:""}${injChip(r)}${pulledChip(r)}</td><td class="l">${teamCell(r)}</td><td class="l">${esc(r.opp)}</td><td class="l">${esc(tipFmt(r.tip_utc))}</td>${stCell(r)}<td title="${esc(minTip(r))}">${f1(isOut(r)?0:r.minutes)}</td>${r.play_chance==null?"<td class=\"mut\">–</td><td class=\"mut\">–</td>":`<td title="${esc(chanceTip(r))}">${Math.round(r.play_chance*100)}%</td><td title="${esc(chanceTip(r))}">${f1(r.minutes_if_plays)}</td>`}`+STATS.map(s=>cell(r,s)).join("")+`<td title="${esc(dkTip(r))}">${f1(r.mean)}${cut(r)}${r.frozen_run_id!=null?` <span class="lock" title="Frozen at tip-off (numbers from run ${esc(r.frozen_run_id)})">🔒</span>`:""}</td><td>${f1(r.p10)}</td><td>${f1(r.p50)}</td><td>${f1(r.p90)}</td><td>${sal&&r.salary!=null?"$"+r.salary.toLocaleString("en-US"):"–"}</td><td>${sal&&r.value!=null?r.value.toFixed(2):"–"}</td><td>${r.market_share==null?"–":Math.round(r.market_share*100)+"%"}</td></tr>`).join(""):`<tr><td class="l mut" colspan="${COLS.length}">No match.</td></tr>`)+"</tbody></table>";
     $("nbaptable").querySelectorAll("th").forEach(h=>h.onclick=()=>{const k=h.dataset.k;if(psort===k)pdir=-pdir;else{psort=k;pdir=COLS.find(c=>c[0]===k)[2]==="r"?-1:1}drawPl()});
   };
   $("nbaq").oninput=drawPl;
@@ -172,7 +174,7 @@ async function initNba(){
       {const j=await r.json(),by={};
         j.rows.forEach(x=>{if(x.player_id)by[x.player_id]=x});
         pl.forEach(p=>{const x=by[p.player_id];if(!x)return;p.salary=x.salary;p.dkpos=x.position;p.dkslots=x.roster_positions;
-          p.value=p.mean!=null&&x.salary>0?p.mean/(x.salary/1000):null});
+          const v=p.optimizer_points??p.mean;p.value=v!=null&&x.salary>0?v/(x.salary/1000):null});
         sal=new Set(j.game_ids);sal.um=j.unmatched||[]}
     }
     drawPl();dkMsg()};
@@ -229,7 +231,7 @@ async function initNba(){
       const by={};(j.rows||[]).forEach(p=>{by[p.player_id]=p});
       pl=(pj.rows||[]).map(r=>{const p=by[r.player_id];
         if(!p)return r;
-        const o=Object.assign({},r);STATS.concat(["mean","market_share","sources","n_books","minutes","implied_minutes","recent_minutes","combo_minutes","minutes_source","status","status_source","starter","props_pulled_at","minutes_flag","play_chance","minutes_if_plays","p10","p50","p90","sd","bonus","frozen_run_id"]).forEach(k=>{o[k]=p[k]});o._run=true;return o});
+        const o=Object.assign({},r);STATS.concat(["mean","market_share","sources","n_books","minutes","implied_minutes","recent_minutes","combo_minutes","minutes_source","status","status_source","starter","props_pulled_at","minutes_flag","play_chance","minutes_if_plays","play_share","optimizer_points","p10","p50","p90","sd","bonus","frozen_run_id"]).forEach(k=>{o[k]=p[k]});o._run=true;return o});
       plSet=pj.settings||{};tm={};(j.teams||[]).forEach(t=>{tm[t.team]=t});
       $("nbaq").hidden=!pl.length;
       await loadSlates(gd);
@@ -240,10 +242,11 @@ async function initNba(){
         const when=j.created_at&&!isNaN(new Date(j.created_at))?new Date(j.created_at).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
         const um=j.unmatched||[];
         const np=j.rows.filter(x=>x.minutes_source!=="fill"&&x.minutes_source!=="out").length,no=j.rows.filter(x=>x.minutes_source==="out").length,npp=j.rows.filter(x=>x.props_pulled_at).length;
+        const nq=j.rows.filter(x=>x.optimizer_points!=null);
         const nfz=j.rows.filter(x=>x.frozen_run_id!=null).length;
         const fl=(j.teams||[]).filter(t=>t.flag);
         const future=sel.value>new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York"}).format(new Date());   // later than today (ET)
-        m.textContent=j.rows.length+" players projected ("+np+" with props)"+(no?" · "+no+" OUT (0 minutes)":"")+(npp?" · "+npp+" with props pulled":"")+(future?" · Lineups not posted yet: RotoWire's lineups for later days are for subscribers, so injuries come from Sleeper and there are no starters until game day":!j.rows.some(x=>x.status_source)||j.rows.some(x=>x.status_source==="rotowire")?"":" · RotoWire lineups not loaded for this day: statuses from Sleeper")+(nfz?" · "+nfz+" frozen at tip-off":"")+(when?" · updated "+when:"");
+        m.textContent=j.rows.length+" players projected ("+np+" with props)"+(no?" · "+no+" OUT (0 minutes)":"")+(npp?" · "+npp+" with props pulled":"")+(nq.length?" · "+nq.length+" Questionable: the optimizer and Value count "+Math.round(nq[0].play_share*100)+"% of their points":"")+(future?" · Lineups not posted yet: RotoWire's lineups for later days are for subscribers, so injuries come from Sleeper and there are no starters until game day":!j.rows.some(x=>x.status_source)||j.rows.some(x=>x.status_source==="rotowire")?"":" · RotoWire lineups not loaded for this day: statuses from Sleeper")+(nfz?" · "+nfz+" frozen at tip-off":"")+(when?" · updated "+when:"");
         const tt=[];
         if(um.length){m.textContent+=" · "+um.length+" prop names not matched";
           tt.push(um.slice(0,30).map(u=>u.name+" ("+(u.team||"?")+")").join(", ")+(um.length>30?", …":""))}
