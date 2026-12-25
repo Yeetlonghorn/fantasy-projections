@@ -355,7 +355,8 @@ def test_every_stored_column_the_history_reads_is_checked(nba, nfl, tmp_path):
     con = nba_db.connect(tmp_path / "nba.db")
     s = nba_db.get_settings(con)
     used = _reads(con, lambda: (nba_rates.RateTables(con, DAY, s), nba_project.nba_ranges.PlayerRanges(con, DAY, s),
-                                nba_project.nba_fill.season_before(con, DAY), nba_project._season_games(con, DAY)))
+                                nba_project.nba_fill.season_before(con, DAY), nba_project._season_games(con, DAY),
+                                nba_project.nba_early_minutes.Past(con, DAY)))
     con.close()
     assert used and not used - checked
 

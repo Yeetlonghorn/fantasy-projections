@@ -275,5 +275,9 @@ def test_the_old_minutes_stay_scored_beside_the_new_ones():
     for stored in (json.dumps(_settings()), json.dumps(_settings(early_minutes=None))):
         assert B._effective_settings(None, stored, on["settings"])["early_minutes"] == SETTING
         assert B._effective_settings(None, stored, off["settings"])["early_minutes"] is None
+    before_0031 = json.dumps({k: v for k, v in _settings().items() if k not in ("fill_fit", "play_chance", "early_minutes")})
+    for v in (on, off):                                             # the model needs the fitted fill on every run
+        got = B._effective_settings(None, before_0031, v["settings"])
+        assert got["fill_fit"] and got["play_chance"]
     for v in ("fill_fit", "fill_old", "play_chance"):               # the methods from before stay what they were
         assert B.VARIANTS[v]["settings"]["early_minutes"] is None

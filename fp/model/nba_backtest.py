@@ -60,10 +60,12 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
     ("props_off", {"label": "Props off: every player prop hidden, team totals still on (how good our own minutes and "
                             "rates are, ADR 0033)", "settings": {}, "options": {"props_off": True}}),
     ("props_off_early", {"label": "Props off, minutes from the model for before the props are up (ADR 0040)",
-                         "settings": {"early_minutes": nba_db.DEFAULT_SETTINGS["early_minutes"]},
+                         "settings": {k: nba_db.DEFAULT_SETTINGS[k] for k in ("fill_fit", "play_chance", "early_minutes")},
                          "options": {"props_off": True}}),
     ("props_off_fill", {"label": "Props off, minutes from the fill as before ADR 0040",
-                        "settings": {"early_minutes": None}, "options": {"props_off": True}}),
+                        "settings": {"fill_fit": nba_db.DEFAULT_SETTINGS["fill_fit"],
+                                     "play_chance": nba_db.DEFAULT_SETTINGS["play_chance"], "early_minutes": None},
+                        "options": {"props_off": True}}),
 ])
 
 

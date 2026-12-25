@@ -35,6 +35,16 @@ Average DraftKings points miss over everyone, 2,442 player-games, with only each
 | 2 | 6.482 | 6.323 | 0.10 to 0.21 |
 | 4 | 6.400 | 6.282 | 0.07 to 0.17 |
 
+A trial with the unfinished code of ADR 0039 (no minutes moved, points and threes scaled), same players:
+
+| Players with props per team | Fill today | Model, as built | Model, tip-off trees only | Research |
+|---|---|---|---|---|
+| 0 | 6.646 | 6.391 | 6.360 | 6.366 |
+| 2 | 6.482 | 6.332 | 6.312 | 6.313 |
+| 4 | 6.400 | 6.287 | 6.271 | 6.273 |
+
+With the tip-off trees only, the site matches the research. Using the morning trees where a lineup was not confirmed costs 0.02 to 0.03 on these days. This has to be run again once ADR 0039 is on `main`.
+
 Lineups on 489 past slates, projected as they would be in the morning, average real points of the best lineup:
 
 | | Points | Against the fill |
