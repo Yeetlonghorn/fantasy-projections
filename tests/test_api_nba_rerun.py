@@ -287,7 +287,7 @@ def test_different_settings_change_the_numbers_and_compare_pairs_only_shared_pla
     v = {x["variant"]: x for x in c["variants"]}["rates_before"]
     assert [x["variant"] for x in c["variants"]] == ["points_only", "rates_before", "points_fit",
                                                               "fill_fit", "fill_old", "play_chance", "ranges_before",
-                                           "points_one_curve", "one_sided_before", "props_off"]
+                                           "points_one_curve", "one_sided_before", "players_alone", "props_off"]
     assert v["label"].startswith("Rates as before Dec 11, 2026")
     assert v["settings_override"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]} and v["options"] == {}
     p = v["paired"]
@@ -319,7 +319,7 @@ def test_variants_include_the_rates_before_adr_0016():
     from fp.model import nba_backtest
     assert list(nba_backtest.VARIANTS) == ["live", "rerun", "points_only", "rates_before", "points_fit", "fill_fit",
                                            "fill_old", "play_chance", "ranges_before",
-                                           "points_one_curve", "one_sided_before", "props_off"]
+                                           "points_one_curve", "one_sided_before", "players_alone", "props_off"]
     assert nba_backtest.VARIANTS["rates_before"]["settings"] == {"season_weights": [1.0, 0.5, 0.25, 0.125]}
 
 

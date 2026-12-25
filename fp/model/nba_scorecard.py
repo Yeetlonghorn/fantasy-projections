@@ -18,11 +18,12 @@ import numpy as np
 
 from fp import nba_db, scorecard
 from fp.model import nba_backtest, nba_props, nba_rates
+from fp.model.nba_simulate import dk_draws
 from fp.model.simulate import unpack_quantiles
 
 FIRST_DAY = "2026-12-10"            # the first day with projections
 BACKFILL_UNTIL = "2026-12-22"
-_NEW_SETTINGS = ("fill_fit", "play_chance", "ranges", "one_sided_hold")
+_NEW_SETTINGS = ("fill_fit", "play_chance", "ranges", "one_sided_hold", "box_sim")
 METHOD = 3                          # raise it when the scoring below changes: every day is then scored again
 
 
@@ -76,7 +77,7 @@ def _minutes_and_rates(t: scorecard.Tally, on: Dict[str, dict], off: Dict[str, d
                 t.add("off_gap." + s, abs(off_stats[(pid, s)] - c["mean"]), c["mean"])
 
 
-def _spreads(t: scorecard.Tally, on: Dict[str, dict], quantiles: Dict[str, np.ndarray], places: dict, box: dict,
+def _spreads(t: scorecard.Tally, on: Dict[str, dict], quantiles: Dict[str, np.ndarray], places: dict, joint: dict, box: dict,
              unresolved: set, past: dict) -> List[dict]:
     """Every projected player's result on his simulated spread -> the players for the simulated totals; real None =
     not counted: a player with props who did not play (his spread is "if he is active"; without props he keeps his
@@ -89,7 +90,7 @@ def _spreads(t: scorecard.Tally, on: Dict[str, dict], quantiles: Dict[str, np.nd
         src = "props" if (p["source"] or "").startswith("props") else "fill"
         played = x is not None and bool(x["played"])
         row = {"dk_player_id": pid, "game_id": p["game_id"], "team": p["team"], "position": p["position"],
-               "proj": p["proj"], "q": q, "real": None, "src": src}
+               "proj": p["proj"], "q": q, "real": None, "src": src, "draws": joint.get(pid)}
         out.append(row)
         if pid in unresolved or (src == "props" and not played):
             continue
@@ -100,6 +101,16 @@ def _spreads(t: scorecard.Tally, on: Dict[str, dict], quantiles: Dict[str, np.nd
             got = (x[part] or 0) if played else 0
             t.add_part(src, part, spread, got)
         row["real"] = real
+    return out
+
+
+def _joint(places: Dict[str, Dict[str, np.ndarray]]) -> Dict[str, np.ndarray]:
+    """{player_id: his DK points}, game k the same for everybody, for runs that simulate whole box scores."""
+    out = {}
+    for pid, parts in places.items():
+        stats = {s: d for s, d in parts.items() if s != "minutes"}
+        if stats:
+            out[pid] = dk_draws(stats, len(next(iter(stats.values()))))[0]
     return out
 
 
@@ -143,7 +154,7 @@ def measure_day(con, game_day: str) -> Tuple[Dict[str, scorecard.Row], Dict[str,
                 if r["minutes_source"] == "fill" and nba_backtest._in_errors(r):
                     t.add("min.fill_miss", abs(r["proj_minutes"] - r["act_minutes"]))
         q = {pid: unpack_quantiles(b) for pid, b in on_res["quantiles"]}
-        players = _spreads(t, on, q, places, box, unresolved, past)
+        players = _spreads(t, on, q, places, _joint(places) if eff.get("box_sim") else {}, box, unresolved, past)
         places.clear()
         for gid in sorted(ids):
             of = [p for p in players if p["game_id"] == gid]

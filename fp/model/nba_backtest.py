@@ -56,6 +56,8 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
                           "settings": {"ranges": nba_db.RANGES_DEC21}, "options": {}}),
     ("one_sided_before", {"label": "One-sided prices as before Dec 24, 2026 (4.5% book cut instead of 8%, ADR 0039)",
                           "settings": {"one_sided_hold": nba_db.ONE_SIDED_HOLD_BEFORE}, "options": {}}),
+    ("players_alone", {"label": "Every player simulated by himself, as before Dec 25, 2026 (before ADR 0043)",
+                       "settings": {"box_sim": None}, "options": {}}),
     ("props_off", {"label": "Props off: every player prop hidden, team totals still on (how good our own minutes and "
                             "rates are, ADR 0033)", "settings": {}, "options": {"props_off": True}}),
 ])
@@ -325,6 +327,7 @@ def _effective_settings(con, run_settings: Optional[str], override: Dict[str, An
     if "ranges" not in stored:       # a run before ADR 0029 re-runs with the old fixed ranges
         stored["ranges"] = None
     stored.setdefault("one_sided_hold", nba_db.ONE_SIDED_HOLD_BEFORE)   # a run before ADR 0039 had the smaller cut
+    stored.setdefault("box_sim", None)   # a run before ADR 0043 drew every player by himself
     base.update(stored)
     base.update(override)
     return base

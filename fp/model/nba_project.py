@@ -56,6 +56,9 @@ What is market and what is fill:
   player. The price solver and the simulation share it: a propped stat's mean is solved again from the same line and
   fair price under his range (minutes for that = the implied minutes of the first solve), then everything below runs
   on those means. Runs whose settings lack it keep the old fixed ranges.
+- WHOLE BOX SCORES (ADR 0043, setting box_sim; fp.model.nba_box_sim): both teams of a game are simulated together, so
+  minutes, points, assists, rebounds, steals and blocks add up in every simulated game. The averages above do not
+  change. Runs whose settings lack it simulate each player by himself.
 - FREEZE (ADR 0005): a game that has started (status in_progress/final/suspended, or tip_utc <= now; never when
   postponed/canceled) is not re-projected: its fp/stat/team_minutes rows are copied from the latest run of the
   game day created before its tip (frozen_run_id = that run, kept through later copies). Started with no pre-tip
@@ -71,9 +74,11 @@ import sqlite3
 from types import MappingProxyType
 from typing import Dict, Iterable, List, Mapping, NamedTuple, Optional
 
+import numpy as np
+
 from fp import nba_db, nba_markets, nba_status
-from fp.model import (nba_fill, nba_minutes, nba_play_chance, nba_props, nba_ranges, nba_rates, nba_simulate, nba_team,
-                      reuse)
+from fp.model import (nba_box_sim, nba_fill, nba_minutes, nba_play_chance, nba_props, nba_ranges, nba_rates,
+                      nba_simulate, nba_team, reuse)
 
 
 def _team_days(con: sqlite3.Connection, team: str, game_day: str, n: int) -> List[str]:
@@ -536,21 +541,35 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         gid, opp = team_game[p["team"]]
         fp_rows.append((pid, "dk", p["full_name"], p["position"], p["team"], opp, gid, 0.0, None, None, None, "out",
                         0.0, None, 0.0, 0.0, 0.0, 0.0, 0.0) + status_cols(pid) + (None, None))
+    splits = {}
+    for pid in sorted(proj):
+        if pid in chance and proj[pid]["minutes"] > 0:
+            p_play, if_plays = (float(x) for x in nba_play_chance.if_he_plays(proj[pid]["minutes"], chance[pid]))
+            splits[pid] = {"chance": p_play, "minutes": if_plays,
+                           "variance": float(nba_play_chance.spread_variance(split["spread"], if_plays))}
+    boxes, box_inputs = {}, {}
+    if settings.get("box_sim"):      # both teams together, as one box score (ADR 0043)
+        boxes, box_inputs = _simulate_games(game_day, games, proj, info, means_of, splits, player_ranges,
+                                            settings["box_sim"])
     for pid in sorted(proj):
         d, p = proj[pid], info[pid]
         means = means_of[pid]
         play = play_chances.get((st.get(pid) or {}).get("status"), 1.0)
-        p_play = if_plays = sim_split = None
-        if pid in chance and d["minutes"] > 0:
-            p_play, if_plays = (float(x) for x in nba_play_chance.if_he_plays(d["minutes"], chance[pid]))
-            sim_split = {"chance": p_play, "minutes": if_plays,
-                         "variance": float(nba_play_chance.spread_variance(split["spread"], if_plays))}
+        sim_split = splits.get(pid)
+        p_play, if_plays = (sim_split["chance"], sim_split["minutes"]) if sim_split else (None, None)
         keep = options.get("keep_draws")
-        sim = nba_simulate.simulate_player(means, d["minutes"], nba_simulate.seed_for(game_day, pid),
-                                           play_chance=play,
-                                           ranges=None if player_ranges is None else
-                                           player_ranges.for_player(pid, d["minutes"], d["prop"]), split=sim_split,
-                                           keep_draws=None if keep is None else functools.partial(keep, pid))
+        keep = None if keep is None else functools.partial(keep, pid)
+        if pid in boxes:
+            line = dict(boxes[pid])
+            m = line.pop("minutes")
+            sim = nba_simulate.describe(means, m, line, np.random.default_rng(nba_simulate.seed_for(game_day, pid)), play,
+                                        None if sim_split is None else m > 0, p_play, keep)
+        else:
+            sim = nba_simulate.simulate_player(means, d["minutes"], nba_simulate.seed_for(game_day, pid),
+                                               play_chance=play,
+                                               ranges=None if player_ranges is None else
+                                               player_ranges.for_player(pid, d["minutes"], d["prop"]), split=sim_split,
+                                               keep_draws=keep)
         quantiles[pid] = sim["q"]
         for stat in nba_db.STATS:
             if stat in means:
@@ -599,7 +618,37 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     if live_started:
         notes += "; started without a pre-tip run (projected live): " + ", ".join(sorted(live_started))
     return {"fp_rows": fp_rows, "stat_rows": stat_rows, "team_rows": team_rows, "frozen": frozen, "notes": notes,
-            "settings": settings, "quantiles": [(r[0], quantiles[r[0]]) for r in fp_rows if r[0] in quantiles]}
+            "settings": settings, "quantiles": [(r[0], quantiles[r[0]]) for r in fp_rows if r[0] in quantiles],
+            "box_inputs": [(g, b) for g, b in sorted(box_inputs.items()) if g not in frozen]}
+
+
+def _simulate_games(game_day: str, games, proj, info, means_of, splits, player_ranges, params) -> tuple:
+    """({player_id: his draws}, {game_id: what they were drawn from, packed}): every game of the day as whole box scores."""
+    boxes, packed = {}, {}
+    for g in games:
+        teams = []
+        for team in (g["home_team"], g["away_team"]):
+            rows = []
+            for pid in sorted(p for p in proj if info[p]["team"] == team):
+                d = proj[pid]
+                sd, shots = nba_simulate.MINUTES_SD, None
+                if player_ranges is not None:
+                    sd = player_ranges.minutes_sd(pid, d["minutes"], d["prop"])
+                    shots = player_ranges.shots(pid)
+                row = {"player_id": pid, "means": means_of[pid], "position": info[pid]["position"],
+                       "minutes": d["minutes"], "minutes_sd": sd}
+                if shots:
+                    row["three_share"], row["free_share"] = (float(x) for x in shots["mix"])
+                if pid in splits:
+                    row["split"] = splits[pid]
+                rows.append(row)
+            teams.append(rows)
+        seed = nba_simulate.seed_for(game_day, g["game_id"])
+        res = nba_box_sim.simulate_game(teams, nba_simulate.N_SIMS, seed, params)
+        packed[g["game_id"]] = nba_box_sim.pack(teams, seed, params)
+        for rows, lines in zip(teams, res["players"]):
+            boxes.update((r["player_id"], x) for r, x in zip(rows, lines))
+    return boxes, packed
 
 
 def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetime] = None) -> Optional[int]:
@@ -632,6 +681,8 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
             [(run_id,) + r for r in team_rows])
         con.executemany("INSERT INTO dk_quantiles (run_id, player_id, q) VALUES (?,?,?)",
                         [(run_id,) + r for r in res["quantiles"]])
+        con.executemany("INSERT INTO box_sim_inputs (run_id, game_id, inputs) VALUES (?,?,?)",
+                        [(run_id,) + r for r in res["box_inputs"]])
         for gid, src in frozen.items():
             con.execute(
                 "INSERT INTO fp_projections (run_id, player_id, scoring, name, position, team, opp, game_id, minutes, "

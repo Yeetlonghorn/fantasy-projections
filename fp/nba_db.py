@@ -328,6 +328,14 @@ CREATE TABLE IF NOT EXISTS prop_means (
     mean         REAL NOT NULL,
     PRIMARY KEY (game_day, player_id, market)
 );
+-- What each simulated game was drawn from (fp.model.nba_box_sim.pack), so Cash % can draw the same game with everybody
+-- in it. A started game keeps the row of its last run before the tip (fp_projections.frozen_run_id).
+CREATE TABLE IF NOT EXISTS box_sim_inputs (
+    run_id       INTEGER NOT NULL,
+    game_id      TEXT NOT NULL,
+    inputs       BLOB NOT NULL,
+    PRIMARY KEY (run_id, game_id)
+);
 -- One row per finished game day whose means are in prop_means (also days with no matched props).
 CREATE TABLE IF NOT EXISTS prop_means_days (
     game_day     TEXT PRIMARY KEY,
@@ -485,6 +493,21 @@ DEFAULT_RANGES: Dict[str, Any] = {
 POINTS_CURVE_DEC21 = {"k": 80.0, "season_decay": 1.0, "miss_mean": 0.8758, "position": {}, "phi": 2.5421, "tau": 0.0}
 RANGES_DEC21: Dict[str, Any] = dict(DEFAULT_RANGES, stats=dict(DEFAULT_RANGES["stats"], pts=POINTS_CURVE_DEC21))
 ONE_SIDED_HOLD_BEFORE = 0.045     # the cut before ADR 0039; fixed here, so old runs re-run the same
+# Whole box scores (ADR 0043, fp.model.nba_box_sim), measured on 2023-24 to 2025-26 box scores.
+DEFAULT_BOX_SIM: Dict[str, Any] = {
+    "two_pct": 0.545, "three_pct": 0.361, "ft_pct": 0.781,
+    "pace_sd": 0.028, "own_pace_sd": 0.015,         # possessions, as a share: both teams together, each team apart
+    "assisted": [0.535, 0.854],                     # assists per made two and per made three
+    "oreb_share": {"G": 0.212, "F": 0.255, "C": 0.315},
+    "late_tie": 0.2,
+    "catch_up": 0.0025,         # made shots of the team behind (ahead) go up (down) by this share per point
+    "blowout": 0.40,            # minutes a regular loses per point of margin past 8
+    "enter": [0.65, 0.25],      # how much the margin decides whether a player with a 40% / 80% chance to play gets in
+    # night to night swing of a player's share of the team's shots, threes, rebounds, ... on top of plain luck
+    "active": 0.16,             # one swing for all of a player's rebounds, assists, steals, blocks and turnovers ...
+    "active_shots": 0.4,        # ... and, to this power, for his shots
+    "form": {"shots": 0.0, "fg3m": 0.25, "ftm": 0.0, "reb": 0.0, "ast": 0.16, "stl": 0.15, "blk": 0.25, "tov": 0.0},
+}
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "rate_params": DEFAULT_RATE_PARAMS,
     "recent_games": 5,
@@ -535,6 +558,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     # measured against two-sided prices of the same player and line. A run's settings without this key (runs before
     # that day) keep ONE_SIDED_HOLD_BEFORE.
     "one_sided_hold": 0.08,
+    # Both teams simulated together as one box score (ADR 0043). Runs without this key drew every player by himself.
+    "box_sim": DEFAULT_BOX_SIM,
 }
 
 

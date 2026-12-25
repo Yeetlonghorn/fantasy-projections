@@ -91,15 +91,19 @@ NFL or NBA, picked with the header toggle (remembered in the browser). Each spor
 Once a game starts (NFL kickoff, NBA tip-off), its players' projections stop changing; later runs copy them from the last run before the start (the *frozen run*).
 
 **Floor / Median / Ceiling**:
-The 10th, 50th and 90th percentile of a player's simulated DK points: a bad night, a typical night, a great night. NBA: from the minutes-first simulation; for a player without props they include the games he never enters, so under a 50% chance to play his Median is 0.
+The 10th, 50th and 90th percentile of a player's simulated DK points: a bad night, a typical night, a great night. NBA: from the whole box score simulation; for a player without props they include the games he never enters, so under a 50% chance to play his Median is 0.
 _Avoid_: p10/p50/p90 on the page
 
 **Player range**:
 How far one player's minutes or stat usually lands from what is expected of him: his own past misses blended with his position's and everyone's, in proportions fitted on past seasons (ADR 0029). The price solver and the simulation use the same one, so at his market mean half of the simulated games land over a line priced 50/50 (NFL passing and receiving move a little afterwards, when a team's numbers are made to add up). NBA points are the exception: the average is solved from the price without the range, and the simulated games around it are his threes, twos and free throws added up, mixed as in his past games, so slightly fewer than half land over such a line (ADR 0038). Floor and Ceiling come out of it.
 _Avoid_: volatility, consistency rating
 
-**Minutes-first simulation** (NBA):
-Many simulated games per player: minutes are drawn first, then each stat given those minutes (so a short night lowers every stat together), with DK double-double/triple-double bonuses scored on each draw. Gives DK points (mean incl. expected bonus) and Floor/Median/Ceiling.
+**Whole box score simulation** (NBA):
+Many simulated games per matchup, each a complete box score: both teams' possessions and scores, 240 minutes a team shared by the players, then every stat, so assists come from teammates' baskets, rebounds from misses and steals from turnovers. Every player's averages stay the projected ones. Gives Floor, Median and Ceiling, the double-double bonus, and the nights behind Cash % (ADR 0043).
+_Avoid_: correlation model
+
+**Minutes-first simulation** (NBA, runs before Dec 25, 2026):
+Many simulated games per player, each player by himself: minutes are drawn first, then each stat given those minutes (so a short night lowers every stat together), with DK double-double/triple-double bonuses scored on each draw. Gives DK points (mean incl. expected bonus) and Floor/Median/Ceiling.
 
 **Game window**:
 An NFL kickoff group used to filter views: TNF, Fri, Sat, Sun morning, Sun early, Sun late, SNF, MNF.
