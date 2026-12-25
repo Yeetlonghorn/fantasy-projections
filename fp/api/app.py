@@ -372,6 +372,25 @@ def _only_here(request: Request) -> None:
         raise HTTPException(403, "Do this in a browser on the PC that runs the site, at http://localhost")
 
 
+def _may_sign_in(request: Request) -> bool:
+    """This PC, or one of the Owner's own devices over Tailscale: its proxy runs here, says who is asking (it drops that
+    header when a visitor sends it) and encrypts the way. Not the home network, which reaches the site unencrypted."""
+    from urllib.parse import urlsplit
+    if _on_this_computer(request):
+        return True
+    host = request.headers.get("host", "")
+    origin = request.headers.get("origin")
+    return bool(request.client and request.client.host in ("127.0.0.1", "::1")
+                and request.headers.get("tailscale-user-login")
+                and (urlsplit("//" + host).hostname or "").endswith(".ts.net")
+                and (origin is None or urlsplit(origin).netloc == host))
+
+
+def _only_owner_devices(request: Request) -> None:
+    if not _may_sign_in(request):
+        raise HTTPException(403, "Open this page at the site's Tailscale address (https://....ts.net), or on the PC")
+
+
 def _league(con, league_id: str) -> dict:
     from fp.league import store
     league = store.get(con, league_id)
@@ -389,12 +408,13 @@ def _league_season(con) -> int:
 @app.get("/api/leagues")
 def leagues(request: Request):
     """{leagues: [{league_id, name, season, week (of the rosters), my_team_id, teams, positions, synced_at, last_error}],
-    can_connect: this browser may connect a league (it runs on the PC itself)}."""
+    can_connect: this browser may connect a league (it runs on the PC itself), can_sign_in: it may use the ESPN
+    sign-in page (the PC, or the Owner's devices over Tailscale)}."""
     from fp.league import store
     con = _con()
     try:
         return {"leagues": [store.summary(con, store.get(con, i)) for i in store.league_ids(con)],
-                "can_connect": _on_this_computer(request)}
+                "can_connect": _on_this_computer(request), "can_sign_in": _may_sign_in(request)}
     finally:
         con.close()
 
@@ -404,7 +424,7 @@ async def connect_league(request: Request):
     """Body {league: link or number, espn_s2, swid} (both empty = the saved sign-in, or none for a public league). The
     sign-in is saved only once a private league has accepted it: a public one answers to a mistyped one too. The body is read by hand: a validation error would echo it."""
     _only_here(request)
-    from fp.league import espn, store
+    from fp.league import espn
     try:
         body = await request.json()
         text, s2, swid = (body.get(k) or "" for k in ("league", "espn_s2", "swid"))
@@ -415,20 +435,84 @@ async def connect_league(request: Request):
 
     def work() -> str:
         number = espn.league_number(text)
-        given = espn.clean_sign_in(s2, swid)
-        con = _con()
-        try:
-            season = _league_season(con)
-            store.connect_league(con, number, season, given or espn.saved_sign_in())
-            if given and not espn.is_public(number, season):
-                espn.save_sign_in(given)
-        finally:
-            con.close()
+        _connect(number, espn.clean_sign_in(s2, swid))
         return number
     try:
         return {"league_id": await run_in_threadpool(work)}
     except espn.LeagueError as e:
         raise HTTPException(400, str(e)) from None
+
+
+def _connect(number: str, given) -> None:
+    """given = a new sign-in (espn.SignIn), None = the saved one. Raises LeagueError; nothing is saved then."""
+    from fp.league import espn, store
+    con = _con()
+    try:
+        season = _league_season(con)
+        store.connect_league(con, number, season, given or espn.saved_sign_in())
+        if given and not espn.is_public(number, season):
+            espn.save_sign_in(given)
+    finally:
+        con.close()
+
+
+# The ESPN sign-in from a phone (fp.league.signin). Bodies are read by hand: a validation error would echo them.
+async def _body(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "send a JSON object")
+    return body
+
+
+def _sign_in_session(request: Request):
+    from fp.league import signin
+    _only_owner_devices(request)
+    session = signin.find(request.headers.get("x-sign-in", ""))
+    if session is None:
+        raise HTTPException(404, "This sign-in is over. Start again.")
+    return session
+
+
+@app.post("/api/leagues/signin")
+async def start_sign_in(request: Request):
+    """Body {league: link or number}. Opens ESPN's sign-in page in a browser on this PC -> {token}: send it as the
+    X-Sign-In header with the calls below."""
+    _only_owner_devices(request)
+    from fp.league import espn, signin
+    text = (await _body(request)).get("league")
+    try:
+        number = espn.league_number(text if isinstance(text, str) else "")
+    except espn.LeagueError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"token": signin.begin(number, lambda got: _connect(number, got)).token}
+
+
+@app.get("/api/leagues/signin")
+def see_sign_in(request: Request, response: Response, n: int = 0):
+    """{state: starting | open | connecting | done | failed, message, league_id, picture (base64 jpeg, None = picture n
+    is still the newest), n, typing: text | password | "" (the kind of field that is selected), width, height}."""
+    response.headers["Cache-Control"] = "no-store"
+    return _sign_in_session(request).view(n)
+
+
+@app.post("/api/leagues/signin/input")
+async def sign_in_input(request: Request):
+    """A tap, text, key or scroll for the browser on the PC (signin.Session.send)."""
+    session = _sign_in_session(request)
+    try:
+        session.send(await _body(request))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"ok": True}
+
+
+@app.delete("/api/leagues/signin")
+def stop_sign_in(request: Request):
+    _sign_in_session(request).close()
+    return {"ok": True}
 
 
 @app.post("/api/leagues/{league_id}/sync")

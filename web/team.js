@@ -192,7 +192,7 @@
       $("lgbar").hidden = true; $("lgpanel").innerHTML = "";
       if (lg.failed) return state("Could not load your leagues", [esc(lg.failed) + " Check that the site is still running on the PC, then reload this page."]);
       return state("Connect your ESPN league to see your team", ["This page shows how your fantasy team's projected points move through the week, who moved them, and who to start and bench, in your league's own scoring.",
-        lg.canConnect ? "You need the link of your league. For a private league you also need two cookies from ESPN; the window tells you where to find them." : "Connecting only works in a browser on the PC the site runs on. Open this page there, at localhost, and it will show a Connect button."], lg.canConnect ? "Connect ESPN league" : "");
+        lg.canConnect ? "You need the link or number of your league and your ESPN sign-in." : "Connecting works on the PC the site runs on, or on your phone at the site's Tailscale address (https://….ts.net). Open this page there and it will show a Connect button."], lg.canConnect ? "Connect ESPN league" : "");
     }
     if (!wk) $("team").hidden = true;
     if (!wk) return state("No projections yet", ["Press Refresh data at the top. Your team shows up here when the first projections are made."]);
