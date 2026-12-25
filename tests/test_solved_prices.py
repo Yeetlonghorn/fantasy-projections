@@ -100,7 +100,7 @@ def quotes(**books):
 
 
 def test_nba_range_solve_reuses_only_what_did_not_move():
-    r = nba_ranges.PlayerRanges(_nba_con(), DAY, nba_db.DEFAULT_SETTINGS)
+    r = nba_ranges.PlayerRanges(_nba_con(), DAY, dict(nba_db.DEFAULT_SETTINGS, ranges=nba_db.RANGES_DEC21))
     kept = nba_ranges.solved_prices
     before = {p: quotes(pts={"dk": (20.5, 0.5), "fd": (21.5, 0.45)}, reb={"dk": (reb, 0.5)})
               for p, reb in (("A", 5.5), ("B", 6.5))}

@@ -307,6 +307,36 @@ def set_username(con: sqlite3.Connection, name: str) -> str:
     return name
 
 
+# --------------------------------------------------------------------------- single or multi entry
+_MAX_TAG = re.compile(r"(\d+)[ -]?(?:entry|entries)[ -]max|\b(\d+)-max\b", re.I)
+
+
+def named_limit(name: Optional[str]) -> Optional[int]:
+    """Lineups each user may enter, from DraftKings' contest name ("Single Entry", "[20 Entry Max]"); None = not in it."""
+    if "single entry" in (name or "").lower():
+        return 1
+    tag = _MAX_TAG.search(name or "")
+    return int(tag.group(1) or tag.group(2)) if tag else None
+
+
+def most_entries(con: sqlite3.Connection, key: Optional[str] = None) -> Dict[str, int]:
+    """{contest: the most lineups one user entered}, from the uploaded full results (all of them, or one contest's)."""
+    return {r[0]: r[1] for r in con.execute(
+        "SELECT contest_key, MAX(n) FROM (SELECT contest_key, COUNT(*) AS n FROM dk_contest_standings"
+        " WHERE username IS NOT NULL AND username<>''" + (" AND contest_key=?" if key else "") +
+        " GROUP BY contest_key, username) GROUP BY contest_key", (key,) if key else ())}
+
+
+def entry_limit(name: Optional[str], most: Optional[int]) -> Optional[dict]:
+    """Single or multi entry: {multi, limit (None = not known), most, guess}; None = can't tell yet. The name decides;
+    without a tag in it, the uploaded results do. Someone entering twice proves multi entry. Nobody entering twice
+    does not prove single entry, so that is a guess."""
+    limit = named_limit(name)
+    if limit is None and not most:
+        return None
+    return {"multi": (limit or most) > 1, "limit": limit, "most": most, "guess": limit is None and most == 1}
+
+
 # --------------------------------------------------------------------------- actual EV (fp.dfs.contest_ev, ADR 0034)
 EV_METHOD = 1       # raise it when the calculation changes: saved numbers of an older method are worked out again
 _FLAT = re.compile(r"double[\s-]*up|50\s*[/-]\s*50", re.I)
@@ -510,7 +540,7 @@ def summary(con: sqlite3.Connection, sports: Optional[List[str]] = None, game_ty
     results = {r["contest_key"]: r for r in con.execute("SELECT * FROM dk_contest_results")}
     user = get_username(con).lower()
     gone = deleted_ids(con)
-    evs, typed = saved_ev(con), saved_payouts(con)
+    evs, typed, most = saved_ev(con), saved_payouts(con), most_entries(con)
     needle = (search or "").strip().lower()
     everything = con.execute("SELECT * FROM dk_entries ORDER BY contest_date, entry_key").fetchall()
     live = [r for r in everything if _cid(r) not in gone]
@@ -540,7 +570,8 @@ def summary(con: sqlite3.Connection, sports: Optional[List[str]] = None, game_ty
         places = [r["place"] for r in rs if r["place"]]
         c.update({"entries": t["entries"], "fees": t["fees"], "winnings": t["winnings"], "profit": t["profit"],
                   "best_place": min(places) if places else None,
-                  "has_results": c["contest_key"] in results})
+                  "has_results": c["contest_key"] in results,
+                  "entry_limit": entry_limit(c["name"], most.get(c["contest_key"]))})
         ev, r0 = evs.get(c["contest_key"]), rs[0]
         mine = [ev["entries"][r["entry_key"]] for r in rs if r["entry_key"] in ev["entries"]] if ev else []
         c["ev"] = round(sum(x["ev"] for x in mine), 2) if mine else None
@@ -590,7 +621,7 @@ def summary(con: sqlite3.Connection, sports: Optional[List[str]] = None, game_ty
         mine = con.execute("SELECT COUNT(*), MIN(rank) FROM dk_contest_standings WHERE contest_key=? "
                            "AND LOWER(username)=?", (k, user)).fetchone() if user else (0, None)
         orphans.append({"id": k, "contest_key": k, "sport": r["sport"], "file_name": r["file_name"],
-                        "field": r["n_entries"], "mine": mine[0], "best_place": mine[1],
+                        "field": r["n_entries"], "entry_limit": entry_limit(None, most.get(k)), "mine": mine[0], "best_place": mine[1],
                         "imported_at": r["imported_at"]})
 
     gone_rows: Dict[str, list] = {}

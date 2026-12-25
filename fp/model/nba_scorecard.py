@@ -23,7 +23,7 @@ from fp.model.simulate import unpack_quantiles
 FIRST_DAY = "2026-12-10"            # the first day with projections
 BACKFILL_UNTIL = "2026-12-22"
 _NEW_SETTINGS = ("fill_fit", "play_chance", "ranges")
-METHOD = 1                          # raise it when the scoring below changes: every day is then scored again
+METHOD = 2                          # raise it when the scoring below changes: every day is then scored again
 
 
 def _by_player(res: dict, games: set) -> Dict[str, dict]:

@@ -187,6 +187,22 @@ def test_delete_and_restore(con, tmp_path):
     assert s["totals"]["profit"] == -26.0 and s["deleted"] == [] and len(s["results_only"]) == 1
 
 
+def test_single_or_multi_entry(con, tmp_path):
+    lim = contests.entry_limit
+    assert lim("NFL MASSIVE $5 Double Up [Single Entry]", None) == {"multi": False, "limit": 1, "most": None, "guess": False}
+    assert lim("NBA $15K And-One [3 Entry Max]", 2) == {"multi": True, "limit": 3, "most": 2, "guess": False}
+    assert lim("NBA $2 Double Up", 17) == {"multi": True, "limit": None, "most": 17, "guess": False}
+    assert lim("NBA $1 Double Up", 1) == {"multi": False, "limit": None, "most": 1, "guess": True}
+    assert lim("NBA $1 Double Up", None) is None
+    contests.import_history(con, HISTORY, raw_dir=tmp_path)
+    contests.import_results(con, NBA_RESULTS, file_name="contest-standings-222222.csv", raw_dir=tmp_path)
+    contests.import_results(con, NFL_RESULTS, file_name="contest-standings-555555.csv", raw_dir=tmp_path)
+    s = contests.summary(con)
+    got = {c["contest_key"]: c["entry_limit"] for c in s["contests"]}
+    assert got["222222"] == {"multi": True, "limit": None, "most": 2, "guess": False} and got["111111"] is None
+    assert s["results_only"][0]["entry_limit"]["guess"] is True
+
+
 def test_detect_sport():
     assert contests.detect_sport(["CPT", "FLEX", "Josh"]) == "nfl"
     assert contests.detect_sport(["CPT", "UTIL"]) == "nba"
