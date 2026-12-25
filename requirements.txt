@@ -1,6 +1,7 @@
 fastapi
 uvicorn
 httpx
+playwright; python_version >= "3.10"  # the ESPN sign-in from a phone (fp/league/signin.py), with the Chrome or Edge already installed. No 3.9: it may need a compiler there
 requests
 beautifulsoup4
 pandas

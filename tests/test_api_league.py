@@ -42,8 +42,8 @@ def env(monkeypatch, tmp_path):
 
 def test_without_a_league_the_page_gets_nothing(env):
     pc, phone, _, _ = env
-    assert phone.get("/api/leagues").json() == {"leagues": [], "can_connect": False}
-    assert pc.get("/api/leagues").json() == {"leagues": [], "can_connect": True}
+    assert phone.get("/api/leagues").json() == {"leagues": [], "can_connect": False, "can_sign_in": False}
+    assert pc.get("/api/leagues").json() == {"leagues": [], "can_connect": True, "can_sign_in": True}
 
 
 @pytest.mark.parametrize("headers", [
