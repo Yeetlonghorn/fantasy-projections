@@ -4,7 +4,7 @@ Many steals and blocks props show only the over. To get a fair chance from a sin
 
 ## Decisions
 - **One flat 8% for every NBA player prop with one price**, combined stats included, over or under. Only over-only prices were seen.
-- **It is a run setting, `one_sided_hold`.** New runs store 0.08. A run stored without it re-runs at 4.5%, so old runs come back as they were. Runs of one day can differ, so every re-run asks for the consensus with its own cut.
+- **It is a run setting, `one_sided_hold`.** New runs store 0.08. A run stored without it re-runs at 4.5%, so old runs re-run to the same numbers as before this change. Runs of one day can differ, so every re-run asks for the consensus with its own cut.
 - **A number per stat was rejected** (8.7% for steals, 8.0% for blocks). The results are nearly the same.
 - **A second curve for steals and blocks was rejected**, as ADR 0038 has for points. On past seasons the current curve is 0.5% and 0.9% too low, the plain price 3.5% and 5.0% too low. It would have hidden the one-sided problem.
 - **Not measured, so not changed**: NFL props with one price, and NBA team totals. Two-sided prices, book weights and which books count stay as they are.
@@ -21,7 +21,7 @@ The same player and line, over-only against two-sided (95% ranges, days drawn ag
 | Assists | 7.9% (7.6 to 8.1) | 822 |
 | Rebounds | 7.7% (7.1 to 8.2) | 346 |
 
-Replay of those days with today's settings, 92 games (4 left out because they cannot be reproduced):
+Replay with today's settings of the same days the cut was measured on, so this is a check and not proof on new days, 92 games (4 left out because they cannot be reproduced):
 
 | | 4.5% | 8% |
 |---|---|---|
@@ -37,6 +37,7 @@ Replay of those days with today's settings, 92 games (4 left out because they ca
 ## Consequences
 - Steals and blocks with props still lean high. It may be luck. No other correction is added; look again after a few more weeks.
 - The gain in the average miss is small, 0.007 points.
+- One of the 8,542 averages with a one-sided price went up instead of down (one player's blocks on Dec 14, 1.38 to 1.45): one low book moved just past the limit where a book counts as an outlier and was dropped.
 - `prop_means`, the saved averages for the check of the implied-minutes weights, now records the cut of each day. Days saved with another cut are left out and computed again, at most 10 a refresh, so that check covers fewer days until the second daily fit.
 - The scorecard scores all days again: days through Dec 22 with 8%, later days with their run's own cut.
 - Backtest variant `one_sided_before` shows runs made with 8% as they would be with 4.5%.
