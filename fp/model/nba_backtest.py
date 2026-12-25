@@ -39,8 +39,10 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
     ("rates_before", {"label": "Rates as before Dec 11, 2026 (seasons 1/.5/.25/.125 for every stat, no recency, "
                                "shrinkage 150)",
                       "settings": {"season_weights": [1.0, 0.5, 0.25, 0.125]}, "options": {}}),
-    ("points_fit", {"label": "Points fit: fill minutes fitted so team points equal the team total (ADR 0019)",
+    ("points_fit", {"label": "Points fit turned on for runs from before it, Dec 2026 (ADR 0019); later runs unchanged",
                     "settings": {"points_fit": True, "minutes_warning": 40.0}, "options": {}}),
+    ("props_not_locked", {"label": "Points fit: prop players' minutes not locked (before ADR 0044)",
+                        "settings": {"props_locked": False}, "options": {}}),
     ("fill_fit", {"label": "Fitted fill: no-prop players' minutes fitted on box scores (ADR 0031)",
                   "settings": {"fill_fit": nba_db.DEFAULT_SETTINGS["fill_fit"], "play_chance": None}, "options": {}}),
     ("fill_old", {"label": "Fill before ADR 0031: last 10 games, starters at least 27, strict position groups",
@@ -324,6 +326,7 @@ def _effective_settings(con, run_settings: Optional[str], override: Dict[str, An
         stored["points_fit"] = False
     stored.setdefault("fill_fit", None)   # a run before ADR 0031 re-runs with the fill it had
     stored.setdefault("play_chance", None)   # a run before ADR 0032 had no chance to play
+    stored.setdefault("props_locked", False)   # a run before ADR 0044 re-runs with the points fit
     if "ranges" not in stored:       # a run before ADR 0029 re-runs with the old fixed ranges
         stored["ranges"] = None
     stored.setdefault("one_sided_hold", nba_db.ONE_SIDED_HOLD_BEFORE)   # a run before ADR 0039 had the smaller cut
