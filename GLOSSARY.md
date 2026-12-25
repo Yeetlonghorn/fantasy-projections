@@ -265,10 +265,18 @@ The league's own scoring rules as read from ESPN, applied to our projected stats
 
 **Optimal lineup**:
 The legal lineup from the Owner's own roster with the most projected points in league scoring for the week. Players whose games have started stay where they are. It never suggests available players.
-_Avoid_: best lineup by win chance (not built); lineup, alone, for DraftKings lineups
+_Avoid_: best lineup by win chance (it goes by points; its own win chance is shown next to it); lineup, alone, for DraftKings lineups
 
 **Your team** (My team page):
 The players in the Owner's current ESPN starting lineup. Its total at an earlier update is those same players' points at that update, not the lineup the Owner had then.
+
+**Matchup**:
+The Owner's fantasy team against this week's opponent in the league. It can last more than one NFL week (often the playoffs); points of its earlier weeks count.
+_Avoid_: game (that's an NFL or NBA game)
+
+**Win chance**:
+The share of simulated weeks in which the Owner's ESPN lineup ends above the opponent's, both as set at the last sync (ADR 0042). In a matchup with weeks still to come it is the chance to lead after this week.
+_Avoid_: win rate (sounds like a past record), Cash % (that's DraftKings)
 
 **League sync**:
 Reading a league's rosters, lineups and scoring rules from ESPN. It only reads; the Owner makes every move on ESPN.
