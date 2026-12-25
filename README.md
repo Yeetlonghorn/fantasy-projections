@@ -18,7 +18,7 @@ git clone https://github.com/Yeetlonghorn/fantasy-projections
 
 ## Run it
 Double-click **`start.bat`** in the folder. Your browser opens http://localhost:8000 once data has loaded (~45s).
-The current week is detected automatically, odds refresh on their own (NFL at 6 AM, then hourly and every 30 minutes near kickoff on game days; NBA hourly from noon on game days; extra refreshes just before each game), and the **Refresh data** button pulls
+The current week is detected automatically, odds refresh on their own (NFL at 6 AM, then hourly and every 30 minutes near kickoff on game days; NBA hourly from noon on game days, or from 6 AM when the first tip is before 3 PM; extra refreshes just before each game), and the **Refresh data** button pulls
 the latest right away (use it before lock).
 
 To open it from your phone anywhere, see [docs/TAILSCALE.md](docs/TAILSCALE.md).

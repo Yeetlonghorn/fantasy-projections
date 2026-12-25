@@ -1,7 +1,7 @@
 """The Owner's refresh schedule (2026-12-22), with a controlled clock in US Central time.
 NFL: once a day at 6:00 AM; on a game day every hour from 6:00 AM, then every 30 min from 90 min before the first kickoff, plus
 5 min before every kickoff.
-NBA: game days only, every hour from noon, plus 15, 10 and 5 min before every tip-off."""
+NBA: game days only, every hour from noon (from 6:00 AM when the first tip is before 3:00 PM), plus 15, 10 and 5 min before every tip-off."""
 from __future__ import annotations
 
 import datetime as dt
@@ -143,16 +143,31 @@ def test_nba_day_without_a_game_has_no_refresh_and_shows_the_next_game_day():
     nba_games("2026-12-25", "2026-12-25 11:00", "2026-12-25 13:30")
     refreshed("nba", "2026-12-23 18:00")
     assert play("nba", "2026-12-24 00:00", "2026-12-25 00:00") == []
-    assert nxt("nba", "2026-12-24 09:00") == "2026-12-25 10:45"
-    # Christmas: the 11:00 game keeps its 15, 10 and 5 before the noon start of the hourly ones
+    assert nxt("nba", "2026-12-24 09:00") == "2026-12-25 06:00"
+    # Christmas: the 11:00 game makes it an early day, hourly from 6:00 AM
     assert play("nba", "2026-12-25 00:00", "2026-12-26 00:00") == [
-        "10:45", "10:50", "10:55", "12:00", "13:00", "13:15", "13:20", "13:25"]
+        "06:00", "07:00", "08:00", "09:00", "10:00", "10:45", "10:50", "10:55", "11:00", "12:00", "13:00",
+        "13:15", "13:20", "13:25"]
+
+
+@pytest.mark.parametrize("tip, first", [("14:59", "06:00"), ("15:00", "12:00")])
+def test_nba_early_day_is_a_first_tip_before_3_pm(tip, first):
+    nba_games("2026-12-26", "2026-12-26 21:00", "2026-12-26 " + tip)
+    refreshed("nba", "2026-12-25 21:00")
+    assert play("nba", "2026-12-26 00:00", "2026-12-27 00:00")[0] == first
+
+
+def test_a_postponed_early_nba_game_does_not_make_an_early_day():
+    nba_games("2026-12-26", "2026-12-26 11:00", status="postponed")
+    nba_games("2026-12-26", "2026-12-26 18:00")
+    refreshed("nba", "2026-12-25 21:00")
+    assert play("nba", "2026-12-26 00:00", "2026-12-27 00:00")[0] == "12:00"
 
 
 def test_nba_noon_tip():
     nba_games("2026-12-26", "2026-12-26 12:00")
     refreshed("nba", "2026-12-25 21:00")
-    assert play("nba", "2026-12-26 00:00", "2026-12-27 00:00")[:4] == ["11:45", "11:50", "11:55", "12:00"]
+    assert play("nba", "2026-12-26 00:00", "2026-12-27 00:00")== HOURS[6:12] + ["11:45", "11:50", "11:55", "12:00"]
 
 
 def test_nba_tip_after_local_midnight_belongs_to_its_game_day():

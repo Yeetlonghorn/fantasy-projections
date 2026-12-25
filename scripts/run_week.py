@@ -69,7 +69,8 @@ def main():
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--refresh-minutes", type=int, default=30,
                     help="0 = auto-refresh off; any other number = on. NFL: 6 AM; on a game day also every hour, every "
-                         "30 min from 90 min before the first kickoff and 5 min before each kickoff. NBA: game days only, every hour from noon and "
+                         "30 min from 90 min before the first kickoff and 5 min before each kickoff. NBA: game days only, every hour from noon "
+                         "(from 6 AM when the first tip is before 3 PM) and "
                          "15, 10 and 5 min before each tip-off")
     ap.add_argument("--from-pc", nargs="?", const="", default=None, metavar="ADDRESS",
                     help="load the PC server's databases and serve them without refreshing "
