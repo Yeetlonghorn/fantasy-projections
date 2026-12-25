@@ -207,6 +207,7 @@ CREATE TABLE IF NOT EXISTS fp_projections (
     mean REAL NOT NULL, sd REAL, p10 REAL, p50 REAL, p90 REAL,
     market_share REAL,                     -- fraction of the mean that came from market data (0..1)
     frozen_run_id INTEGER,                 -- NULL = live; else the pre-kickoff run these numbers were copied from
+    no_props INTEGER,                      -- 1 = no book had a prop on him close to kickoff: projected as not playing (ADR 0047)
     PRIMARY KEY (run_id, player_id, scoring)
 );
 
@@ -499,7 +500,7 @@ _ADDED_COLUMNS = {
         "defense_snaps", "defense_pct", "def_sacks",
     ],
     "team_week_stats": ["fg_att", "fg_made", "xp_att", "xp_made", "def_tackles"],
-    "fp_projections": ["frozen_run_id"],
+    "fp_projections": ["frozen_run_id", "no_props INTEGER"],
     "injuries": ["news_updated"],
     "ownership_runs": ["contest TEXT NOT NULL DEFAULT 'double_up'"],
     "cash_predictions": ["plan TEXT"],

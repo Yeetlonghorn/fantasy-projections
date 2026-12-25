@@ -100,7 +100,7 @@
   }
 
   // ---- ESPN lineup against the optimal one
-  const WHY = { bye: "no game", out: "out", no_projection: "no projection" };
+  const WHY = { bye: "no game", out: "out", no_projection: "no projection", no_props: "no props, projected as not playing" };
   const inj = s => s ? `<span class="inj ${esc(s)}" title="${esc(s)}">${esc(s.slice(0, 4).toUpperCase())}</span>` : "";
   const who = p => !p ? '<span class="mut">Empty</span>' : `<span class="p"><b>${esc(p.name)}</b>${inj(p.injury)}<small>${esc(p.team || "")}${WHY[p.why] ? ", " + WHY[p.why] : ""}${p.started ? ' <span class="lock" title="Game started: stays where he is">🔒</span>' : ""}${p.done ? "" : lg.yaNote(p)}</small><strong>${f1(p.points)}</strong></span>`;
 

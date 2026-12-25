@@ -264,6 +264,8 @@ def roster(con: sqlite3.Connection, league: Dict[str, Any], run_id: Optional[int
         if (g["status"] or "") not in NO_GAME:
             kickoff[g["away_team"]] = kickoff[g["home_team"]] = _utc(g["kickoff_utc"])
     injury = injuries.week_statuses(con, season, week)
+    no_props = {r[0] for r in con.execute("SELECT player_id FROM fp_projections WHERE run_id=? AND scoring='ppr'"
+                                          " AND no_props=1", (run_id,))}
     out = []
     for r in con.execute("""SELECT l.*, p.full_name, p.team AS our_team, p.status AS roster_status FROM league_players l
                             LEFT JOIN players p ON p.player_id=l.player_id WHERE l.league_id=? AND l.team_id=?
@@ -279,6 +281,8 @@ def roster(con: sqlite3.Connection, league: Dict[str, Any], run_id: Optional[int
         elif pid and (not started or pts is None) and _is_out(tag, r["roster_status"]):
             # once his game started his number stays the one from before kickoff, whatever happens to him in it
             pts, why = 0.0, "out"
+        elif pid in proj and pid in no_props:      # ADR 0047
+            why = "no_props"
         out.append({"key": r["espn_id"], "player_id": pid, "name": r["full_name"] or r["name"],
                     "position": r["position"], "team": team, "slot": r["slot"], "eligible": json.loads(r["eligible"]),
                     "points": pts, "why": why, "plays": why is None, "started": started, "final": r["points"],

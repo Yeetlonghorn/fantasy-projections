@@ -51,6 +51,11 @@ def _tokens(name: str) -> list[str]:
     return toks
 
 
+def surname(name: str) -> str:
+    """'Zonovan Knight Jr.' -> 'knight'; '' without one."""
+    return (_tokens(name or "") or [""])[-1]
+
+
 def _norm_pos(pos):
     if not pos:
         return None

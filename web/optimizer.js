@@ -15,6 +15,9 @@ const isLowMkt=p=>{const m=p.market_share;return m!=null&&m<(p.position==="DST"?
 const lowOut=(p,lock,box)=>{const b=$(box);return !!(b&&b.checked)&&isLowMkt(p)&&!lock.has(p.dk_player_id)};
 const lowMkt=p=>{if(!isLowMkt(p))return "";const m=p.market_share;
   return ` <span class="lowmkt" title="Low market share: ${Math.round(m*100)}% of the projection from betting markets">!</span>`};
+// no book has a prop on him close to kickoff (ADR 0047): never picked unless locked
+const noProps=p=>!!p.no_props;
+const noPropsChip=p=>noProps(p)?` <span class="inj warn" title="No book has a prop on him this close to kickoff, so he is projected as not playing: 0 points. If a price appears, the next refresh projects him again. Not picked for lineups unless you lock him.">NO PROPS</span>`:"";
 // ---- slot locks + locked-lineup board (also used by nba_optimizer.js)
 // Fit the locked players into the lineup's slots: slot-locked ones in their slot, the rest wherever they fit
 // (own position before FLEX/UTIL). Returns one player (or null) per slot, or null when they fit no lineup.
@@ -88,7 +91,7 @@ function swapUi(){const t=S.kicks,sel=$("swaptime");
 $("swaptime").onchange=e=>{S.swap=e.target.value;S.swapSet=true;saveOpt();render()};
 const LL=window.fpSport==="nba"?null:lockedLineups({sport:"nfl",S,pre:"",startKey:"kickoff_utc",fmt:koFmt,next:defSwap,
   badge:p=>`<span class="pos ${p.position}">${p.position}</span>`,chips:()=>"",changed:()=>{saveOpt();render()},open:(ps,t)=>FAST.open(ps,t),listed:()=>FAST.listed()});
-const FAST=window.fpSport==="nba"?null:fastLineup({sport:"nfl",S,pre:"",slots:p=>nflSlots(p),startKey:"kickoff_utc",early,low:p=>lowOut(p,S.lock,"no_low_mkt"),chips:p=>lowMkt(p),LL,
+const FAST=window.fpSport==="nba"?null:fastLineup({sport:"nfl",S,pre:"",slots:p=>nflSlots(p),startKey:"kickoff_utc",early,low:p=>lowOut(p,S.lock,"no_low_mkt"),chips:p=>noProps(p)?noPropsChip(p):lowMkt(p),LL,
   settings:()=>({minSalary:+$("min_salary").value||0,stack:+$("qb_stack").value,bring:+$("bring_back").value,noOppDst:$("no_opp_dst").checked}),changed:()=>{saveOpt();render()}});
 function render(){
   swapUi();
@@ -100,8 +103,8 @@ function render(){
   const rows=S.pool.filter(p=>(S.pos==="ALL"||p.position===S.pos)&&(!q||(p.name+" "+p.team).toLowerCase().includes(q)));
   const f=col[S.sort];
   rows.sort(bySort(f,S.dir));
-  $("tbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),E=early(p)&&!L,M=lowOut(p,S.lock,"no_low_mkt"),X=S.excl.has(id)||E||M;
-    return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game kicks off before the swap time: left out unless locked"':M?' title="Low market share: left out by the setting unless locked"':""}><td class="l"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}${lowMkt(p)}</td>
+  $("tbody").innerHTML=rows.map(p=>{const id=p.dk_player_id,L=S.lock.has(id),E=early(p)&&!L,M=lowOut(p,S.lock,"no_low_mkt"),N=noProps(p)&&!L,X=S.excl.has(id)||E||M||N;
+    return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game kicks off before the swap time: left out unless locked"':M?' title="Low market share: left out by the setting unless locked"':N?' title="No props: projected as not playing, left out unless locked"':""}><td class="l"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}${noProps(p)?noPropsChip(p):lowMkt(p)}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${n1(p.p10)}</td><td>${n1(p.p90)}</td><td>${OWN.text(p)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
     <td class="nw"><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button>${L?slotSel(id,nflSlots(p),S.slot[id]):""}</td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td><td>${FAST.poolBtn(id)}</td></tr>`}).join("");

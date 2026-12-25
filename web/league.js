@@ -86,7 +86,7 @@ window.fpLeague = (function () {
   }
 
   // ---- lineup panel and the notes about what the points leave out
-  const WHY = { bye: "no game", out: "", no_projection: "no projection" };
+  const WHY = { bye: "no game", out: "", no_projection: "no projection", no_props: "no props, projected as not playing" };
   const yaNote = p => (p.position === "DST" || p.position === "DEF") && week && week.yards_allowed ? `<span class="lgt" title="${YA_TIP}">${YA}</span>` : "";
   function cell(p) {
     if (!p) return '<td class="l mut">empty</td><td></td>';
