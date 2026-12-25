@@ -475,8 +475,11 @@ def score_totals(t: Tally, sport: str, players: List[dict]) -> None:
     known = [i for i, p in enumerate(players) if p["real"] is not None]
     if not known:
         return
-    draws = cash.player_draws(np.array([p["q"] for p in players]), N_TOTALS, np.random.default_rng(1))
-    draws = together.move_together(sport, players, draws, seed=1)
+    if all(p.get("draws") is not None for p in players):      # simulated together already (ADR 0043)
+        draws = np.array([p["draws"] for p in players])
+    else:
+        draws = cash.player_draws(np.array([p["q"] for p in players]), N_TOTALS, np.random.default_rng(1))
+        draws = together.move_together(sport, players, draws, seed=1)
 
     def add(name, idx):
         at = place(draws[idx].sum(axis=0), sum(players[i]["real"] for i in idx))

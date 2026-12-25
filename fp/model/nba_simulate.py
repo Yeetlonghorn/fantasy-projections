@@ -1,4 +1,7 @@
-"""NBA minutes-first simulation of DK points (#8). Pure numpy, no database.
+"""NBA minutes-first simulation of DK points (#8), one player by himself. Pure numpy, no database.
+
+Since ADR 0043 (setting `box_sim`) the draws come from whole box scores (fp.model.nba_box_sim) and only describe() is
+used, to turn a player's draws into his result. simulate_player still serves runs without that setting.
 
 PROVISIONAL constants, pending the Owner on issue #8: N_SIMS 5000, MINUTES_SD 6.0 (normal minutes, clipped to
 0-48), the stat dispersions of fp.model.nba_props (negative binomial for pts/reb/ast/fg3m, Poisson for
@@ -126,22 +129,37 @@ def simulate_player(means: Dict[str, float], minutes: Optional[float], seed: int
     if shots and "pts" in means:
         draws["pts"] = nba_shots.draw_points(rng, float(means["pts"]), scale, shots["spread"], shots["mix"],
                                              draws.get("fg3m"), float(means.get("fg3m") or 0.0))
-    pts = np.zeros(n)
+    on = None
+    if split is not None:
+        on = rng.permutation(n) < max(int(round(split["chance"] * n)), 1)
+        means = {s: v * split["chance"] for s, v in means.items()}
+    return describe(means, m, draws, rng, play_chance, on, None if split is None else split["chance"], keep_draws)
+
+
+def dk_draws(draws: Dict[str, np.ndarray], n: int) -> tuple:
+    """(DK points with the double-double and triple-double bonus, the bonus alone) of n simulated stat lines."""
+    pts, n_dd = np.zeros(n), np.zeros(n)
     for s, d in draws.items():
         pts += nba_markets.DK_SCORING[s] * d
-    n_dd = np.zeros(n)
     for s in nba_markets.DK_DD_STATS:
         if s in draws:
             n_dd += (draws[s] >= 10)
     bonus = nba_markets.DK_DOUBLE_DOUBLE * (n_dd >= 2) + nba_markets.DK_TRIPLE_DOUBLE * (n_dd >= 3)
-    total = pts + bonus
-    if split is not None:
-        n_on = max(int(round(split["chance"] * n)), 1)
-        on = rng.permutation(n) < n_on
+    return pts + bonus, bonus
+
+
+def describe(means: Dict[str, float], m: Optional[np.ndarray], draws: Dict[str, np.ndarray], rng: np.random.Generator,
+             play_chance: float = 1.0, on: Optional[np.ndarray] = None, chance: Optional[float] = None,
+             keep_draws: Optional[Callable] = None) -> dict:
+    """simulate_player's result from a player's draws. means: his projected averages, games he never enters included.
+    on [n]: the games he enters, for a player with a chance not to (chance = that share); his draws elsewhere don't count."""
+    n = len(next(iter(draws.values()))) if draws else N_SIMS
+    total, bonus = dk_draws(draws, n)
+    if on is not None:
         m, draws = np.where(on, m, 0.0), {s: np.where(on, d, 0.0) for s, d in draws.items()}
-        bonus_mean = split["chance"] * float(bonus[on].mean())
-        mean = split["chance"] * nba_markets.dk_points(means) + bonus_mean
-        want, have = mean * n / n_on, float(total[on].mean())     # exact mean by scaling: a 0 stays exactly 0
+        bonus_mean = chance * float(bonus[on].mean())
+        mean = nba_markets.dk_points(means) + bonus_mean
+        want, have = mean * n / int(on.sum()), float(total[on].mean())     # exact mean by scaling: a 0 stays exactly 0
         total = np.where(on, total * (want / have) if want > 0 and have > 0 else total + want - have, 0.0)
         out = dict(summarize(total), mean=mean)
         shift = 0.0

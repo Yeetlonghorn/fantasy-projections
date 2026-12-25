@@ -118,7 +118,7 @@ async function initNba(){
   const tipFmt=t=>t&&!isNaN(new Date(t))?new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"TBD";
   const PTIP={p10:"10th percentile of simulated DK points (a bad night). For a player tagged Questionable, GTD, DTD or Probable, Floor, Median and Ceiling include his chance of sitting; DK points do not. For a player without props they also include the chance he never enters the game (Play %), so under 50% his Median is 0",p50:"50th percentile (a typical night)",p90:"90th percentile (a great night)"};
   const dkTip=r=>DKT+(r.bonus>0.05?" · includes +"+r.bonus.toFixed(1)+" expected DD/TD bonus":"");
-  const DKT="DraftKings Classic points: average of 5,000 simulated games (minutes first, then stats), including the expected double-double/triple-double bonus";
+  const DKT="DraftKings Classic points: average of 5,000 simulated games (each a whole box score: 240 minutes a team, and every stat adds up), including the expected double-double/triple-double bonus";
   const drawPl=()=>{
     const q=$("nbaq").value.trim().toLowerCase();
     let rows=(sal?pl.filter(r=>sal.has(r.game_id)):pl).filter(r=>!q||(r.name||"").toLowerCase().includes(q)||(r.team||"").toLowerCase().includes(q));

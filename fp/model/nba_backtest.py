@@ -54,6 +54,8 @@ VARIANTS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict([
     ("points_one_curve", {"label": "Points as Dec 21 to 24, 2026: one curve for both the average and the range (before "
                                    "ADR 0038)",
                           "settings": {"ranges": nba_db.RANGES_DEC21}, "options": {}}),
+    ("players_alone", {"label": "Every player simulated by himself, as before Dec 25, 2026 (before ADR 0043)",
+                       "settings": {"box_sim": None}, "options": {}}),
     ("props_off", {"label": "Props off: every player prop hidden, team totals still on (how good our own minutes and "
                             "rates are, ADR 0033)", "settings": {}, "options": {"props_off": True}}),
 ])
@@ -322,6 +324,7 @@ def _effective_settings(con, run_settings: Optional[str], override: Dict[str, An
     stored.setdefault("play_chance", None)   # a run before ADR 0032 had no chance to play
     if "ranges" not in stored:       # a run before ADR 0029 re-runs with the old fixed ranges
         stored["ranges"] = None
+    stored.setdefault("box_sim", None)   # a run before ADR 0043 drew every player by himself
     base.update(stored)
     base.update(override)
     return base
