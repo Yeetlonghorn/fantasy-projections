@@ -50,6 +50,10 @@ An Out from last week's game with no news since the new week started. Shown as Q
 **Team fill** (NBA):
 The minutes a team's prop players leave of 240 + expected overtime (241.5), given to its players without props by their chance to play and what they play if they do, a small fitted share of it by position group (G, F, C) (ADR 0031, 0032). No cap but 48; a fill player past 1.5x his baseline is flagged. A team goes over 241.5 only when its prop players' minutes do, and is flagged.
 
+**Minutes before props** (NBA):
+The minutes of players without props while fewer than 5 of their team's players have one: from a model fitted on every player's past games, moved together so the team adds up to 241.5 (ADR 0045). With 5 or more prop players the team fill decides.
+_Avoid_: early minutes (only the setting's name)
+
 **Fill baseline** (NBA):
 The minutes a player without props is expected to play with today's teammates available: his minutes in the team's earlier games this season, recent games and games with the same players out counting most, only in today's role (starter or bench), benched games as 0. Every number in it is fitted on box scores.
 _Avoid_: team-recent minutes (the plain last-10-games average, still shown, and the baseline of runs before 2026-12-21)

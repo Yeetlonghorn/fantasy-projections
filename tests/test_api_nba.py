@@ -396,6 +396,7 @@ def test_rate_params_and_recent_games_are_settings(client, dbs):
                  "points_fit": True, "minutes_warning": 40.0, "starter_minutes": 27.0, "fill_flag_factor": 1.5,
                  "fill_fit": nba_db.DEFAULT_SETTINGS["fill_fit"],
                  "play_chance": nba_db.DEFAULT_SETTINGS["play_chance"],
+                 "early_minutes": nba_db.DEFAULT_SETTINGS["early_minutes"],
                  "props_locked": True, "bench_split": nba_db.DEFAULT_SETTINGS["bench_split"],
                  "ranges": nba_db.DEFAULT_RANGES, "one_sided_hold": 0.08,
                  "box_sim": nba_db.DEFAULT_BOX_SIM}

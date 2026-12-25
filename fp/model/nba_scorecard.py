@@ -25,7 +25,7 @@ from fp.model.simulate import unpack_quantiles
 
 FIRST_DAY = "2026-12-10"            # the first day with projections
 BACKFILL_UNTIL = "2026-12-22"
-_NEW_SETTINGS = ("fill_fit", "play_chance", "ranges", "one_sided_hold", "box_sim")
+_NEW_SETTINGS = ("fill_fit", "play_chance", "ranges", "one_sided_hold", "box_sim", "early_minutes")
 METHOD = 3                          # raise it when the scoring below changes: every day is then scored again
 
 

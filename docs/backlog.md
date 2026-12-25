@@ -19,6 +19,7 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 
 ## Later (approved)
 - NBA locked props and bench match (ADR 0044, live 2026-12-25): after 10 new game days, bring the Owner the Backtest page's comparison with the points fit (variant `props_not_locked`), which decides whether it stays.
+- NBA minutes before props (ADR 0045): after 10 scored game days, compare `props_off_early` with `props_off_fill`, and the morning trees with the tip-off trees before lineups are confirmed.
 - NBA implied-minutes weights from props (tracking, Owner 2026-12-12): the box-score weights are live (ADR 0018); the props fit (`fp/model/nba_implied_weights.py`, daily in the NBA refresh, Backtest page section) keeps scoring them against the old weights and its own fitted set. Once it has 14 game days, bring its verdict to the Owner, who may switch to the props-fitted weights.
 - Season-long projections.
 - Rest-of-season (ROS) projections.

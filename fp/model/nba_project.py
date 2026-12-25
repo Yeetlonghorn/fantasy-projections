@@ -28,6 +28,10 @@ What is market and what is fill:
   plays (fp.model.nba_play_chance). The fitted fill above runs first and gives the chance; the minutes left and the
   points fit are then split by new weights. Both numbers are stored (fp_projections.play_chance, minutes_if_plays;
   NULL for everyone else) and the simulation draws a benched night as 0. Runs without it: as above.
+  ADR 0045 (setting early_minutes, needs fill_fit): on a team with fewer than under_props (5) players with a
+  single-stat prop, the expected minutes of the others come from a model fitted on all players
+  (fp.model.nba_early_minutes): before the props are up they are not just the bench. The points step after
+  the fill works on these minutes; the chance to play stays ADR 0032's. Teams with more props and runs without the setting: as above.
   ADR 0044 (setting props_locked, needs points_fit; fp.model.nba_bench): replaces the points fit. No minutes move toward
   the team total: prop players keep their implied minutes, and one factor on the fill players' pts and fg3m makes the
   team's points equal its implied points. On a team with at least bench_split.min_props prop players the fill's minutes
@@ -82,8 +86,8 @@ from typing import Dict, Iterable, List, Mapping, NamedTuple, Optional
 import numpy as np
 
 from fp import nba_db, nba_markets, nba_status
-from fp.model import (nba_bench, nba_box_sim, nba_fill, nba_minutes, nba_play_chance, nba_props, nba_ranges, nba_rates,
-                      nba_simulate, nba_team, reuse)
+from fp.model import (nba_bench, nba_box_sim, nba_early_minutes, nba_fill, nba_minutes, nba_play_chance, nba_props,
+                      nba_ranges, nba_rates, nba_simulate, nba_team, reuse)
 
 
 def _team_days(con: sqlite3.Connection, team: str, game_day: str, n: int) -> List[str]:
@@ -147,6 +151,7 @@ class _History(NamedTuple):
     ranges: Optional[nba_ranges.PlayerRanges]
     season: tuple                       # nba_fill.season_before
     games: Mapping[str, tuple]          # _season_games
+    early: Optional[nba_early_minutes.Past]     # None: the setting early_minutes is off
 
 
 def _history_checks(game_day: str) -> List[reuse.Check]:
@@ -154,8 +159,10 @@ def _history_checks(game_day: str) -> List[reuse.Check]:
     here."""
     text, whole = reuse.text, reuse.whole
     box = ([text(x) for x in ("game_id", "espn_player_id", "player_id", "team", "espn_position")] +
-           [whole(x) for x in ("starter", "played", "ftm") + nba_db.STATS] + [reuse.real("minutes")])
-    games = [text(x) for x in ("game_id", "game_day", "status")] + [whole(x) for x in ("season", "season_type")]
+           [whole(x) for x in ("starter", "played", "ftm", "fga", "fta", "pf", "plus_minus") + nba_db.STATS] +
+           [reuse.real("minutes")])
+    games = ([text(x) for x in ("game_id", "game_day", "status", "home_team", "away_team")] +
+             [whole(x) for x in ("season", "season_type", "home_score", "away_score")])
     return [
         # a game id starts with its day, so the first test finds the past games without a join; the second one adds a
         # past game with an odd id
@@ -176,7 +183,9 @@ def _history(con: sqlite3.Connection, game_day: str, settings: dict) -> _History
             if with_ranges["ranges"] else None,
             saved.get("season", None, lambda: tuple(nba_fill.season_before(con, game_day)))
             if settings.get("fill_fit") else (),
-            saved.get("games", None, lambda: MappingProxyType(_season_games(con, game_day))))
+            saved.get("games", None, lambda: MappingProxyType(_season_games(con, game_day))),
+            saved.get("early", None, lambda: nba_early_minutes.Past(con, game_day))
+            if settings.get("fill_fit") and settings.get("early_minutes") else None)
 
 
 def _ts(v) -> Optional[dt.datetime]:
@@ -253,7 +262,8 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         else:
             combos.setdefault(pid, {})[market] = c
 
-    games = con.execute("SELECT game_id, home_team, away_team FROM games WHERE game_day=?", (game_day,)).fetchall()
+    games = con.execute("SELECT game_id, home_team, away_team, season_type FROM games WHERE game_day=?",
+                        (game_day,)).fetchall()
     team_game = {}
     for g in games:
         team_game[g["home_team"]] = (g["game_id"], g["away_team"])
@@ -396,6 +406,10 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     out_rows = sorted(p for p in out_set if p in single or team_recent[info[p]["team"]].get(p, 0.0) > 0
                       or st[p].get("starter") is not None)
 
+    early = settings.get("early_minutes") if history.early is not None else None   # ADR 0045: minutes before props
+    home = {g["home_team"] for g in games}
+    playoffs = {t for g in games if g["season_type"] not in (None, 2) for t in (g["home_team"], g["away_team"])}
+
     fill_ids = sorted(p for pool in fill_recent.values() for p in pool)
     ids = sorted(set(prop_ids) | set(fill_ids))
     if not ids and not frozen:
@@ -452,6 +466,19 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
                 history.season, team, mins, avail, starters, split, fill_fit["injured"], positions)
             group_weight[team] = split["minutes"]["group_weight"]
             chance.update(p_play)
+            mins, _moved, flag = place()
+        if early and team in split_args and len(team_props) < early["under_props"] and sum(mins.values()) > 0:
+            confirmed = any((st.get(p) or {}).get("starter") == "confirmed" for p in split_args[team][0])
+            model = history.early.minutes(
+                nba_early_minutes.load(early["model"], confirmed), team, team_game[team][1], team in home, team in playoffs,
+                set(mins) | set(team_props), [p for p in out_rows if info[p]["team"] == team], split_args[team][1],
+                positions)
+            fill_weight[team] = nba_early_minutes.share_out(model, mins, nba_minutes.TEAM_MINUTES - prop_min)
+            group_weight[team] = 0.0        # the weights are the minutes: nothing goes through the position groups
+            model = {p: m for p, m in model.items() if p in mins}       # not the ones with props
+            fill_recent[team].update(model)     # his baseline for the 1.5x flag: what the model gives him by himself
+            for p in model:
+                minutes_flags.pop(p, None)      # "Spot starter" explains the fill's baseline, not used for him
             mins, _moved, flag = place()
         rsum = sum(raw_recent[team].values())
         scale = sum(mins.values()) / rsum if rsum > 0 else None

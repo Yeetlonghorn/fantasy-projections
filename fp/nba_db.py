@@ -562,6 +562,11 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
                                 "prior_games": 3.32, "prior_starter": 13.3, "prior_bench": 8.34,
                                 "traded_share": 0.00569, "power": 0.827, "group_weight": 0.036, "chance_power": 1.86},
                     "spread": [30.7, -0.06031, 0.04363]},
+    # Minutes before the props are up (ADR 0045, Owner decision 2026-12-25), needs fill_fit: on a team with fewer than
+    # under_props players with a single-stat prop, the minutes of its players without props come from the trees named here
+    # (fp/model/nba_early_minutes_<model>_*.npz, fitted by fp.model.nba_early_minutes_fit). None, or a run's settings
+    # without this key: the fill above.
+    "early_minutes": {"model": "2026-12-25", "under_props": 5},
     # Player ranges (ADR 0029). A run's settings without this key (runs before 2026-12-21) keep the old fixed ranges.
     "ranges": DEFAULT_RANGES,
     # The book's cut taken off a player prop with a price on one side only (ADR 0039, Owner decision 2026-12-24):
