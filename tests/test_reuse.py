@@ -161,7 +161,7 @@ def test_nba_settings_day_and_database_are_kept_apart(nba, nba_work, tmp_path):
     base = nba_db.get_settings(nba)
     first = _nba_run(nba, settings=base)
     other = copy.deepcopy(base)
-    other["ranges"]["stats"]["pts"]["shots"]["spread"] = [1.2, 1.1, 2.5]
+    other["ranges"]["stats"]["pts"]["shots"]["mix"] = [0.5, 0.3]        # everyone's share of points from threes, free throws
     assert _nba_run(nba, settings=other) != first
     assert nba_work["rates"] == 1 and nba_work["ranges"] == 2      # only the ranges use that setting
     other["rate_params"]["pts"]["half_life"] = 3.0
