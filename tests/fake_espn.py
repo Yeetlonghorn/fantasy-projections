@@ -54,19 +54,43 @@ OTHERS = [entry(21, "Buf QB1", "QB", "BUF", 0), entry(22, "Phi WR1", "WR", "PHI"
 WAIVERS = [player(31, "Nyg WR1", "WR", "NYG"), player(32, "Kc TE1", "TE", "KC")]
 
 
+def played(e, points, week=13, season=2026):
+    """The same roster entry with the points ESPN gave him this week, next to its own projection and last week's."""
+    e = copy.deepcopy(e)
+    e["playerPoolEntry"]["player"]["stats"] = [
+        {"seasonId": season, "scoringPeriodId": w, "statSourceId": source, "statSplitTypeId": 1, "appliedTotal": v}
+        for w, source, v in ((week, 0, points), (week, 1, 99.0), (week - 1, 0, 88.0))]
+    return e
+
+
+def versus(home=1, away=2, weeks=(13,), week=13, home_before=(), away_before=(), adjustment=0.0):
+    """ESPN's schedule entry (mMatchupScore) and the weeks its matchup lasts."""
+    def side(team, before):
+        return {"teamId": team, "adjustment": adjustment, "totalPoints": 0.0,
+                "pointsByScoringPeriod": {**{str(w): p for w, p in zip(weeks, before)}, str(week): 7.0}}
+    m = {"id": 5, "matchupPeriodId": 9, "playoffTierType": "NONE", "winner": "UNDECIDED", "home": side(home, home_before)}
+    if away is not None:
+        m["away"] = side(away, away_before)
+    old = {"id": 4, "matchupPeriodId": 8, "home": side(1, ()), "away": side(3, ())}
+    return {"schedule": [old, m], "periods": {"8": [min(weeks) - 1], "9": list(weeks)}}
+
+
 def answer(mine=None, others=None, waivers=None, week=13, season=2026, name="Made-up League", scoring=None, slots=None,
-           owner=SWID):
+           owner=SWID, matchup=None):
     settings = copy.deepcopy(DEFAULTS["settings"])
     settings["name"] = name
     if scoring is not None:
         settings["scoringSettings"]["scoringItems"] = scoring
     for k, v in (slots or {}).items():
         settings["rosterSettings"]["lineupSlotCounts"][str(k)] = v
+    matchup = matchup or versus(weeks=(week,), week=week)
+    settings["scheduleSettings"] = {"matchupPeriods": matchup["periods"]}
     teams = [{"id": 1, "name": "My Team", "owners": [owner], "primaryOwner": owner,
               "roster": {"entries": MINE if mine is None else mine}},
              {"id": 2, "location": "The", "nickname": "Rivals", "owners": ["{99999999-0000-0000-0000-000000000000}"],
               "roster": {"entries": OTHERS if others is None else others}}]
     return {"league": {"id": 777, "seasonId": season, "scoringPeriodId": week, "settings": settings, "teams": teams,
+                       "schedule": matchup["schedule"],
                        "members": [{"id": owner, "firstName": "Real", "lastName": "Name"}]},
             "waivers": {"players": [{"player": p} for p in (WAIVERS if waivers is None else waivers)]}}
 

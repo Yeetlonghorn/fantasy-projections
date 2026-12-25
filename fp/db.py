@@ -228,7 +228,8 @@ CREATE TABLE IF NOT EXISTS leagues (
     slots            TEXT NOT NULL,         -- JSON {ESPN lineup slot id: count}
     scoring          TEXT NOT NULL,         -- JSON: ESPN's scoringItems
     synced_at        TEXT NOT NULL,
-    last_error       TEXT                   -- of the latest try; NULL = it worked
+    last_error       TEXT,                  -- of the latest try; NULL = it worked
+    matchups         TEXT                   -- JSON {weeks, pairs}: who plays whom this week (fp.league.espn._matchups)
 );
 CREATE TABLE IF NOT EXISTS league_teams (
     league_id        TEXT NOT NULL,
@@ -248,6 +249,7 @@ CREATE TABLE IF NOT EXISTS league_players (
     slot             INTEGER,               -- ESPN lineup slot id he is in (20 bench, 21 IR)
     eligible         TEXT NOT NULL,         -- JSON list of slot ids he may fill
     locked           INTEGER NOT NULL,      -- 1 = ESPN had locked him in his slot
+    points           REAL,                  -- ESPN's league points this week, only once his game was final at the sync
     PRIMARY KEY (league_id, espn_id)
 );
 -- Both lineups as they stood at the last good sync before each kickoff of the week, to be scored later.
@@ -261,6 +263,7 @@ CREATE TABLE IF NOT EXISTS league_lineups (
     current_points   REAL NOT NULL,         -- projected, the lineup set on ESPN
     optimal_points   REAL NOT NULL,
     players          TEXT NOT NULL,         -- JSON: the roster with each player's ESPN slot, optimal slot and points
+    matchup          TEXT,                  -- JSON: win chance and the opponent's lineup (fp.league.store.week_matchup)
     PRIMARY KEY (league_id, season, week, kickoff_utc)
 );
 
@@ -500,6 +503,9 @@ _ADDED_COLUMNS = {
     "injuries": ["news_updated"],
     "ownership_runs": ["contest TEXT NOT NULL DEFAULT 'double_up'"],
     "cash_predictions": ["plan TEXT"],
+    "leagues": ["matchups TEXT"],
+    "league_players": ["points REAL"],
+    "league_lineups": ["matchup TEXT"],
 }
 
 

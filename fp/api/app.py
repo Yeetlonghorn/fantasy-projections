@@ -565,7 +565,8 @@ def remove_league(league_id: str, request: Request):
 def league_week(league_id: str, season: int, week: int):
     """Who is on which fantasy team and the lineups, for the week the rosters are for only: {current: false} for any
     other. owners = player_id -> {status mine/taken/waivers, team}; a player not in it is a free agent. unscored = the
-    league's rules we do not project. run_id = the projection run of the points. lineup = null until the Owner's team is known, and when the run has no league points (league_points: false)."""
+    league's rules we do not project. run_id = the projection run of the points. lineup = null until the Owner's team is known, and when the run has no league points (league_points: false). matchup = the chance to beat this week's
+    opponent (store.week_matchup)."""
     from fp.league import points, store
     con = _con()
     try:
@@ -577,6 +578,7 @@ def league_week(league_id: str, season: int, week: int):
             run_id = db.latest_run_id(con, season, week)
             out.update(run_id=run_id, owners=store.owners(con, league), unmatched=store.unmatched(con, league),
                        league_points=points.has_games(con, run_id), lineup=store.week_lineups(con, league, run_id))
+            out["matchup"] = store.week_matchup(con, league, run_id, out["lineup"])
         return out
     finally:
         con.close()

@@ -130,9 +130,9 @@ def _get(url: str, params: Any, sign_in: Optional[SignIn], headers: Optional[Dic
 
 
 def download(league_id: str, season: int, sign_in: Optional[SignIn] = None) -> dict:
-    """{"league": rosters, teams and settings, "waivers": players on waivers}, as ESPN sends them."""
+    """{"league": rosters, teams, settings and matchups, "waivers": players on waivers}, as ESPN sends them."""
     url = URL.format(season=season, league_id=league_id)
-    league = _get(url, [("view", v) for v in ("mTeam", "mRoster", "mSettings")], sign_in)
+    league = _get(url, [("view", v) for v in ("mTeam", "mRoster", "mSettings", "mMatchupScore")], sign_in)
     waivers = _get(url, {"view": "players_wl"}, sign_in, {"X-Fantasy-Filter": json.dumps(WAIVERS_FILTER)})
     raw = {"league": league, "waivers": waivers}
     _keep_raw(league_id, season, raw)
@@ -164,10 +164,46 @@ def _player(p: dict) -> Dict[str, Any]:
             "eligible": [int(s) for s in p.get("eligibleSlots") or []]}
 
 
+def _matchups(d: dict) -> Optional[Dict[str, Any]]:
+    """This week's matchups: {weeks: the NFL weeks they last, pairs: [{home, away, home_points, away_points}]}. away
+    None = no opponent (a playoff bye). The points are those brought into this week: earlier weeks of the same matchup,
+    ESPN's adjustment and the league's home bonus. None = ESPN's answer does not have them (it is never a sync error)."""
+    try:
+        week, sched, rules = int(d["scoringPeriodId"]), d["settings"]["scheduleSettings"], d["settings"]["scoringSettings"]
+        period, weeks = next((int(k), sorted(int(w) for w in v)) for k, v in sched["matchupPeriods"].items()
+                             if week in [int(w) for w in v])
+
+        def before(side: dict) -> float:
+            by_week = side.get("pointsByScoringPeriod") or {}
+            return float(side.get("adjustment") or 0.0) + sum(float(by_week[str(w)]) for w in weeks if w < week)
+        pairs = []
+        for m in d["schedule"]:
+            if int(m["matchupPeriodId"]) != period or not (m.get("home") or m.get("away")):
+                continue
+            home, away = m.get("home") or m["away"], m.get("away") if m.get("home") else None
+            playoff = (m.get("playoffTierType") or "NONE") != "NONE"
+            bonus = float(rules.get("playoffHomeTeamBonus" if playoff else "homeTeamBonus") or 0.0)
+            pairs.append({"home": int(home["teamId"]), "away": int(away["teamId"]) if away else None,
+                          "home_points": round(before(home) + bonus, 2),
+                          "away_points": round(before(away), 2) if away else None})
+        return {"weeks": weeks, "pairs": pairs}
+    except (KeyError, TypeError, ValueError, AttributeError, StopIteration):
+        return None
+
+
+def _week_points(player: dict, season: int, week: int) -> Optional[float]:
+    """The league points ESPN gives a player this week so far: 0 without any, None when ESPN sent no stats of his."""
+    if "stats" not in player:
+        return None
+    return round(sum(float(x.get("appliedTotal") or 0.0) for x in player["stats"]     # source 0 = real, split 1 = one week
+                     if (x.get("statSourceId"), x.get("statSplitTypeId"), x.get("seasonId"), x.get("scoringPeriodId"))
+                     == (0, 1, season, week)), 2)
+
+
 def parse(raw: dict, my_swid: Optional[str] = None) -> Dict[str, Any]:
     """{season, week, name, my_team_id (from my_swid, None = no team of his), slots {id: count}, scoring [items],
-    teams [{team_id, name}], players [{espn_id, team_id, name, position, nfl_team, slot, eligible, locked}]}.
-    team_id None = on waivers."""
+    teams [{team_id, name}], players [{espn_id, team_id, name, position, nfl_team, slot, eligible, locked,
+    points (ESPN's, this week so far; None = not sent)}], matchups (see _matchups)}. team_id None = on waivers."""
     d = raw["league"]
     try:
         settings = d["settings"]
@@ -177,6 +213,7 @@ def parse(raw: dict, my_swid: Optional[str] = None) -> Dict[str, Any]:
                     "pointsOverrides": {str(k): float(v) for k, v in (i.get("pointsOverrides") or {}).items()}}
                    for i in settings["scoringSettings"]["scoringItems"]]
         teams, players, mine = [], [], []
+        season, week = int(d["seasonId"]), int(d["scoringPeriodId"])
         for t in d["teams"]:
             tid = int(t["id"])
             name = t.get("name") or f"{t.get('location') or ''} {t.get('nickname') or ''}".strip() or f"Team {tid}"
@@ -186,11 +223,12 @@ def parse(raw: dict, my_swid: Optional[str] = None) -> Dict[str, Any]:
             for e in t["roster"]["entries"]:
                 pool = e["playerPoolEntry"]
                 players.append({**_player(pool["player"]), "team_id": tid, "slot": int(e["lineupSlotId"]),
-                                "locked": bool(pool.get("lineupLocked"))})
+                                "locked": bool(pool.get("lineupLocked")),
+                                "points": _week_points(pool["player"], season, week)})
         taken = {p["espn_id"] for p in players}
-        players += [{**_player(w["player"]), "team_id": None, "slot": None, "locked": False}
+        players += [{**_player(w["player"]), "team_id": None, "slot": None, "locked": False, "points": None}
                     for w in raw["waivers"]["players"] if int(w["player"]["id"]) not in taken]
-        out = {"season": int(d["seasonId"]), "week": int(d["scoringPeriodId"]),
+        out = {"season": season, "week": week,
                "name": settings.get("name") or f"League {d['id']}"}
     except (KeyError, TypeError, ValueError, AttributeError) as e:
         raise LeagueError(f"ESPN's answer is not in the expected form ({type(e).__name__}: {e}).") from None
@@ -199,4 +237,4 @@ def parse(raw: dict, my_swid: Optional[str] = None) -> Dict[str, Any]:
     if not teams or not slots:
         raise LeagueError("ESPN's answer has no teams or lineup slots.")
     return {**out, "my_team_id": mine[0] if mine else None, "slots": slots, "scoring": scoring, "teams": teams,
-            "players": players}
+            "players": players, "matchups": _matchups(d)}

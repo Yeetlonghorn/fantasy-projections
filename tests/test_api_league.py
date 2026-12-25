@@ -142,6 +142,7 @@ def test_league_tab_and_week(env):
         assert set(r) == set(ppr[r["player_id"]])
     w = phone.get("/api/leagues/777/week", params=p).json()
     assert w["current"] and w["yards_allowed"] and w["owners"]["KC_QB1"]["status"] == "mine"
+    assert w["matchup"]["opponent"]["name"] == "The Rivals" and 0 < w["matchup"]["win"] <= 1
     assert w["lineup"]["gain"] > 0 and [u["name"] for u in w["unmatched"]] == ["Nobody Known", "Total Stranger"]
 
 
