@@ -28,6 +28,11 @@ What is market and what is fill:
   plays (fp.model.nba_play_chance). The fitted fill above runs first and gives the chance; the minutes left and the
   points fit are then split by new weights. Both numbers are stored (fp_projections.play_chance, minutes_if_plays;
   NULL for everyone else) and the simulation draws a benched night as 0. Runs without it: as above.
+  ADR 0039 (setting props_locked, needs points_fit; fp.model.nba_bench): replaces the points fit. No minutes move toward
+  the team total: prop players keep their implied minutes, and one factor on the fill players' pts and fg3m makes the
+  team's points equal its implied points. On a team with at least bench_split.min_props prop players the fill's minutes
+  are split again first, steeper. team_minutes.props_locked = 1 and points_scale = that factor. Runs without it: the
+  points fit.
 - Recent minutes of a prop player (shown, and used only when no prop implies minutes) count only games of the
   game day's season.
 - Team-recent minutes = his minutes in the team's last 10 final games this season / the games he PLAYED in them,
@@ -72,8 +77,8 @@ from types import MappingProxyType
 from typing import Dict, Iterable, List, Mapping, NamedTuple, Optional
 
 from fp import nba_db, nba_markets, nba_status
-from fp.model import (nba_fill, nba_minutes, nba_play_chance, nba_props, nba_ranges, nba_rates, nba_simulate, nba_team,
-                      reuse)
+from fp.model import (nba_bench, nba_fill, nba_minutes, nba_play_chance, nba_props, nba_ranges, nba_rates,
+                      nba_simulate, nba_team, reuse)
 
 
 def _team_days(con: sqlite3.Connection, team: str, game_day: str, n: int) -> List[str]:
@@ -454,8 +459,19 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     # Points fit (ADR 0019, setting points_fit): fill minutes move so the team's points equal its team total; prop
     # players' minutes move the other way inside their position group; their market stats stay. Runs whose stored
     # settings have no points_fit (before 2026-12-12) keep the old points scaling below.
+    # ADR 0039 (setting props_locked) replaces the fit: no minutes move toward the team total, the rates below do.
     points_fit = bool(settings.get("points_fit"))
-    if points_fit:
+    locked = points_fit and bool(settings.get("props_locked"))
+    bench_split = settings.get("bench_split")
+    for team in (team_game if locked else []):
+        if sum(info[p]["team"] == team for p in prop_ids) < bench_split["min_props"]:
+            continue
+        ti = team_info[team]
+        ti["fill"] = nba_bench.split(ti["fill"], chance, _recent_of(history.games, bench_split["games"], ti["fill"]),
+                                     {p for p in ti["fill"] if st.get(p, {}).get("starter") is not None}, bench_split)
+        for p, m in ti["fill"].items():
+            proj[p]["minutes"] = m
+    if points_fit and not locked:
         warn = settings.get("minutes_warning", nba_minutes.DEFAULT_MINUTES_WARNING)
         for team in team_game:
             ti = team_info[team]
@@ -496,7 +512,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
                                                          fill_starters).items():
             minutes_flags.setdefault(pid, []).append(text)
 
-    # Stats; then (old runs) points scaling of the fill players toward each team's implied points.
+    # Stats; then the fill players' pts and fg3m: to the team's implied points (ADR 0039), or toward them (old runs).
     means_of: Dict[str, Dict[str, float]] = {}
     src_of: Dict[str, Dict[str, str]] = {}
     for pid, d in proj.items():
@@ -508,11 +524,15 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
             elif d["rate"] and d["minutes"] is not None and d["rate"].get(stat) is not None:
                 means[stat], src[stat] = d["rate"][stat] * d["minutes"], "fill"
         means_of[pid], src_of[pid] = means, src
-    for team in ([] if points_fit else team_game):
+    for team in (team_game if locked or not points_fit else []):
         ti = team_info[team]
         prop_pts = sum(means_of[p].get("pts", 0.0) for p in prop_ids if info[p]["team"] == team)
         fill_pts = sum(means_of[p].get("pts", 0.0) for p in ti["fill"])
-        k, pflag = nba_minutes.points_scale(implied_pts.get(team), prop_pts, fill_pts)
+        if locked:
+            k, pflag = nba_bench.rate_factor(implied_pts.get(team), prop_pts + fill_pts, fill_pts,
+                                             bench_split["rate_range"])
+        else:
+            k, pflag = nba_minutes.points_scale(implied_pts.get(team), prop_pts, fill_pts)
         ti["points_scale"], ti["implied"] = k, implied_pts.get(team)
         if pflag:
             ti["flag"] = pflag if not ti["flag"] else ti["flag"] + "; " + pflag
@@ -576,7 +596,7 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         flagged += 1 if ti["flag"] else 0
         team_rows.append((team_game[team][0], team, nba_minutes.TEAM_MINUTES, ti["prop_min"] + fill_sum,
                           ti["prop_min"], ti["scale"], ti["points_scale"], ti["implied"], ti["flag"],
-                          sum(out_recent[team].values())))
+                          sum(out_recent[team].values()), int(locked)))
 
     n_props = len(prop_ids)
     # started games with a pre-tip run are copied, not re-modeled: drop their fresh rows, and the fresh rows of
@@ -627,7 +647,8 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [(run_id,) + r for r in fp_rows])
         con.executemany(
             "INSERT INTO team_minutes (run_id, game_id, team, target_minutes, minutes_sum, market_minutes, "
-            "fill_scale, points_scale, implied_points, flag, out_minutes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "fill_scale, points_scale, implied_points, flag, out_minutes, props_locked) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             [(run_id,) + r for r in team_rows])
         con.executemany("INSERT INTO dk_quantiles (run_id, player_id, q) VALUES (?,?,?)",
                         [(run_id,) + r for r in res["quantiles"]])
@@ -649,8 +670,8 @@ def build_market_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.da
                 (run_id, src, src, gid))
             con.execute(
                 "INSERT INTO team_minutes (run_id, game_id, team, target_minutes, minutes_sum, market_minutes, "
-                "fill_scale, points_scale, implied_points, flag, out_minutes) "
+                "fill_scale, points_scale, implied_points, flag, out_minutes, props_locked) "
                 "SELECT ?, game_id, team, target_minutes, minutes_sum, market_minutes, fill_scale, points_scale, "
-                "implied_points, flag, out_minutes FROM team_minutes WHERE run_id=? AND game_id=?",
+                "implied_points, flag, out_minutes, props_locked FROM team_minutes WHERE run_id=? AND game_id=?",
                 (run_id, src, gid))
     return run_id

@@ -4,7 +4,9 @@ simulator.
 Each game is projected again from its last run before the tip (fp.model.nba_backtest.replay), twice: as the site had
 it, and with every player prop hidden (the props-off test). Games whose inputs changed after that run are left out, as
 in every backtest re-run. Days through BACKFILL_UNTIL ran before today's fill and ranges existed or were final, so they
-are re-run with the settings in force when they are scored (raise METHOD to score them again after a settings change); later days keep their own run's settings.
+are re-run with today's _NEW_SETTINGS (raise METHOD to score them again after a change of those); later days keep
+their own run's settings. props_locked (ADR 0039) is left out of _NEW_SETTINGS: it was fitted on those days, so they keep
+the points fit.
 Nothing here writes a projection.
 """
 from __future__ import annotations

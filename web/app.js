@@ -4,7 +4,7 @@ const NON_DK=["K","LB","DB","IDP"];  // DraftKings has no kickers / IDP
 const NO_MKT=["K","LB","DB","IDP"];
 const lg=window.fpLeague;  // the Owner's ESPN leagues (league.js)
 const $=id=>document.getElementById(id);
-// NBA team flag text joins its parts with "; ": name each part by its check. "points fit ..." (ADR 0019) and
+// NBA team flag text joins its parts with "; ": name each part by its check. "points fit ..." (ADR 0019), "points under / over the ..." (ADR 0039) and
 // "points scale ..." (older runs) = the team-total check; "<name> fitted to N min (warning above W)" = a player
 // the points fit pushed over the minutes warning; anything else = the 240-minute fill.
 const flagText=f=>String(f).split("; ").map(x=>(x.indexOf("points ")===0?"Points check: ":
@@ -145,7 +145,8 @@ async function initNba(){
     const teamCell=r=>{const t=tm[r.team],w=teamFlags(t,r).concat(minFlags(r));return esc(r.team)+(w.length?` <span class="inj flag" title="${esc(w.join("\n"))}">!</span>`:"")};
     const cell=(r,s)=>{const v=r[s];if(v==null)return `<td>–</td>`;
       const src=(r.sources||{})[s];
-      if(src==="fill")return `<td class="mut" title="No prop: per-minute rate × projected minutes">${f1(v)}</td>`;
+      if(src==="fill"){const t=tm[r.team]||{},k=t.props_locked&&r.minutes_source==="fill"&&(s==="pts"||s==="fg3m")?t.points_scale:null;   // ADR 0039
+        return `<td class="mut" title="No prop: per-minute rate × projected minutes${k==null?"":` × ${k.toFixed(2)}, the factor that makes the team's points equal its team total`}">${f1(v)}</td>`}
       if(src==="market"){const n=(r.n_books||{})[s];return `<td title="Prop consensus, ${n==null?"?":n} book${n===1?"":"s"}">${f1(v)}</td>`}
       return `<td>${f1(v)}</td>`};
     $("nbaptable").innerHTML=`<table><thead><tr>`+COLS.map(c=>`<th class="${c[2]==="l"?"l":""}${psort===c[0]?" on":""}" data-k="${c[0]}"${!sal&&(c[0]==="salary"||c[0]==="value")?` title="Pick a slate to see salaries"`:c[0]==="minutes"?` title="${esc(tipMin)}"`:c[0]==="play_chance"?` title="${esc(tipChance)}"`:c[0]==="minutes_if_plays"?` title="${esc(tipIf)}"`:c[0]==="mean"?` title="${esc(DKT)}"`:PTIP[c[0]]?` title="${esc(PTIP[c[0]])}"`:""}>${c[1]}${psort===c[0]?(pdir>0?" ▲":" ▼"):""}</th>`).join("")+`</tr></thead><tbody>`+

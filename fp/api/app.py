@@ -598,10 +598,11 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
     combo_minutes (check), minutes_source 'props'|'props-thin'|'props-position'|'recent'|'fill'|'out' (status OUT: 0 minutes, mean 0, no stats, market_share None; his position's fill players take his minutes); recent_minutes of a prop player = this season only) plus status ('OUT'|'DOUBT'|'QUES'|'PROB'|'GTD'|'DTD'|None, as of the run), status_source ('rotowire'|'sleeper'|None), starter ('expected'|'confirmed'|None = RotoWire starter), props_pulled_at (when his props disappeared, None = still posted; a warning only), minutes_flag (ADR 0023: plain words on his minutes, parts joined by "; ": 'Spot starter: ...' and/or '... (flag above 1.5x)'; None = none; a warning only), play_chance and minutes_if_plays (ADR 0032: a player without props: his chance 0-1 to enter the game if he is active, and his minutes if he does; minutes = the product; None = props, OUT, or a run before it), tip_utc, injury_status (Sleeper's players.status, not the #7 status), one key per nba_db.STATS stat (mean or None = no number), sources
     {stat: 'market'|'fill'} and n_books {stat: n}. unmatched = prop names not matched to a player:
     [{name, team, rows}], most rows first. teams = the run's team_minutes rows [{team, game_id, target_minutes,
-    minutes_sum, market_minutes, fill_scale, points_scale, implied_points, flag, out_minutes (team-recent minutes of the team's OUT players)}] ([] when no run); fill_scale = fill minutes / the fill
+    minutes_sum, market_minutes, fill_scale, points_scale, implied_points, flag, out_minutes (team-recent minutes of the team's OUT players), props_locked}] ([] when no run); fill_scale = fill minutes / the fill
     players' team-recent minutes (a summary); points_scale = fitted / pre-fit fill minutes under the points fit
-    (ADR 0019; older runs: the factor on fill pts/3PM); flag = plain words, parts joined by "; ": prop minutes over
-    the target, the fill could not reach it, "points fit short by X points: ..." (older runs: "points scale
+    (ADR 0019; older runs: the factor on fill pts/3PM); props_locked 1 = prop players kept their implied minutes and
+    points_scale is the factor on the pts/3PM of the team's players without props (ADR 0039), else 0 or None; flag = plain words, parts joined by "; ": prop minutes over
+    the target, the fill could not reach it, "points fit short by X points: ...", "points under the T team total by X: ..." (props_locked) (older runs: "points scale
     clipped ..."), or "<name> fitted to M min (warning above W)"."""
     game_day = _game_day(game_day)
     con = nba_db.connect()
@@ -631,7 +632,7 @@ def nba_projections(game_day: str, run_id: Optional[int] = None):
             r["n_books"] = {x["stat"]: x["n_books"] for x in mine if x["n_books"] is not None}
         teams = [] if run_id is None else [dict(r) for r in con.execute(
             """SELECT team, game_id, target_minutes, minutes_sum, market_minutes, fill_scale, points_scale,
-               implied_points, flag, out_minutes FROM team_minutes WHERE run_id=? ORDER BY team""", (run_id,))]
+               implied_points, flag, out_minutes, props_locked FROM team_minutes WHERE run_id=? ORDER BY team""", (run_id,))]
         unmatched = [{"name": n, "team": t, "rows": k} for n, t, k in con.execute(
             """SELECT raw_name, team, COUNT(*) AS k FROM props WHERE game_day=? AND player_id IS NULL
                GROUP BY raw_name, team ORDER BY k DESC, raw_name""", (game_day,))]
@@ -691,6 +692,7 @@ class NbaSettings(BaseModel):
     rate_params: Optional[Dict[str, NbaRateParam]] = None
     recent_games: Optional[int] = Field(None, ge=1, le=82)
     points_fit: Optional[bool] = None   # ADR 0019: fit fill minutes so team points equal the team total
+    props_locked: Optional[bool] = None   # ADR 0039: prop players keep their implied minutes (needs points_fit)
     minutes_warning: Optional[float] = Field(None, ge=0, le=48)   # flag players fitted over this many minutes
     starter_minutes: Optional[float] = Field(None, ge=0, le=48)   # ADR 0023: a fill starter's baseline floor
     fill_flag_factor: Optional[float] = Field(None, gt=1, le=10)  # ADR 0023: flag fill players past this x baseline

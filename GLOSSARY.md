@@ -59,8 +59,16 @@ _Avoid_: play probability (RotoWire's injury class)
 The minutes a player without props averages in the games he enters. Chance to play x minutes if he plays = his projected minutes, the number behind DK points and the optimizer.
 
 **Points fit** (NBA):
-Fill players' minutes moved up or down so the team's projected points equal its implied points (ADR 0019): the minutes a position group's fill players lose go to that group's prop players and the other way round, never past 48; prop players' market stats stay. A player fitted over the minutes warning (setting, default 40) is flagged by name; a team the limits stop short is flagged with the gap in points.
+Replaced by the *bench match* on 2026-12-25; used by older runs and when `props_locked` is off. Fill players' minutes moved up or down so the team's projected points equal its implied points (ADR 0019): the minutes a position group's fill players lose go to that group's prop players and the other way round, never past 48; prop players' market stats stay. A player fitted over the minutes warning (setting, default 40) is flagged by name; a team the limits stop short is flagged with the gap in points.
 _Avoid_: points scale (the older half-way scaling of fill points, runs before 2026-12-12)
+
+**Locked props** (NBA):
+Prop players keep the minutes their props imply, whatever the team total says (ADR 0039, setting `props_locked`).
+_Avoid_: lock (an Optimizer player lock)
+
+**Bench match** (NBA):
+How a team meets its team total with *locked props*: one factor on the points and threes of its players without props, starters included. No minutes move. On a team with at least 5 prop players their minutes are first split again toward the men who usually play, at most 20 each (24 for a starter) unless everybody is at his limit. A team that still misses its total is flagged.
+_Avoid_: points fit (moves minutes, prop players' too)
 
 **OUT minutes**:
 An OUT player's recent minutes with his team. They are not handed out directly: his teammates' fill baselines lean on the games he missed, so whoever played more then gets more.

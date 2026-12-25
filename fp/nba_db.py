@@ -235,11 +235,14 @@ CREATE INDEX IF NOT EXISTS ix_lineups_day ON lineups(game_day, player_id);
 -- fill_scale = factor on the recent minutes of players without props; points_scale = points fit (ADR 0019):
 -- fitted / pre-fit fill minutes; runs before it: factor on fill players' pts/3PM toward the team's implied points
 -- (NULL = no implied points); flag = plain-words reason, NULL = fine.
+-- props_locked (ADR 0039) = 1: this team's prop players kept their implied minutes and points_scale = the factor on its
+-- bench's pts/3PM; 0: the points fit or older; NULL: a run before the column.
 -- out_minutes (#7) = team-recent minutes of the team's OUT players, handed to the fill players.
 CREATE TABLE IF NOT EXISTS team_minutes (
     run_id INTEGER NOT NULL, team TEXT NOT NULL, game_id TEXT,
     target_minutes REAL NOT NULL, minutes_sum REAL NOT NULL, market_minutes REAL NOT NULL,
     fill_scale REAL, points_scale REAL, implied_points REAL, flag TEXT, out_minutes REAL,
+    props_locked INTEGER,
     PRIMARY KEY (run_id, team)
 );
 
@@ -387,7 +390,7 @@ _ADDED_COLUMNS: Dict[str, List[Tuple[str, str]]] = {
     # version: it is not bumped by model-only changes, so it does not identify the projection code exactly).
     "projection_runs": [("settings", "TEXT"), ("code_version", "INTEGER")],
     "props": [("pulled_at", "TEXT")],
-    "team_minutes": [("out_minutes", "REAL")],
+    "team_minutes": [("out_minutes", "REAL"), ("props_locked", "INTEGER")],     # ADR 0039
     "ownership_runs": [("contest", "TEXT NOT NULL DEFAULT 'double_up'")],   # ADR 0035
     "cash_predictions": [("plan", "TEXT")],
 }
@@ -505,6 +508,13 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     # settings without points_fit (runs before that day) keep the old half-way points scaling of fill pts/3PM.
     "points_fit": True,
     "minutes_warning": 40.0,
+    # Props locked (ADR 0039, Owner decision 2026-12-25): prop players keep the minutes their props imply and only the
+    # points and threes of the others move to the team total. With at least min_props prop players the others' minutes are
+    # split steeper first (meaning of each number: fp.model.nba_bench). It replaces the points fit, so it needs
+    # points_fit. props_locked False, or a run's settings without this key: the points fit.
+    "props_locked": True,
+    "bench_split": {"min_props": 5, "games": 10, "power": 1.5, "power_range": [0.4, 3.0], "share": 0.25, "limit": 20.0,
+                    "limit_starter": 24.0, "rate_range": [0.3, 2.5]},
     # Fill baseline (ADR 0023, Owner decision 2026-12-13): a RotoWire starter without props has a fill baseline of
     # at least starter_minutes (spot starters with under 20 recent minutes averaged ~27 in 2023-26 box scores); the
     # old fill cap (1.5x team-recent, 40 most) is gone, and a fill player past fill_flag_factor x his baseline flags

@@ -32,6 +32,7 @@ Every constant below (stat weights aside) is PROVISIONAL, pending the Owner (and
     change in fill minutes goes the other way to that group's prop players (by minutes x share of the group, 48 hard,
     spill to all). Flags: a player over the setting minutes_warning (default 40), and a total the limits cannot
     reach (48-minute limit, fill caps, prop players alone over), with the gap in points.
+    Since ADR 0039 only with the setting props_locked off, and for older runs: fp.model.nba_bench takes its place.
   * cap_factor (team_fill, fit_points): the old fill cap factor (1.5, with 40 the most); None = no cap but 48.
   * Older runs (settings without points_fit): fill players' pts and fg3m move halfway toward the team's implied
     points, clipped 0.85-1.15 (points_scale).
