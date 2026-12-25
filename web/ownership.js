@@ -1,6 +1,6 @@
 // Projected ownership per contest type for both optimizer pages (ADR 0030, 0035). Loaded before optimizer.js; uses its esc helper.
 // ownershipBox({el, sport, dg: () => draft group on screen, redraw}) -> {load(), val(p), text(p), total(lu, other), line(lu, other)}
-// other = the lineup's total from Cash %'s field (a single entry double-up), used only for that type while this slate has no saved numbers
+// other = {own, contest}: the lineup's total from Cash %'s field, used only for that contest type while this slate has no saved numbers
 function ownershipBox(o){
   const POLL_MS=3000;
   const KEY="fp.ownContest."+o.sport,DU="double_up";
@@ -11,7 +11,7 @@ function ownershipBox(o){
   const val=p=>has(p)?V.own[p.dk_player_id]:-1;                                   // for sorting: no number last
   const text=p=>has(p)?V.own[p.dk_player_id].toFixed(1):"–";
   const none=()=>!V||!V.created_at;
-  const total=(lu,other)=>none()?(other==null||type!==DU?null:other):lu.players.reduce((a,p)=>a+(has(p)?V.own[p.dk_player_id]:0),0);
+  const total=(lu,other)=>none()?(other&&other.contest===type?other.own:null):lu.players.reduce((a,p)=>a+(has(p)?V.own[p.dk_player_id]:0),0);
   function line(lu,other){const t=total(lu,other);if(t==null)return "";
     const no=none()?[]:lu.players.filter(p=>!has(p)).map(p=>p.name);
     return `<div class="cashl"><b>Total ownership ${Math.round(t)}%</b>${type!==DU?` <span class="mut">${esc(label())}${V&&V.guess?", guess":""}</span>`:""}${no.length?` <span class="mut">without ${esc(no.join(", "))} (no number)</span>`:""}</div>`}

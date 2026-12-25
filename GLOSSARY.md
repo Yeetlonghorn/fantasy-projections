@@ -119,7 +119,7 @@ _Avoid_: 50/50 (its near twin: half the field wins a bit less than twice the fee
 DraftKings' fee taken from every contest; an edge must beat it to be +EV.
 
 **Cash %**:
-A lineup's simulated chance of finishing in a contest's paid places. For double-ups and 50/50s only.
+A lineup's simulated chance of finishing in a contest's paid places, against the simulated field of that kind of contest (single or multi entry). For double-ups and 50/50s only.
 _Avoid_: win percentage, win rate (could mean finishing 1st)
 
 **Actual EV**:

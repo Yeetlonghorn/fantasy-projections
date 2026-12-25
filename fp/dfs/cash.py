@@ -9,7 +9,8 @@ g entrants ahead, e tied and k places paid, it gets (k - g) / (e + 1) of a prize
 
 Cash % = the average of that over the simulated games. Expected profit = prize x Cash % - fee; break-even = fee /
 prize. Each lineup is judged on its own: your other lineups in the same contest are not among its opponents.
-Every player is assumed active; one ruled OUT scores 0. Before lock only. It never changes which lineups are built.
+A multi entry contest is played against the multi entry double-up field, any other against the single entry one
+(ADR 0040). Every player is assumed active; one ruled OUT scores 0. Before lock only. It never changes which lineups are built.
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ import numpy as np
 
 from fp import injuries
 from fp.dfs import entry_plan, field, ownership
-from fp.dfs.settings import DOUBLE_UP
+from fp.dfs.settings import DOUBLE_UP, DOUBLE_UP_MULTI
 from fp.model import together
 from fp.model.simulate import QUANTILES, unpack_quantiles
 
@@ -121,7 +122,7 @@ def simulate(sport: str, players: List[dict], lineups: List[List[int]], field_li
 def check_contest(contest: dict) -> dict:
     """The contest as numbers; ValueError with a plain reason when it cannot be played."""
     c = {"entries": int(contest["entries"]), "paid": int(contest["paid"]), "fee": float(contest["fee"]),
-         "prize": float(contest["prize"])}
+         "prize": float(contest["prize"]), "multi": bool(contest.get("multi"))}
     if c["entries"] < 2:
         raise ValueError("A contest needs at least 2 entries.")
     if not 1 <= c["paid"] < c["entries"]:
@@ -162,24 +163,27 @@ def load_players(con, sport: str, gid: int, run_id: int) -> List[dict]:
 _FIELD_CACHE: Dict[tuple, List[List[int]]] = {}
 
 
-def field_for(con, sport: str, gid: int, run_id: int, sl: dict, out_ids=frozenset()) -> tuple:
-    """(field lineups, where they came from): the newest saved double-up ownership update (fp.dfs.ownership, run in the
+def field_for(con, sport: str, gid: int, run_id: int, sl: dict, out_ids=frozenset(), kind: str = DOUBLE_UP) -> tuple:
+    """(field lineups, where they came from): the newest saved ownership update of this kind of double-up (fp.dfs.ownership, run in the
     background after each refresh) when it was built from this run, or from an earlier one none of whose players is
     now OUT (the field would have swapped him); otherwise the same field simulation run now and kept in memory. That
     can take minutes on a small slate."""
     r = con.execute("SELECT o.own_id, o.run_id, l.lineups FROM ownership_lineups l JOIN ownership_runs o"
-                    " ON o.own_id = l.own_id WHERE l.draft_group_id = ? AND l.contest = ?", (gid, DOUBLE_UP)).fetchone()
+                    " ON o.own_id = l.own_id WHERE l.draft_group_id = ? AND l.contest = ?", (gid, kind)).fetchone()
     if r:
         saved = json.loads(r["lineups"])
         if r["run_id"] == run_id or not any(d in out_ids for lu in saved for d in lu):
-            return saved, {"source": "saved", "own_id": r["own_id"], "run_id": r["run_id"]}
-    key = (sport, gid, run_id)
+            return saved, {"contest": kind, "source": "saved", "own_id": r["own_id"], "run_id": r["run_id"]}
+    key = (sport, gid, run_id, kind)
     if key not in _FIELD_CACHE:
         players = ownership.load_players(con, sport, gid, run_id)
-        _FIELD_CACHE.clear()
-        _FIELD_CACHE[key] = field.simulate(sport, players, ownership.settings_for(sport, sl["games"]),
-                                           ownership.N_LINEUPS, seed=gid)
-    return _FIELD_CACHE[key], {"source": "simulated"}
+        lineups = field.simulate(sport, players, ownership.settings_for(sport, sl["games"], kind),
+                                 ownership.N_LINEUPS, seed=gid)
+        for old in [k for k in list(_FIELD_CACHE) if k[:3] != key[:3]]:     # keep both kinds of the newest slate and run
+            _FIELD_CACHE.pop(old, None)
+        _FIELD_CACHE[key] = lineups
+        return lineups, {"contest": kind, "source": "simulated"}
+    return _FIELD_CACHE[key], {"contest": kind, "source": "simulated"}
 
 
 # The simulated nights of the last few Cash % requests, so the entry plan (and its slider) never simulates again.
@@ -215,7 +219,8 @@ def cash_percent(con, sport: str, gid: int, run_id: int, lineups: List[List[int]
     by_id = {p["dk_player_id"]: p for p in players}
     missing = sorted({by_id[d]["name"] for lu in lineups for d in lu
                       if d in by_id and by_id[d]["q"] is None and not by_id[d]["out"]})
-    field_lineups, source = field_for(con, sport, gid, run_id, sl, _out_ids(players))
+    field_lineups, source = field_for(con, sport, gid, run_id, sl, _out_ids(players),
+                                      DOUBLE_UP_MULTI if contest["multi"] else DOUBLE_UP)
     if not field_lineups:
         raise ValueError("The field simulation found no legal lineups for this slate.")
     won = play(sport, players, lineups, field_lineups, contest, seed=(gid, run_id))

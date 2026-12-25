@@ -141,9 +141,8 @@ def test_the_gpp_guesses_saved_before_lock_do_not_change_a_double_up_score(dbs):
     assert gpp["own"] == ownership.latest(n, 77, "gpp_150")["own"] != at_lock["own"]
 
 
-def test_a_multi_entry_double_up_is_scored_on_its_own_ownership(dbs):
-    """Its ownership measures use the multi entry numbers when they were saved before lock, else the double-up numbers
-    the site showed. Cash % plays against the single entry field either way."""
+def test_a_multi_entry_double_up_is_scored_on_its_own_field(dbs):
+    """The multi entry field when one was saved before lock, else the one double-up field the site had."""
     f, n = dbs
     P = named_players()
     slate(n, P)
@@ -157,7 +156,7 @@ def test_a_multi_entry_double_up_is_scored_on_its_own_ownership(dbs):
     contest_score.score_due(f, n)
     after = rows()
     assert after["own.popular"] != before["own.popular"]
-    assert {k: v for k, v in after.items() if k.startswith("cash.")} == {k: v for k, v in before.items() if k.startswith("cash.")}
+    assert after["cash.better"] != before["cash.better"]
 
 
 def test_lineups_not_kept_before_lock_are_simulated_again_and_checked(dbs):

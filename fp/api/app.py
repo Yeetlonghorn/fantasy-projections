@@ -1201,7 +1201,8 @@ def delete_locked_lineup(lineup_id: int):
 # --------------------------------------------------------------------------- Cash % (ADR 0029)
 class CashRequest(BaseModel):
     """Cash % of built lineups in a double-up / 50-50 (fp.dfs.cash). lineups = lists of dk_player_id; run_id = the
-    projection run the page showed. entries, paid (places paid), fee and prize (per paid place) describe the contest."""
+    projection run the page showed. entries, paid (places paid), fee and prize (per paid place) describe the contest;
+    multi = each user may enter more than once, which picks the field it is played against (ADR 0040)."""
     sport: str
     draft_group_id: int
     run_id: int
@@ -1210,12 +1211,14 @@ class CashRequest(BaseModel):
     paid: int = Field(..., ge=1)
     fee: float = Field(..., gt=0)
     prize: float = Field(..., gt=0)
+    multi: bool = False
 
 
 @app.post("/api/cash")
 def cash_percent(req: CashRequest):
     """{lineups [{cash 0-1, profit, ownership (total projected %), tagged [names], out [names]}], average, break_even, nights {bad, typical, good}
-    (how many of the lineups cash, 10th / 50th / 90th percentile), field {source 'saved'|'simulated', lineups},
+    (how many of the lineups cash, 10th / 50th / 90th percentile), field {contest 'double_up'|'double_up_multi',
+    source 'saved'|'simulated', lineups},
     missing [names without simulated numbers], cash_id (for /api/cash/plan)}. 422 with a plain reason when it cannot be worked out
     (after lock, a run without saved simulated numbers, an impossible contest). Saved before lock to be scored."""
     from fp.dfs import cash
@@ -1224,7 +1227,7 @@ def cash_percent(req: CashRequest):
     con = nba_db.connect() if req.sport == "nba" else _con()
     try:
         return cash.cash_percent(con, req.sport, req.draft_group_id, req.run_id, req.lineups,
-                                 req.model_dump(include={"entries", "paid", "fee", "prize"}))
+                                 req.model_dump(include={"entries", "paid", "fee", "prize", "multi"}))
     except ValueError as e:
         raise HTTPException(422, str(e))
     except sqlite3.OperationalError:
