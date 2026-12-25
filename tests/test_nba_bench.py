@@ -103,10 +103,11 @@ NYK_PROPS, NYK_BENCH = ("S1", "H1", "N1", "N2", "N3"), ("N4", "N5", "N6", "X1")
 
 
 def test_props_keep_their_implied_minutes_and_the_bench_alone_meets_the_total(con):
-    rows, stats, teams, _ = _run(con)
+    # box_sim off: in a whole box score (ADR 0043) a teammate's points also move a prop player's range and bonus
+    rows, stats, teams, _ = _run(con, box_sim=None)
     for p in NYK_PROPS:
         assert rows[p][7] == pytest.approx(rows[p][8])                              # minutes = implied minutes
-    plain, plain_stats, _, _ = _run(con, bench_split=dict(Q, rate_range=[1.0, 1.0]))
+    plain, plain_stats, _, _ = _run(con, box_sim=None, bench_split=dict(Q, rate_range=[1.0, 1.0]))
     for p in NYK_PROPS:                       # also N3, who has no points prop: his rate x minutes, not scaled
         assert rows[p] == plain[p] and stats[(p, "pts")] == plain_stats[(p, "pts")]
     t = teams["NYK"]
@@ -161,11 +162,21 @@ def test_an_out_prop_player_does_not_count_toward_the_five(con, monkeypatch):
     assert {p: r[7] for p, r in rows.items()} == pytest.approx(want)
 
 
+def test_whole_box_scores_leave_every_minute_and_stat_as_matched(con):
+    """ADR 0043 with 0044: the simulator draws around the matched numbers, it never moves them."""
+    rows, stats, teams, _ = _run(con)
+    plain, plain_stats, plain_teams, _ = _run(con, box_sim=None)
+    assert stats == plain_stats and teams == plain_teams
+    assert {p: r[7] for p, r in rows.items()} == {p: r[7] for p, r in plain.items()}
+    for p in NYK_PROPS + NYK_BENCH:                              # DK points: only the simulated bonus may differ
+        assert rows[p][12] - rows[p][14] == pytest.approx(plain[p][12] - plain[p][14])
+
+
 def test_without_a_team_total_the_lock_and_the_split_stay_and_no_rate_moves(con):
     con.execute("DELETE FROM team_totals WHERE team='NYK'")
     con.commit()
-    rows, stats, teams, _ = _run(con)
-    plain, plain_stats, _, _ = _run(con, bench_split=dict(Q, rate_range=[1.0, 1.0]))
+    rows, stats, teams, _ = _run(con, box_sim=None)
+    plain, plain_stats, _, _ = _run(con, box_sim=None, bench_split=dict(Q, rate_range=[1.0, 1.0]))
     assert teams["NYK"][10] == 1 and teams["NYK"][6] is None and teams["NYK"][8] is None
     of = lambda r: {k: v for k, v in r.items() if (k if isinstance(k, str) else k[0]) in NYK_PROPS + NYK_BENCH}  # noqa: E731
     assert of(rows) == of(plain) and of(stats) == of(plain_stats)
