@@ -49,6 +49,7 @@ function cashBox(o){
   }
   function line(i){const x=R&&R.lineups[i];if(!x)return "";
     const warn=(x.out.length?` <span class="err" title="Ruled OUT: scores 0">OUT: ${esc(x.out.join(", "))}</span>`:"")
+      +((x.no_props||[]).length?` <span class="err" title="No book has a prop on him this close to kickoff: projected as not playing, scores 0">No props: ${esc(x.no_props.join(", "))}</span>`:"")
       +(x.tagged.length?` <span class="tagw" title="Injury-tagged: Cash % assumes he plays">⚠ ${esc(x.tagged.join(", "))}</span>`:"");
     const n=PLAN.count(i),plan=n==null?"":`<div class="cashl">${n?`<span class="epcard">Play ×${n}</span>`:`<span class="mut">Not in the entry plan</span>`}</div>`;
     return plan+`<div class="cashl"><b>Cash ${pct(x.cash)}</b> <span class="mut">break-even ${pct(R.break_even)}</span> · <span class="${x.profit>=0?"up":"down"}">${money(x.profit)}</span> <span class="mut">expected</span>${warn}</div>`}

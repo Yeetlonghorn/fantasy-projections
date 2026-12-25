@@ -343,6 +343,7 @@ def projections(
                 "sources": sources.get(pid, {}),
                 "n_books": n_books.get(pid, {}),
                 "injury": i_,
+                "no_props": bool(r["no_props"]),     # projected as not playing: no book has a prop on him (ADR 0041)
                 "salary": salary,
                 "value": round(r["mean"] / (salary / 1000), 3) if salary else None,
             })

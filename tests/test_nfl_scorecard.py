@@ -23,7 +23,7 @@ def week(tmp_path, monkeypatch):
     monkeypatch.setattr(nfl_scorecard, "FIRST_WEEK", W)
     con = make_fixture_db(tmp_path / "fp.db")
     gid, away, home, _s, _t, ko = GAMES[1]
-    run = run_projections(con, *W, now="2026-12-06T08:00:00+00:00")
+    run = run_projections(con, *W, now="2026-12-06T08:00:00+00:00", no_props_hours=0)
     with con:
         con.execute("UPDATE projection_runs SET created_at='2026-12-06T08:00:00+00:00'")
         con.execute("INSERT INTO games (game_id, season, week, kickoff_utc, away_team, home_team, status)"

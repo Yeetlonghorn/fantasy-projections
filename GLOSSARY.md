@@ -44,6 +44,10 @@ _Avoid_: injury status (that's Sleeper's own field, one of the two sources)
 **Leftover Out** (NFL):
 An Out from last week's game with no news since the new week started. Shown as Questionable and projected as if he plays (ADR 0028).
 
+**No props** (NFL, "NO PROPS" on the page):
+A running back, receiver or tight end without a prop from any book in the last 12 hours before kickoff, while his team's props are up. Projected as not playing: 0 points (ADR 0041). Not an injury status.
+_Avoid_: out, inactive
+
 **Team fill** (NBA):
 The minutes a team's prop players leave of 240 + expected overtime (241.5), given to its players without props by their chance to play and what they play if they do, a small fitted share of it by position group (G, F, C) (ADR 0031, 0032). No cap but 48; a fill player past 1.5x his baseline is flagged. A team goes over 241.5 only when its prop players' minutes do, and is flagged.
 

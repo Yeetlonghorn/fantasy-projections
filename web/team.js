@@ -100,7 +100,7 @@
   }
 
   // ---- ESPN lineup against the optimal one
-  const WHY = { bye: "no game", out: "out", no_projection: "no projection" };
+  const WHY = { bye: "no game", out: "out", no_projection: "no projection", no_props: "no props, projected as not playing" };
   const inj = s => s ? `<span class="inj ${esc(s)}" title="${esc(s)}">${esc(s.slice(0, 4).toUpperCase())}</span>` : "";
   function slots() {
     const by = {}; L.players.forEach(p => { by[p.key] = p; });

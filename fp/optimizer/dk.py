@@ -45,7 +45,7 @@ def load_pool(con, run_id: int, draft_group_id: int) -> list[dict]:
         """SELECT s.dk_player_id, s.player_id, s.name, s.position, s.roster_positions, s.salary,
                   s.team, s.opp, s.game_id, s.kickoff_utc,
                   COALESCE(p.mean, 0) AS proj, p.sd AS sd, p.p10 AS p10, p.p90 AS p90,
-                  p.market_share AS market_share
+                  p.market_share AS market_share, p.no_props AS no_props
            FROM dk_salaries s
            LEFT JOIN fp_projections p
              ON p.player_id = s.player_id AND p.run_id = ? AND p.scoring = 'dk'
@@ -58,6 +58,7 @@ def load_pool(con, run_id: int, draft_group_id: int) -> list[dict]:
     for r in rows:
         d = {k: r[k] for k in keys}
         d["proj"] = float(d["proj"] or 0.0)
+        d["no_props"] = bool(r["no_props"])
         out.append(d)
     return out
 
@@ -227,9 +228,11 @@ def optimize(pool, n=1, *, locks=(), excludes=(), max_exposure=1.0, min_unique=1
              bring_back=0, no_opp_dst=True, max_per_team=4, min_salary=0, randomness=0.0,
              seed=None, exposures=None, slot_locks=None):
     """slot_locks {dk_player_id: slot}: lock a player in one slot (his position's, or FLEX for RB/WR/TE);
-    he is also locked into every lineup."""
+    he is also locked into every lineup. A player projected as not playing because no book has a prop on him (ADR 0041)
+    is left out unless he is locked."""
     slot_locks = check_slot_locks(pool, slot_locks)
     locks = set(locks) | set(slot_locks)
+    excludes = set(excludes) | {p["dk_player_id"] for p in pool if p.get("no_props") and p["dk_player_id"] not in locks}
 
     def model(lb, ub):
         return _solve(pool, qb_stack=qb_stack, bring_back=bring_back, no_opp_dst=no_opp_dst,

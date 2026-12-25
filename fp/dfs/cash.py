@@ -9,7 +9,8 @@ g entrants ahead, e tied and k places paid, it gets (k - g) / (e + 1) of a prize
 
 Cash % = the average of that over the simulated games. Expected profit = prize x Cash % - fee; break-even = fee /
 prize. Each lineup is judged on its own: your other lineups in the same contest are not among its opponents.
-Every player is assumed active; one ruled OUT scores 0. Before lock only. It never changes which lineups are built.
+Every player is assumed active; one ruled OUT, or projected as not playing because no book has a prop on him
+(ADR 0041), scores 0. Before lock only. It never changes which lineups are built.
 """
 from __future__ import annotations
 
@@ -134,15 +135,15 @@ def check_contest(contest: dict) -> dict:
 # --------------------------------------------------------------------------- from the database
 def load_players(con, sport: str, gid: int, run_id: int) -> List[dict]:
     """Every salary row of the slate with its projection and saved simulated numbers (q None = none saved)."""
-    status, out_col, nfl = "p.status", "p.minutes_source", {}
+    status, out_col, props_col, nfl = "p.status", "p.minutes_source", "NULL", {}
     if sport != "nba":   # the same statuses the projections use: an Out left over from last week still counts (ADR 0028)
-        status = out_col = "NULL"
+        status, out_col, props_col = "NULL", "NULL", "p.no_props"
         run = con.execute("SELECT season, week FROM projection_runs WHERE run_id = ?", (run_id,)).fetchone()
         nfl = injuries.week_statuses(con, run["season"], run["week"]) if run else {}
     rows = con.execute(
         f"""SELECT s.dk_player_id, s.player_id, s.name, s.team, s.position, s.roster_positions, s.game_id,
                    p.mean AS proj,
-                   {status} AS status, {out_col} AS minutes_source, q.q
+                   {status} AS status, {out_col} AS minutes_source, {props_col} AS no_props, q.q
             FROM dk_salaries s
             LEFT JOIN fp_projections p ON p.player_id = s.player_id AND p.run_id = ? AND p.scoring = 'dk'
             LEFT JOIN dk_quantiles q ON q.player_id = s.player_id AND q.run_id = COALESCE(p.frozen_run_id, p.run_id)
@@ -151,10 +152,12 @@ def load_players(con, sport: str, gid: int, run_id: int) -> List[dict]:
     for r in rows:
         st = r["status"] if sport == "nba" else (nfl.get(r["player_id"]) or {}).get("status")
         is_out = (st == "OUT" or r["minutes_source"] == "out") if sport == "nba" else st in NFL_OUT
+        no_props = bool(r["no_props"]) and not is_out
         out.append({"dk_player_id": r["dk_player_id"], "player_id": r["player_id"], "name": r["name"],
                     "team": r["team"], "position": r["position"], "roster_positions": r["roster_positions"],
-                    "game_id": r["game_id"], "proj": r["proj"], "out": bool(is_out),
-                    "tagged": st in (NBA_TAGGED if sport == "nba" else NFL_TAGGED),
+                    "game_id": r["game_id"], "proj": r["proj"],
+                    "out": bool(is_out) or no_props, "no_props": no_props,
+                    "tagged": st in (NBA_TAGGED if sport == "nba" else NFL_TAGGED) and not no_props,
                     "q": unpack_quantiles(r["q"]) if r["q"] is not None and r["proj"] is not None else None})
     return out
 
@@ -224,7 +227,8 @@ def cash_percent(con, sport: str, gid: int, run_id: int, lineups: List[List[int]
     for lu, r in zip(lineups, res["lineups"]):
         r["ownership"] = round(100 * sum(share[d] for d in lu) / len(field_lineups), 1)    # total, in %
         r["tagged"] = [by_id[d]["name"] for d in lu if d in by_id and by_id[d]["tagged"]]
-        r["out"] = [by_id[d]["name"] for d in lu if d in by_id and by_id[d]["out"]]
+        r["out"] = [by_id[d]["name"] for d in lu if d in by_id and by_id[d]["out"] and not by_id[d]["no_props"]]
+        r["no_props"] = [by_id[d]["name"] for d in lu if d in by_id and by_id[d]["no_props"]]
     res.update(field=dict(source, lineups=len(field_lineups)), contest=contest, run_id=run_id,
                missing=missing)
     if save:

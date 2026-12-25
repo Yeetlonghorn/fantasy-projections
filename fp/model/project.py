@@ -29,7 +29,7 @@ from fp.model import dst as dst_mod
 from fp.model import dst_sacks
 from fp.model import idp as idp_mod
 from fp.model import kicker as kicker_mod
-from fp.model import nfl_ranges, reuse
+from fp.model import nfl_ranges, no_props, reuse
 from fp.model.nfl_ranges import NflRanges, resolve_market
 from fp.model.props import market_consensus
 from fp.model.scoring import DST_WEIGHTS
@@ -285,8 +285,10 @@ def find_freeze_sources(con, season: int, week: int, games: dict, now: datetime)
 
 
 def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, notes_extra: str = "",
-                    ranges_cfg: Optional[dict] = None) -> int:
-    """ranges_cfg: player ranges to use instead of fp/model/nfl_ranges.json ({} = the old fixed ranges, ADR 0029)."""
+                    ranges_cfg: Optional[dict] = None, no_props_hours: Optional[float] = None) -> int:
+    """ranges_cfg: player ranges to use instead of fp/model/nfl_ranges.json ({} = the old fixed ranges, ADR 0029).
+    no_props_hours: hours before kickoff from which a player without any prop counts as not playing (ADR 0041), 0 =
+    never. None = as set (fp.model.no_props)."""
     notes: list[str] = []
     now_dt = _parse_ts(now) or datetime.now(timezone.utc)
     all_games = week_games(con, season, week)
@@ -342,7 +344,25 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
         by_player.setdefault(pid, {})[mkt] = (v["mean"], v["n_books"])
     inj = injuries.week_statuses(con, season, week)
     rosters = build_rosters(con, set(ctx), market, notes, inj)
-    n_carried = sum(1 for ps in rosters.values() for p in ps if (inj.get(p["pid"]) or {}).get("carried_out"))
+    absent: set[str] = set()     # no prop from any book close to kickoff: projected as not playing
+    try:
+        hours = no_props.hours_set(con) if no_props_hours is None else no_props_hours
+        prices = no_props.load_prices(con, season, week) if hours > 0 else None
+        if prices is not None:
+            for team, roster in rosters.items():
+                absent |= no_props.not_playing(roster, prices, _parse_ts(games[ctx[team]["game_id"]].get("kickoff")),
+                                               now_dt, hours)
+    except Exception as e:  # noqa: BLE001 - all teams or none
+        absent = set()
+        notes.append(f"no-props check failed, nobody left out for it: {e}")
+    if absent:
+        notes.append(f"{len(absent)} players without any prop this close to kickoff: projected as not playing")
+        for roster in rosters.values():
+            for p in roster:
+                if p["pid"] in absent:
+                    p["avail"] = 0.0
+    n_carried = sum(1 for ps in rosters.values() for p in ps
+                    if (inj.get(p["pid"]) or {}).get("carried_out") and p["pid"] not in absent)
     if n_carried:
         notes.append(f"{n_carried} offensive players Out last week, no news yet: projected as playing")
 
@@ -440,16 +460,17 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
         run_id = cur.lastrowid
         con.executemany("INSERT OR REPLACE INTO stat_projections (run_id,player_id,stat,mean,sd,source,n_books) VALUES (?,?,?,?,?,?,?)",
                         [(run_id, *r) for r in stat_rows])
-        con.executemany("INSERT OR REPLACE INTO fp_projections (run_id,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        [(run_id, *r) for r in fp_rows])
+        con.executemany("INSERT OR REPLACE INTO fp_projections (run_id,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share,no_props) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        [(run_id, *r, 1 if r[0] in absent else None) for r in fp_rows])
         con.executemany("INSERT OR REPLACE INTO dk_quantiles (run_id, player_id, q) VALUES (?,?,?)",
                         [(run_id, *r) for r in quantiles])
         con.executemany("INSERT OR REPLACE INTO sim_inputs (run_id, player_id, inputs) VALUES (?,?,?)",
                         [(run_id, *r) for r in sim_rows])
         for gid, src in frozen.items():
             con.execute("""INSERT OR REPLACE INTO fp_projections
-                           (run_id,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share,frozen_run_id)
-                           SELECT ?,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share,
+                           (run_id,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share,no_props,
+                            frozen_run_id)
+                           SELECT ?,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share,no_props,
                                   COALESCE(frozen_run_id, run_id)
                            FROM fp_projections WHERE run_id=? AND game_id=?""", (run_id, src, gid))
             con.execute("""INSERT OR REPLACE INTO stat_projections (run_id,player_id,stat,mean,sd,source,n_books)

@@ -23,7 +23,7 @@ function fastLineup(o) {
   const isBegun = p => !!p.start && new Date(p.start).getTime() <= Date.now();
   const kept = id => S.lock.has(id), zero = id => S.exp[id] != null && +S.exp[id] === 0;
   // why the page's settings leave him out ("" = they do not); a locked player always stays in
-  const outWhy = p => kept(p.id) ? "" : S.excl.has(p.id) ? "excluded" : zero(p.id) ? "Max % is 0" : o.early(p.row) ? "his game starts before the swap time" : o.low(p.row) ? "low-market players are left out" : live && isBegun(p) ? "his game has started" : "";
+  const outWhy = p => kept(p.id) ? "" : S.excl.has(p.id) ? "excluded" : zero(p.id) ? "Max % is 0" : o.early(p.row) ? "his game starts before the swap time" : p.row.no_props ? "no props: projected as not playing" : o.low(p.row) ? "low-market players are left out" : live && isBegun(p) ? "his game has started" : "";
   // A player of yours whose game has started keeps the slot he is in: DraftKings does not let him move.
   const held = slot => { mine.forEach((i, k) => { if (by.has(i) && isBegun(by.get(i)) && !slot[i]) slot[i] = SLOTS[k]; }); return slot; };
   function opts() {

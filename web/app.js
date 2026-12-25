@@ -12,6 +12,7 @@ const flagText=f=>String(f).split("; ").map(x=>(x.indexOf("points ")===0?"Points
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const st={scoring:"ppr",pos:"ALL",week:null,rows:[],sort:"rank",dir:1,q:""};
 const f1=v=>v==null?"":(+v).toFixed(1);
+const NO_PROPS="No book has a prop on him this close to kickoff, so he is projected as not playing: 0 points. If a price appears, the next refresh projects him again.";  // ADR 0041
 const STATS={QB:["pass_yds","pass_tds","pass_int","rush_yds"],RB:["rush_att","rush_yds","rush_tds","rec","rec_yds"],
  WR:["rec","rec_yds","rec_tds"],TE:["rec","rec_yds","rec_tds"],DST:[],
  ALL:["pass_yds","pass_tds","rush_yds","rush_tds","rec","rec_yds","rec_tds"],K:["fg_made","fg_made_0_39","fg_made_40_49","fg_made_50p","xp_made"],LB:["tackles"],DB:["tackles"],IDP:["tackles"],
@@ -37,15 +38,16 @@ function render(){
     if(x==null)x=-1e9;if(y==null)y=-1e9;
     return (typeof x==="string"?x.localeCompare(y):x-y)*st.dir});
   $("tbody").innerHTML=rows.map(r=>{
-    const inj=r.injury?`<span class="inj ${esc(r.injury.status)}" title="${esc((r.injury.detail||"")+(r.injury.carried_out?" · Out last week, no news yet: projected as if he plays":""))}">${esc((r.injury.status||"").slice(0,4).toUpperCase())}</span>`:"";
+    const np=r.no_props?`<span class="inj warn" title="${NO_PROPS}">NO PROPS</span>`:"";
+    const inj=r.injury?`<span class="inj ${esc(r.injury.status)}" title="${esc((r.injury.detail||"")+(r.injury.carried_out&&!r.no_props?" · Out last week, no news yet: projected as if he plays":""))}">${esc((r.injury.status||"").slice(0,4).toUpperCase())}</span>`:"";
     const stats=STATS[st.pos].map(s=>{const v=r.stats[s];if(v==null)return "<td></td>";
       const t=s.includes("yds")||s==="rush_att"?Math.round(v):f1(v);
       if((r.sources||{})[s]==="market"){const n=(r.n_books||{})[s];return `<td title="Prop consensus, ${n==null?"?":n} book${n===1?"":"s"}">${t}</td>`}
-      return `<td class="mut" title="No prop: usage model fill-in">${t}</td>`}).join("");
+      return `<td class="mut" title="${r.no_props?NO_PROPS:"No prop: usage model fill-in"}">${t}</td>`}).join("");
     const ms=r.market_share==null?"–":Math.round(r.market_share*100)+"%";
     const dk=st.scoring==="dk"?`<td>${r.salary?"$"+r.salary.toLocaleString():""}</td><td>${r.value?r.value.toFixed(2):""}</td>`:"";
     const lc=lg.rowClass(r);
-    return `<tr${lc?` class="${lc}"`:""}><td class="l mut">${r.rank} <small>${r.pos_rank||""}</small></td><td class="l"><span class="pos ${r.position==="DEF"?"DST":r.position}">${esc(r.position)}</span> ${esc(r.name)}${inj}${lg.tag(r,st.scoring)}</td>
+    return `<tr${lc?` class="${lc}"`:""}><td class="l mut">${r.rank} <small>${r.pos_rank||""}</small></td><td class="l"><span class="pos ${r.position==="DEF"?"DST":r.position}">${esc(r.position)}</span> ${esc(r.name)}${inj}${np}${lg.tag(r,st.scoring)}</td>
     <td class="l">${esc(r.team)}</td><td class="l mut">${esc(r.opp)}</td><td class="proj pl">${f1(r.proj)}${r.frozen_run_id!=null?'<span class="lock" title="Frozen at kickoff">🔒</span>':""}</td><td class="mut">${f1(r.p10)}</td><td class="mut">${f1(r.p90)}</td>${stats}${dk}${NO_MKT.includes(st.pos)?"":`<td>${ms}</td>`}</tr>`}).join("");
   $("msg").textContent=st.rows.length?(rows.length?"":"No matches."):st.scoring==="league"&&st.run?"No league points for this week: its projections were made before league scoring was added. Refresh data adds them for games that have not started.":"No projections for this week yet.";
   $("info").textContent=st.run?`run #${st.run} · ${rows.length} players`:"";
