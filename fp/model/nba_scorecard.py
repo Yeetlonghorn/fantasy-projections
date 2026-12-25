@@ -22,8 +22,8 @@ from fp.model.simulate import unpack_quantiles
 
 FIRST_DAY = "2026-12-10"            # the first day with projections
 BACKFILL_UNTIL = "2026-12-22"
-_NEW_SETTINGS = ("fill_fit", "play_chance", "ranges")
-METHOD = 2                          # raise it when the scoring below changes: every day is then scored again
+_NEW_SETTINGS = ("fill_fit", "play_chance", "ranges", "one_sided_hold")
+METHOD = 3                          # raise it when the scoring below changes: every day is then scored again
 
 
 def _by_player(res: dict, games: set) -> Dict[str, dict]:
@@ -108,7 +108,7 @@ def measure_day(con, game_day: str) -> Tuple[Dict[str, scorecard.Row], Dict[str,
     plan = nba_backtest._plan(con, game_day)
     left_out = nba_backtest._not_reproducible(con, game_day, plan)
     override = {k: nba_db.DEFAULT_SETTINGS[k] for k in _NEW_SETTINGS} if game_day <= BACKFILL_UNTIL else {}
-    cons = nba_props.consensus(con, game_day)
+    cons_of = nba_props.consensus_by_hold(con, game_day)
     past = _past_games(con, game_day)
     names = {r[0]: r[1] for r in con.execute("SELECT player_id, search_name FROM players")}
     t = scorecard.Tally()
@@ -117,7 +117,7 @@ def measure_day(con, game_day: str) -> Tuple[Dict[str, scorecard.Row], Dict[str,
 
     def keep(pid, minutes, stats):
         places[pid] = dict(stats, **({} if minutes is None else {"minutes": minutes}))
-    run = lambda **o: nba_backtest.replay(con, game_day, plan, left_out, override, o, cons)  # noqa: E731
+    run = lambda **o: nba_backtest.replay(con, game_day, plan, left_out, override, o, cons_of)  # noqa: E731
     for (games, eff, on_res), (_g, _e, off_res) in zip(run(keep_draws=keep), run(props_off=True)):
         if not on_res:
             continue
@@ -134,7 +134,8 @@ def measure_day(con, game_day: str) -> Tuple[Dict[str, scorecard.Row], Dict[str,
             unresolved |= {p["player_id"] for p in projected if p["player_id"] not in found and p["team"] in teams}
         on = _by_player(on_res, ids)
         off = _by_player(off_res, ids) if off_res else {}
-        _minutes_and_rates(t, on, off, {(r[0], r[1]): r[2] for r in off_res["stat_rows"]} if off_res else {}, cons,
+        _minutes_and_rates(t, on, off, {(r[0], r[1]): r[2] for r in off_res["stat_rows"]} if off_res else {},
+                           cons_of(nba_props.one_sided_hold(eff)),
                            nba_rates.player_rates(con, game_day, eff), box, past)
         for gid, tip, rid, _s, _c in games:
             sc = nba_backtest._score_game(con, game_day, gid, tip, rid, {}, nba_backtest.projected_rows(on_res, gid, names))

@@ -29,6 +29,10 @@ def test_two_way_and_one_way():
     assert devig.two_way_novig(-150, 130) == pytest.approx(po / (po + pu))
     assert devig.one_way_novig(-110, hold=0.05) == pytest.approx((110 / 210) / 1.05)
     assert devig.one_way_novig(200, "anytime_td") == pytest.approx((1 / 3) / 1.07)
+    # NFL one-sided props keep 4.5% (the NBA passes its own cut, ADR 0039)
+    row = {"player_id": "p", "market": "rec", "book": "dk", "fetched_at": "t", "line": 4.5, "over_price": -110,
+           "under_price": None}
+    assert props.consensus_from_rows([row])[("p", "rec")]["quotes"]["dk"] == (4.5, pytest.approx((110 / 210) / 1.045))
     # under-only quote -> 1 - fair(under)
     assert devig.novig_over(None, -110, "rec") == pytest.approx(1 - (110 / 210) / 1.045)
 

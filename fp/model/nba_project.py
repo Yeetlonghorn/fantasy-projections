@@ -221,7 +221,8 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
     settings} (rows are the tuples build_market_run inserts), or None when nothing would be written.
     settings: None = the stored NBA settings. options: {"implied_weights": {stat: weight}} replaces the
     settings' implied_weights (none there: nba_minutes.BASE_WEIGHT, runs before ADR 0018); {"keep_draws": f}: f(player_id, minutes, {stat: draws}) gets every
-    simulated player's draws (nba_simulate.simulate_player). cons: a precomputed nba_props.consensus (re-runs reuse it). freeze False: no frozen
+    simulated player's draws (nba_simulate.simulate_player). cons: a precomputed nba_props.consensus, made with the
+    settings' own one_sided_hold (re-runs reuse it). freeze False: no frozen
     copies, every game is computed fresh. snapshot {player_id: {team, status, status_source, starter}} replaces
     the day's status lookup and (for those players) the team: a re-run of an earlier run's inputs."""
     now = _aware(now)
@@ -230,8 +231,10 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         frozen, live_started = _freeze_sources(con, game_day, now)
     else:
         frozen, live_started = {}, []
+    if settings is None:
+        settings = nba_db.get_settings(con)
     if cons is None:
-        cons = nba_props.consensus(con, game_day)
+        cons = nba_props.consensus(con, game_day, nba_props.one_sided_hold(settings))
     single: Dict[str, dict] = {}   # player_id -> {stat: consensus}
     combos: Dict[str, dict] = {}   # player_id -> {combo: consensus}
     for (pid, market), c in cons.items():
@@ -267,8 +270,6 @@ def compute_run(con: sqlite3.Connection, game_day: str, now: Optional[dt.datetim
         st = {pid: {"status": s.get("status"), "source": s.get("status_source"), "starter": s.get("starter")}
               for pid, s in snapshot.items()}
     pulled = nba_status.pulled_props(con, game_day)
-    if settings is None:
-        settings = nba_db.get_settings(con)
     history = _history(con, game_day, settings)
     # Keys added 2026-12-11; a stored run's settings without them (older runs) keep the old behavior.
     out_statuses = settings.get("out_statuses", [nba_status.OUT])
