@@ -60,7 +60,7 @@ The chance that a player without props enters the game at all, given that he is 
 _Avoid_: play probability (RotoWire's injury class)
 
 **Minutes if he plays** (NBA, "If plays" on the page):
-The minutes a player without props averages in the games he enters. Chance to play x minutes if he plays = his projected minutes, the number behind DK points and the optimizer.
+The minutes a player without props averages in the games he enters. Chance to play x minutes if he plays = his projected minutes, the number behind DK points and the optimizer (which counts part of them for a Questionable player, see *Questionable share*).
 
 **Points fit** (NBA):
 Fill players' minutes moved up or down so the team's projected points equal its implied points (ADR 0019): the minutes a position group's fill players lose go to that group's prop players and the other way round, never past 48; prop players' market stats stay. A player fitted over the minutes warning (setting, default 40) is flagged by name; a team the limits stop short is flagged with the gap in points.
