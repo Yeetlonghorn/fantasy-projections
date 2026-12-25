@@ -161,7 +161,7 @@ def test_nba_settings_day_and_database_are_kept_apart(nba, nba_work, tmp_path):
     base = nba_db.get_settings(nba)
     first = _nba_run(nba, settings=base)
     other = copy.deepcopy(base)
-    other["ranges"]["stats"]["pts"]["phi"] = 4.0
+    other["ranges"]["stats"]["pts"]["shots"]["spread"] = [1.2, 1.1, 2.5]
     assert _nba_run(nba, settings=other) != first
     assert nba_work["rates"] == 1 and nba_work["ranges"] == 2      # only the ranges use that setting
     other["rate_params"]["pts"]["half_life"] = 3.0
@@ -182,7 +182,7 @@ def test_nba_settings_day_and_database_are_kept_apart(nba, nba_work, tmp_path):
 def test_nba_settings_changed_after_a_run_do_not_reach_the_saved_history(nba):
     settings = nba_db.get_settings(nba)
     first = _nba_run(nba, settings=settings)
-    settings["ranges"]["stats"]["pts"]["phi"] = 9.0                # the caller's own dict, edited in place
+    settings["ranges"]["stats"]["pts"]["shots"]["spread"][2] = 9.0   # the caller's own dict, edited in place
     assert _nba_run(nba, settings=nba_db.get_settings(nba)) == first
 
 

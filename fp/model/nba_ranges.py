@@ -7,12 +7,16 @@ it empty, keep the old ranges (minutes sd 6 and the fixed sizes of fp.model.nba_
            'props' (his role is priced) and 'fill' (it is guessed from recent minutes, so it misses by more).
   stats:   given his minutes, variance = factor x (phi x mean + tau x mean^2) (fp.model.ranges). A stat not listed
            keeps its old range.
+  points: with the part `shots` (ADR 0038) points are threes, twos and free throws, each its own count, mixed as his
+           past points were (fp.model.nba_shots). Runs stored with phi / tau for points keep that one curve.
   factor:  the player's own past misses blended with his position and everyone (fp.model.ranges.blend_factor),
            from his games before the day only: minutes against his recent-minutes average, stats against his
            per-minute rate x the minutes he played.
 
 The price solver (`resolve`) and the simulation (fp.model.nba_simulate) use the same minutes and stat ranges, so
-half of the simulated games land over a line the books price 50/50.
+half of the simulated games land over a line the books price 50/50. Not so for points built from `shots`: their average
+is the first solve's (fp.model.nba_props.solve_mean, no minutes spread) and the shots only spread the simulated games
+around it, so slightly fewer than half land over such a line (ADR 0038 says how many and why).
 """
 from __future__ import annotations
 
@@ -22,7 +26,7 @@ import numpy as np
 from scipy import special
 
 from fp import nba_db
-from fp.model import nba_rates, props, ranges
+from fp.model import nba_rates, nba_shots, props, ranges
 from fp.model.nba_simulate import MAX_MINUTES
 
 MIN_SD = 2.0
@@ -51,7 +55,7 @@ class History:
         first = "" if before is None else "AND g.game_day < ? AND g.season > ? "
         args = () if before is None else (before, nba_db.season_of(before) - nba_rates.NSEA)
         rows = con.execute(
-            "SELECT b.player_id, g.season, b.minutes, " + cols + ", g.game_day FROM box_scores b "
+            "SELECT b.player_id, g.season, b.minutes, " + cols + ", g.game_day, COALESCE(b.ftm, 0) FROM box_scores b "
             "JOIN games g ON g.game_id = b.game_id WHERE b.played = 1 AND b.minutes > 0 AND b.player_id IS NOT NULL "
             "AND g.season IS NOT NULL AND g.season_type IN (" + types + ") " + first +
             "ORDER BY g.game_day, g.game_id", args).fetchall()
@@ -63,6 +67,7 @@ class History:
         self.minutes = np.array([r[2] for r in rows], dtype=float)
         self.stats = np.array([r[3:3 + n_s] for r in rows], dtype=float).reshape(-1, n_s)
         self.day = [r[3 + n_s] for r in rows]
+        self.free_throws = np.array([r[4 + n_s] for r in rows], dtype=float)
         pos = {r[0]: nba_rates._primary_position(r[1]) for r in con.execute("SELECT player_id, position FROM players")}
         self.position = [pos.get(p) for p in self.pids]
         self._expect(nba_rates.stat_params(settings), pool_season)
@@ -100,6 +105,11 @@ class History:
             tot[p] += self.minutes[g]
             last[p] = self.season[g]
 
+    def point_sources(self) -> np.ndarray:
+        """[games, 3]: points, points from threes, points from free throws."""
+        s = nba_db.STATS.index
+        return np.stack([self.stats[:, s("pts")], 3.0 * self.stats[:, s("fg3m")], self.free_throws], axis=1)
+
     def minutes_misses(self, curve):
         """(uncapped scaled squared miss, does it count) per row, against the given minutes curve."""
         ok = (self.recent_w > MIN_RECENT_GAMES) & (self.behind >= MIN_HISTORY)
@@ -130,7 +140,16 @@ class PlayerRanges:
         self._parts = {"minutes": self.cfg["minutes"]}
         self._parts.update(self.cfg["stats"])
         self._factors = {}
+        self._mix = None                                        # [player, 2]: fp.model.nba_shots.player_mix
         for name, part in self._parts.items():
+            if "shots" in part:
+                shots, sums = part["shots"], np.zeros((0, 3))
+                if len(hist.player):
+                    _, sums, last = ranges.past_sums(hist.player, hist.season, hist.point_sources(), shots["season_decay"])
+                    sums = sums * (float(shots["season_decay"]) ** np.maximum(season - last, 0))[:, None]
+                self._mix = nba_shots.player_mix(sums, shots)
+                self._mix.flags.writeable = False
+                continue
             if name == "minutes":
                 z, ok = hist.minutes_misses(part["fill"])
             else:
@@ -144,20 +163,32 @@ class PlayerRanges:
             return float((self._parts[part].get("position") or {}).get(self._positions.get(player_id), 1.0))
         return float(self._factors[part][i])
 
+    def shots(self, player_id: str) -> Optional[Dict[str, Any]]:
+        """{"spread", "mix"} for fp.model.nba_shots, or None when points keep one curve (runs before ADR 0038)."""
+        if self._mix is None:
+            return None
+        part, i = self.cfg["stats"]["pts"]["shots"], self._ix.get(player_id)
+        return {"spread": part["spread"], "mix": part["mix"] if i is None else self._mix[i].tolist()}
+
     def minutes_sd(self, player_id: str, minutes: Optional[float], has_props: bool) -> float:
         curve = self.cfg["minutes"]["props" if has_props else "fill"]
         return float(minutes_sd(curve, minutes or 0.0, self.factor(player_id, "minutes")))
 
     def for_player(self, player_id: str, minutes: Optional[float], has_props: bool) -> Dict[str, Any]:
-        """What fp.model.nba_simulate.simulate_player needs: {"minutes_sd", "stats": {stat: (factor, phi, tau)}}."""
-        return {"minutes_sd": self.minutes_sd(player_id, minutes, has_props),
-                "stats": {s: (self.factor(player_id, s), c["phi"], c["tau"]) for s, c in self.cfg["stats"].items()}}
+        """What fp.model.nba_simulate.simulate_player needs: {"minutes_sd", "stats": {stat: (factor, phi, tau)},
+        "shots": shots()}."""
+        return {"minutes_sd": self.minutes_sd(player_id, minutes, has_props), "shots": self.shots(player_id),
+                "stats": {s: (self.factor(player_id, s), c["phi"], c["tau"]) for s, c in self.cfg["stats"].items()
+                          if "shots" not in c}}
 
     def resolve(self, single: Dict[str, Dict[str, dict]], minutes: Dict[str, Optional[float]]) -> Dict[str, Dict[str, dict]]:
         """Each player's single-stat consensus with every book's mean solved again from the same line and fair
-        price under the player's range at the given minutes. Stats that keep the old range are returned as they are."""
+        price under the player's range at the given minutes. Stats that keep the old range are returned as they are, and so
+        are points built from shots: their average stays the first solve's (ADR 0038)."""
         out = {pid: dict(by_stat) for pid, by_stat in single.items()}
         for stat, c in self.cfg["stats"].items():
+            if "shots" in c:
+                continue
             keys = [(pid, book) for pid in out if stat in out[pid] for book in out[pid][stat]["quotes"]]
             if not keys:
                 continue

@@ -465,12 +465,14 @@ DEFAULT_RATE_PARAMS: Dict[str, Dict[str, Any]] = {
 # Player ranges (ADR 0029): how far minutes and stats spread, per player (fp.model.nba_ranges). Fitted on 2024-25 to
 #   2026-27 box scores by fp.model.nba_ranges_fit; a stat missing here (tov) did not beat its old range on the seasons
 #   left out and keeps it. k = how many games everyone's range counts against the player's own past (None = his own past
-#   adds nothing); season_decay = what each older season of it counts.
+#   adds nothing); season_decay = what each older season of it counts. Since 2026-12-24 points' simulated games
+#   are threes, twos and free throws ("shots", fp.model.nba_shots) around the average of the first solve
+#   (fp.model.nba_props.solve_mean); POINTS_CURVE_DEC21 is the one curve that did both before (ADR 0038).
 DEFAULT_RANGES: Dict[str, Any] = {
     "minutes": {"k": 20.0, "season_decay": 0.5, "miss_mean": 0.9151, "position": {"C": 0.916, "PF": 0.993, "PG": 0.96,
         "SF": 1.052, "SG": 1.062}, "fill": [58.0429, -0.49576, -0.01128], "props": [49.57797, -0.25551, -0.01354]},
     "stats": {
-        "pts": {"k": 80.0, "season_decay": 1.0, "miss_mean": 0.8758, "position": {}, "phi": 2.5421, "tau": 0.0},
+        "pts": {"shots": {"mix": [0.346, 0.158], "prior": 10.0, "season_decay": 0.5, "spread": [1.084, 1.05, 2.047]}},
         "reb": {"k": 640.0, "season_decay": 0.5, "miss_mean": 0.9383, "position": {}, "phi": 1.0653, "tau": 0.00497},
         "ast": {"k": 320.0, "season_decay": 0.5, "miss_mean": 0.9065, "position": {}, "phi": 1.0866, "tau": 0.00868},
         "fg3m": {"k": None, "season_decay": 1.0, "miss_mean": 0.8397, "position": {}, "phi": 1.077, "tau": 0.0},
@@ -478,6 +480,8 @@ DEFAULT_RANGES: Dict[str, Any] = {
         "blk": {"k": None, "season_decay": 1.0, "miss_mean": 0.8008, "position": {}, "phi": 1.0191, "tau": 0.07423},
     },
 }
+POINTS_CURVE_DEC21 = {"k": 80.0, "season_decay": 1.0, "miss_mean": 0.8758, "position": {}, "phi": 2.5421, "tau": 0.0}
+RANGES_DEC21: Dict[str, Any] = dict(DEFAULT_RANGES, stats=dict(DEFAULT_RANGES["stats"], pts=POINTS_CURVE_DEC21))
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "rate_params": DEFAULT_RATE_PARAMS,
     "recent_games": 5,

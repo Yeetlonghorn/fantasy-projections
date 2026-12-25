@@ -144,7 +144,7 @@ def _history_checks(game_day: str) -> List[reuse.Check]:
     here."""
     text, whole = reuse.text, reuse.whole
     box = ([text(x) for x in ("game_id", "espn_player_id", "player_id", "team", "espn_position")] +
-           [whole(x) for x in ("starter", "played") + nba_db.STATS] + [reuse.real("minutes")])
+           [whole(x) for x in ("starter", "played", "ftm") + nba_db.STATS] + [reuse.real("minutes")])
     games = [text(x) for x in ("game_id", "game_day", "status")] + [whole(x) for x in ("season", "season_type")]
     return [
         # a game id starts with its day, so the first test finds the past games without a join; the second one adds a
