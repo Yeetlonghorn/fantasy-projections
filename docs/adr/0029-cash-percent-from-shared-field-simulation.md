@@ -3,6 +3,8 @@
 The Owner wants each optimizer lineup's chance of cashing (2026-12-21). It covers double-ups and 50/50s, NFL and NBA Classic. The lineup and the ownership field simulation's opponent lineups (ADR 0030) are scored in the same simulated games, so a popular player's big night lifts both. A fixed cash line from past contests was rejected: it ignores that overlap, and the Owner's NFL cash lines ranged from 136 to 163.
 
 > Amended by ADR 0040: a multi entry contest is played against the multi entry field.
+>
+> Amended by ADR 0048: NFL players of one game come from whole simulated games; the fitted correlations are kept for older runs.
 
 ## Decisions
 - **Ranges first.** Each stat's spread is a blend of the player's own history, his position and everyone, weighted by what predicts held-out games. Purely personal spreads were rejected: a split-half check found a clear personal pattern in NBA minutes (0.72) and points (0.50) and NFL passing yards (0.63), but almost none in rebounds (0.02).

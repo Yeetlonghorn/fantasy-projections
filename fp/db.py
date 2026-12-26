@@ -213,9 +213,18 @@ CREATE TABLE IF NOT EXISTS fp_projections (
 
 -- What a player's simulated games need besides his stat means, so any league's scoring rules can be applied to the same
 -- games later (fp.league.points). JSON: QB/RB/WR/TE {ranges}, K {rates}, DST {opp_implied}. Copied for frozen games.
+-- A QB/RB/WR/TE of a game in box_sim_inputs has {steps} instead (fp.league.rules.step_means): his games are drawn from
+-- there.
 CREATE TABLE IF NOT EXISTS sim_inputs (
     run_id INTEGER NOT NULL, player_id TEXT NOT NULL, inputs TEXT NOT NULL,
     PRIMARY KEY (run_id, player_id)
+);
+
+-- What each simulated NFL game was drawn from (fp.model.nfl_box_sim.pack, ADR 0048), so the same game can be drawn again
+-- with everybody in it. A started game keeps the row of its last run before kickoff (fp_projections.frozen_run_id).
+CREATE TABLE IF NOT EXISTS box_sim_inputs (
+    run_id INTEGER NOT NULL, game_id TEXT NOT NULL, inputs BLOB NOT NULL,
+    PRIMARY KEY (run_id, game_id)
 );
 
 -- The Owner's ESPN leagues as last read (fp.league). A failed sync only sets last_error. The ESPN sign-in

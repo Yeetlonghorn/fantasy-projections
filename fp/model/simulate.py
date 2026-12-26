@@ -1,5 +1,8 @@
 """Monte Carlo per player: stat means -> joint draws -> fantasy distribution per scoring system.
 
+Since ADR 0048 the projections draw both teams of a game together (fp.model.nfl_box_sim). This draws one player by
+himself: runs from before that, replays without it, and a game the whole-game simulation cannot draw.
+
 Structure (keeps volume and yards correlated, which drives sd and the DK 100/300-yard bonuses):
   passing:   att ~ NB(r=60); cmp ~ Bin(att, cmp%); yds ~ Gamma(1.2*cmp, ypc/1.2) (per-completion CV ~.9)
              TDs ~ Poisson(lam * (0.4 + 0.6*yds/E[yds])); INT ~ Poisson(lam * att/E[att])
@@ -34,7 +37,7 @@ FIXED_SIZE = {"pass": 60.0, "rush": 15.0, "rec": 10.0}
 FIXED_SHAPE = {"pass": 1.2, "rush": 0.7, "rec": 1.2}
 
 
-def _seed(key: str) -> int:
+def seed_of(key: str) -> int:
     return zlib.crc32(key.encode())
 
 
@@ -55,7 +58,7 @@ def _poisson(rng, lam):
     return rng.poisson(np.maximum(lam, 0.0)).astype(float)
 
 
-def _spread(ranges, group: str, volume_mean: float) -> tuple[float, float]:
+def volume_and_shape(ranges, group: str, volume_mean: float) -> tuple[float, float]:
     """(negative binomial size, gamma shape per touch) of one group."""
     size, shape = FIXED_SIZE[group], FIXED_SHAPE[group]
     r = (ranges or {}).get(group) or {}
@@ -65,14 +68,14 @@ def _spread(ranges, group: str, volume_mean: float) -> tuple[float, float]:
 
 
 def simulate_stats(means: dict, n: int = N_SIMS, seed: int | str = 0, ranges: dict | None = None) -> dict[str, np.ndarray]:
-    rng = np.random.default_rng(_seed(seed) if isinstance(seed, str) else seed)
+    rng = np.random.default_rng(seed_of(seed) if isinstance(seed, str) else seed)
     g = lambda k: float(means.get(k) or 0.0)  # noqa: E731
     d = {}
     # passing
     ma, mc, my = g("pass_att"), g("pass_cmp"), g("pass_yds")
     if ma > 0.5 and my > 0:
         mc = mc if 0 < mc < ma else 0.65 * ma
-        size, shape = _spread(ranges, "pass", ma)
+        size, shape = volume_and_shape(ranges, "pass", ma)
         att = _nb(rng, ma, size, n)
         cmp_ = rng.binomial(att.astype(int), min(mc / ma, 0.95)).astype(float)
         yds = _gamma_sum(rng, cmp_, my / mc, shape)
@@ -85,7 +88,7 @@ def simulate_stats(means: dict, n: int = N_SIMS, seed: int | str = 0, ranges: di
     # rushing
     mra, mry = g("rush_att"), g("rush_yds")
     if mra > 0.05 and mry > 0:
-        size, shape = _spread(ranges, "rush", mra)
+        size, shape = volume_and_shape(ranges, "rush", mra)
         att = _nb(rng, mra, size, n)
         yds = _gamma_sum(rng, att, mry / mra, shape)
         d.update(rush_att=att, rush_yds=yds, rush_tds=_poisson(rng, g("rush_tds") * (0.3 + 0.7 * att / mra)))
@@ -96,7 +99,7 @@ def simulate_stats(means: dict, n: int = N_SIMS, seed: int | str = 0, ranges: di
     if mr > 0.05 and mry2 > 0:
         if mt < mr:
             mt = mr / 0.7
-        size, shape = _spread(ranges, "rec", mr)    # fitted on catches: a share of targets keeps their size
+        size, shape = volume_and_shape(ranges, "rec", mr)    # fitted on catches: a share of targets keeps their size
         tgt = _nb(rng, mt, size, n)
         rec = rng.binomial(tgt.astype(int), min(mr / mt, 0.98)).astype(float)
         yds = _gamma_sum(rng, rec, mry2 / mr, shape)
@@ -130,7 +133,11 @@ def unpack_quantiles(blob: bytes) -> np.ndarray:
 
 def fantasy_distribution(means: dict, n: int = N_SIMS, seed: int | str = 0, ranges: dict | None = None) -> tuple[dict, dict]:
     """-> ({scoring: {mean, sd, p10, p50, p90}, and for dk also "q": quantile_grid}, {stat: sd})."""
-    draws = simulate_stats(means, n, seed, ranges)
+    return describe(means, simulate_stats(means, n, seed, ranges))
+
+
+def describe(means: dict, draws: dict[str, np.ndarray]) -> tuple[dict, dict]:
+    """fantasy_distribution of games already simulated."""
     out = {}
     for sc in SCORING_SYSTEMS:
         pts = points_draws(draws, sc)

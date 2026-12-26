@@ -20,10 +20,20 @@ ZERO = {k: 0.0 for k in ("pass_att", "pass_cmp", "pass_yds", "pass_tds", "rush_a
 @pytest.fixture()
 def week(tmp_path, monkeypatch):
     """The model's mini slate, projected before kickoff and played: everyone did exactly what was projected."""
+    yield from played(tmp_path, monkeypatch, True)
+
+
+@pytest.fixture()
+def old_week(tmp_path, monkeypatch):
+    """The same from before whole games (ADR 0048): every player simulated by himself."""
+    yield from played(tmp_path, monkeypatch, False)
+
+
+def played(tmp_path, monkeypatch, box_sim):
     monkeypatch.setattr(nfl_scorecard, "FIRST_WEEK", W)
     con = make_fixture_db(tmp_path / "fp.db")
     gid, away, home, _s, _t, ko = GAMES[1]
-    run = run_projections(con, *W, now="2026-12-06T08:00:00+00:00", no_props_hours=0)
+    run = run_projections(con, *W, now="2026-12-06T08:00:00+00:00", no_props_hours=0, box_sim=box_sim)
     with con:
         con.execute("UPDATE projection_runs SET created_at='2026-12-06T08:00:00+00:00'")
         con.execute("INSERT INTO games (game_id, season, week, kickoff_utc, away_team, home_team, status)"
@@ -102,7 +112,8 @@ def test_prices_fetched_after_the_run_keep_a_game_out_of_the_props_off_test(week
     assert rows["vol.pass_att"][2] == 2 and rows["total.game"][2] == 2      # its ranges still count
 
 
-def test_a_run_whose_spread_cannot_be_rebuilt_is_not_guessed(week):
+def test_a_run_whose_spread_cannot_be_rebuilt_is_not_guessed(old_week):
+    week = old_week
     with week:
         week.execute("UPDATE fp_projections SET p90=p90+1 WHERE player_id='KC_WR1'")
         week.execute("DELETE FROM dk_quantiles WHERE player_id='KC_WR1'")
@@ -110,8 +121,9 @@ def test_a_run_whose_spread_cannot_be_rebuilt_is_not_guessed(week):
     assert info["no_spread"] == 1
 
 
-def test_a_real_zero_shares_the_place_of_the_simulated_zeros(week):
+def test_a_real_zero_shares_the_place_of_the_simulated_zeros(old_week):
     """The saved spread is moved a hair to fit the mean; placed there, a 0 would look like one of his worst games ever."""
+    week = old_week
     p = next(p for p in nfl_scorecard._projected(week, 1, GAMES[1][0]) if p["player_id"] == "NYG_WR4")
     _q, draws, _stats = nfl_scorecard._spread(W, p, [None] + [nfl_scorecard.nfl_ranges.NflRanges(week, *W, {}).for_player(
         p["player_id"], p["position"])])
