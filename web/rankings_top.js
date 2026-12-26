@@ -15,7 +15,8 @@
     `<div class="rks" hidden><label>${SEARCH}</label><button aria-label="Close search">${CLOSE}</button></div>` +
     `<div class="rkf"><button aria-label="Search" aria-expanded="false">${SEARCH}</button>` +
     (nba ? chip('data-c="day"') + chip('data-c="slate"') :
-      chip('data-c="week"') + chip('data-c="scoring"', '<select aria-label="Scoring"></select>') + chip('data-c="players" hidden', '<select aria-label="Players"></select>')) + "</div>";
+      chip('data-c="week"') + chip('data-c="scoring"', '<select aria-label="Scoring"></select>') + chip('data-c="players" hidden', '<button aria-label="Players" aria-expanded="false"></button><div class="rkm" role="group" aria-label="Players to show" hidden>' +
+        Object.keys(PLAYERS).map(k => `<button data-k="${k}">${PLAYERS[k]}</button>`).join("") + "</div>")) + "</div>";
   const at = s => top.querySelector(s), chipOf = c => at(`[data-c=${c}]`);
   const alertLine = at(".rka"), row = at(".rks"), open = at(".rkf>button");
 
@@ -61,16 +62,27 @@
       mirror("scoring", [...$("tabs").children], b => b.textContent);
       const f = $("lgfilter"), players = chipOf("players");
       players.hidden = !f || f.hidden;
-      if (f) { mirror("players", [...f.children], b => PLAYERS[b.dataset.k]); players.classList.toggle("on", !!players.querySelector("select").value); }
+      if (f) {
+        const on = [...f.children].filter(b => b.classList.contains("on")).map(b => b.dataset.k);
+        menu.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(on.includes(b.dataset.k))));
+        text("players", on.length > 1 ? `${on.length} groups` : PLAYERS[on[0]]);
+        players.classList.toggle("on", !on.includes(""));
+      }
     }
     // the details are under the table on a phone, so a problem is also named on top
     const bad = moves.some(m => m.to === under && m.el.querySelector(".updwarn")), fresh = document.querySelector(".refresh .updnew");
     alertLine.hidden = !bad && !fresh;
     alertLine.textContent = bad ? "There is a problem with the data. Details are under the table." : fresh ? "New data is in. Reload the page to see it." : "";
   }
+  // ---- the players menu stays open while several are ticked; a tap elsewhere or Escape closes it
+  const menu = at(".rkm"), opener = at("[aria-label=Players]");
+  const showMenu = on => { menu.hidden = !on; opener.setAttribute("aria-expanded", String(on)); };
   if (!nba) {
     chipOf("scoring").querySelector("select").onchange = e => $("tabs").querySelector(`[data-k="${e.target.value}"]`).click();
-    chipOf("players").querySelector("select").onchange = e => $("lgfilter").querySelector(`[data-k="${e.target.value}"]`).click();
+    opener.onclick = () => showMenu(menu.hidden);
+    menu.onclick = e => { const b = e.target.closest("button"); if (b) { $("lgfilter").querySelector(`[data-k="${b.dataset.k}"]`).click(); b.focus(); } };
+    document.addEventListener("click", e => { if (e.isTrusted && !chipOf("players").contains(e.target)) showMenu(false); });
+    chipOf("players").addEventListener("keydown", e => { if (e.key === "Escape" && !menu.hidden) { showMenu(false); opener.focus(); } });
   }
   const watch = new MutationObserver(sync);
   (nba ? [$("gameday"), $("nbaslate"), $("nbadk"), q] : [$("week"), $("tabs"), $("lgbar")]).concat(document.querySelector(".refresh"))

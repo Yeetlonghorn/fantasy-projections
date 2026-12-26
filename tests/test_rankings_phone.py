@@ -40,10 +40,21 @@ def test_phone_buttons_drive_the_rankings(rankings):
     assert not page.is_visible('#pills [data-k="IDP"]') and page.evaluate(PROJ_FITS)
     assert page.evaluate("document.documentElement.scrollWidth") == 390
 
-    page.select_option("[aria-label=Players]", "mine")
+    label = lambda: page.inner_text("[data-c=players] b")   # noqa: E731
+    page.click("[aria-label=Players]")
+    page.click('.rkm [data-k="mine"]')
     mine = count()
-    assert 0 < mine < everyone and page.inner_text("[data-c=players] b") == "My players"
-    page.select_option("[aria-label=Players]", "")
+    assert 0 < mine < everyone and label() == "My players"
+    page.click('.rkm [data-k="available"]')   # the menu is still open
+    assert mine < count() <= everyone and label() == "2 groups"
+    assert page.evaluate("document.documentElement.scrollWidth") == 390
+    page.keyboard.press("Escape")
+    assert not page.is_visible(".rkm")
+    page.click("[aria-label=Players]")
+    page.click('.rkm [data-k=""]')
+    assert count() == everyone and label() == "All players"
+    page.click("header h1")
+    assert not page.is_visible(".rkm")
 
     page.click("[aria-label=Search]")
     page.fill("#q", "no such player")
@@ -56,6 +67,34 @@ def test_phone_buttons_drive_the_rankings(rankings):
     assert page.inner_text("[data-c=scoring] b") == "Standard"
     table, refresh = page.locator(".tw").bounding_box(), page.locator("#refresh").bounding_box()
     assert refresh["y"] > table["y"] + table["height"]
+
+
+def test_several_player_groups_at_once(rankings):
+    page = rankings
+    page.set_viewport_size({"width": 1360, "height": 900})
+    page.wait_for_selector("#lgfilter")
+    page.click('#pills [data-k="ALL"]')
+    count = page.locator("#tbody tr").count
+    kinds = ["mine", "available", "taken"]
+    pick = lambda k: page.click(f'#lgfilter [data-k="{k}"]')   # noqa: E731
+    on = lambda: page.eval_on_selector_all("#lgfilter .on", "bs => bs.map(b => b.dataset.k)")   # noqa: E731
+    everyone, each = count(), {}
+    for k in kinds:
+        pick(k)
+        each[k] = count()
+        assert on() == [k] and page.locator(f"#tbody tr.lg-{k}").count() == each[k]
+        pick(k)                                    # a second click takes it off again
+        assert on() == [""] and count() == everyone
+    assert min(each.values()) > 0 and sum(each.values()) == everyone
+    pick("mine")
+    pick("available")
+    assert on() == ["mine", "available"] and count() == each["mine"] + each["available"]
+    pick("taken")                                  # all three is everyone
+    assert on() == [""] and count() == everyone
+    pick("mine")
+    pick("taken")
+    pick("")
+    assert on() == [""] and count() == everyone
 
 
 def test_players_missing_from_the_numbers_are_named_under_the_table_on_a_phone(rankings):
