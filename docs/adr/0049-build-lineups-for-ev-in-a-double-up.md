@@ -9,7 +9,7 @@ The Owner asked on 2026-12-25 to choose between optimizing for EV and for projec
 - **Same rules, one copy.** The optimizer builds each lineup as before. Then players are swapped, one or two at a time, while that raises the chance to cash, checked against the optimizer's own table of rules. It also starts from the best lineups of the simulated field. Writing the rules a third time (after `fast_solver.js`, since removed) was rejected.
 - **It is a search, not a proof.** A better lineup may exist.
 - **Built on other simulated games than the ones shown.** 10,000 games pick the lineup, 4,000 different ones give its Cash %. Judging on the same games would reward luck.
-- **Randomness is off** when building for EV. It moves lineups away from the best on purpose.
+- **Randomness is off** when building for EV. It moves lineups away from the best on purpose. (Removed for both builds on 2026-12-26 at the Owner's request, with Min salary.)
 - **A Questionable NBA player sits out in 37% of the games** while the optimizer counts him at 63% (ADR 0046). The Cash % on the card still assumes he plays.
 
 ## Evidence

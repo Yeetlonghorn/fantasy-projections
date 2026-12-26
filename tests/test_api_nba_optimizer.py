@@ -163,17 +163,13 @@ def test_min_unique(client):
             assert len(set(ids(lus[a])) - set(ids(lus[b]))) >= 3
 
 
-def test_min_salary(client):
-    lus = build(client, n=10, min_salary=49500).json()["lineups"]
-    assert lus and all(49500 <= lu["salary"] <= 50000 for lu in lus)
-
-
-def test_randomness_is_reproducible_with_a_seed(client):
-    a = build(client, n=5, randomness=0.5, seed=7).json()["lineups"]
-    b = build(client, n=5, randomness=0.5, seed=7).json()["lineups"]
-    c = build(client, n=5, randomness=0.5, seed=8).json()["lineups"]
+def test_two_builds_give_the_same_lineups_best_first(client):
+    """Randomness and Min salary are gone (2026-12-26); a page from before still sends them and must not change anything."""
+    a = build(client, n=5).json()["lineups"]
+    b = build(client, n=5, randomness=0.5, seed=7, min_salary=50000).json()["lineups"]
     assert [ids(x) for x in a] == [ids(x) for x in b]
-    assert [ids(x) for x in a] != [ids(x) for x in c]
+    pts = [x["proj"] for x in a]
+    assert pts == sorted(pts, reverse=True)
 
 
 def test_exposure_sum(client):
@@ -188,7 +184,7 @@ def test_exposure_sum(client):
 
 
 def test_csv_matches_the_json_lineups(client):
-    body = {"game_day": DAY, "draft_group_id": DG, "n": 6, "randomness": 0.3, "seed": 3}
+    body = {"game_day": DAY, "draft_group_id": DG, "n": 6}
     lus = client.post("/api/nba/optimize", json=body).json()["lineups"]
     r = client.post("/api/nba/optimize/csv", json=body)
     assert r.status_code == 200 and r.text.endswith("\n")
@@ -316,9 +312,9 @@ def test_questionable_player_counts_in_part_everywhere_on_the_optimizer(client, 
     ("PROB", None, '{"questionable_share": 0.63}'), ("QUES", None, '{"questionable_share": 1}'), ("QUES", None, "{}"),
     ("QUES", None, None)])                                                          # {} and None: a run from before the setting
 def test_everyone_counts_in_full_without_a_cut(client, tmp_path, status, starter, settings):
-    before = build(client, n=5, randomness=0.3, seed=4).json()["lineups"]
+    before = build(client, n=5).json()["lineups"]
     _tag(tmp_path, status, starter, settings)
-    after = build(client, n=5, randomness=0.3, seed=4).json()["lineups"]
+    after = build(client, n=5).json()["lineups"]
     assert [ids(x) for x in after] == [ids(x) for x in before] and [x["proj"] for x in after] == [x["proj"] for x in before]
     assert _row(client, 114)["proj"] == 40.0 and _row(client, 114)["play_share"] is None
 

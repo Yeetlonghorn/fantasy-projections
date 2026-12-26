@@ -135,7 +135,7 @@ def assign_slots(players: List[dict], fixed: Optional[Dict[int, str]] = None) ->
 
 
 def optimize(pool, n=1, *, locks=(), excludes=(), exclude_teams=(), max_exposure=1.0, min_unique=1,
-             min_salary=0, randomness=0.0, seed=None, exposures: Optional[Dict] = None,
+             exposures: Optional[Dict] = None,
              slot_locks: Optional[Dict] = None, improve=None):
     """slot_locks {dk_player_id: slot}: lock a player in one slot he is eligible for (he is also locked).
     improve: see build_lineups; it also gets fits(chosen) -> the players fill the eight slots."""
@@ -187,7 +187,7 @@ def optimize(pool, n=1, *, locks=(), excludes=(), exclude_teams=(), max_exposure
             c = {zcol[(i, s)]: 1.0 for s in elig[i]}
             c[i] = -1.0
             add(c, 0, 0)
-        add({i: float(p["salary"]) for i, p in enumerate(pool)}, min_salary, CAP)
+        add({i: float(p["salary"]) for i, p in enumerate(pool)}, 0, CAP)
         for pid, s in slot_locks.items():
             add({zcol[(pidx[pid], s)]: 1.0}, 1, 1)
         nv = add_game_rows(pool, nz, add)
@@ -205,7 +205,7 @@ def optimize(pool, n=1, *, locks=(), excludes=(), exclude_teams=(), max_exposure
         improve = partial(improve, fits=lambda chosen: _seated([[slot_locks[pool[i]["dk_player_id"]]]
                           if pool[i]["dk_player_id"] in slot_locks else elig[i] for i in chosen]))
     return build_lineups(pool, n, 8, model, assemble, locks=locks, excludes=excludes, max_exposure=max_exposure,
-                         min_unique=min_unique, randomness=randomness, seed=seed, exposures=exposures, improve=improve)
+                         min_unique=min_unique, exposures=exposures, improve=improve)
 
 
 def to_dk_csv(lineups):

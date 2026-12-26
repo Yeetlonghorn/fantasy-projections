@@ -58,7 +58,7 @@ def test_single_valid():
 
 
 def test_multi_unique_and_exposure():
-    lus = optimize(POOL, 10, min_unique=3, max_exposure=0.3, seed=1)
+    lus = optimize(POOL, 10, min_unique=3, max_exposure=0.3)
     assert len(lus) == 10
     sets = [{p["dk_player_id"] for p in lu["players"]} for lu in lus]
     for lu in lus:
@@ -80,7 +80,7 @@ def test_locks_excludes_and_overrides():
 
 
 def test_stack_two_and_bring_back():
-    for lu in optimize(POOL, 3, qb_stack=2, bring_back=1, randomness=0.2, seed=3):
+    for lu in optimize(POOL, 3, qb_stack=2, bring_back=1):
         check_valid(lu, qb_stack=2)
         qb = lu["players"][0]
         assert any(p["team"] == qb["opp"] and p["position"] != "DST" for p in lu["players"][1:8])
@@ -93,7 +93,7 @@ def test_infeasible_returns_empty_or_partial():
 def test_speed_20_lineups():
     pool = make_pool(2)
     t = time.time()
-    lus = optimize(pool, 20, min_unique=2, randomness=0.3, seed=0)
+    lus = optimize(pool, 20, min_unique=2)
     assert len(lus) == 20 and time.time() - t < 30
 
 
@@ -106,7 +106,7 @@ def test_csv():
 
 def test_slot_lock_puts_a_receiver_in_flex_and_keeps_his_position_slots_full():
     wr = max((p for p in POOL if p["position"] == "WR"), key=lambda p: p["proj"])
-    for lu in optimize(POOL, 3, slot_locks={wr["dk_player_id"]: "FLEX"}, seed=2, randomness=0.2):
+    for lu in optimize(POOL, 3, slot_locks={wr["dk_player_id"]: "FLEX"}):
         check_valid(lu)
         flex = [p for p in lu["players"] if p["slot"] == "FLEX"][0]
         assert flex["dk_player_id"] == wr["dk_player_id"]
@@ -117,7 +117,7 @@ def test_slot_lock_in_own_position_keeps_him_out_of_flex():
     # the latest-kickoff RB would normally go to FLEX; locked at RB he must stay in an RB slot
     rbs = sorted((p for p in POOL if p["position"] == "RB"), key=lambda p: p["kickoff_utc"])
     late = rbs[-1]
-    for lu in optimize(POOL, 3, slot_locks={late["dk_player_id"]: "RB"}, seed=4, randomness=0.3):
+    for lu in optimize(POOL, 3, slot_locks={late["dk_player_id"]: "RB"}):
         check_valid(lu)
         slot = [p["slot"] for p in lu["players"] if p["dk_player_id"] == late["dk_player_id"]]
         assert slot == ["RB"]
@@ -152,7 +152,7 @@ def test_nba_slot_lock():
     from fp.optimizer.nba import optimize as nba_optimize
     pool = _nba_pool()
     combo = next(p for p in pool if p["roster_positions"] == "PG/SG/G/UTIL")
-    for lu in nba_optimize(pool, 3, slot_locks={combo["dk_player_id"]: "UTIL"}, randomness=0.2, seed=1):
+    for lu in nba_optimize(pool, 3, slot_locks={combo["dk_player_id"]: "UTIL"}):
         got = {p["slot"]: p["dk_player_id"] for p in lu["players"]}
         assert got["UTIL"] == combo["dk_player_id"]
     with pytest.raises(ValueError, match="cannot play C"):

@@ -1,6 +1,6 @@
 """Building for EV against building for projection (ADR 0049) on the Owner's uploaded double-ups.
 
-Each contest gets N lineups each way, no randomness, two or more players apart, from what the site had before lock
+Each contest gets N lineups each way, two or more players apart, from what the site had before lock
 (fp.dfs.contest_score). Two numbers: Cash % on 40,000 simulated games neither build saw, and what really happened: the
 lineups' real DK points against the contest's real cash line. The results file only has points for players somebody
 drafted; a lineup with anyone else is left out of the real part and counted.

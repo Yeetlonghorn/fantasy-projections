@@ -993,7 +993,7 @@ class EvContest(BaseModel):
 
 class OptimizeGoal(BaseModel):
     """optimize_for: projection = most projected points; ev = most expected profit in contest (ADR 0049), which it
-    needs. Randomness is not used for ev."""
+    needs."""
     optimize_for: Literal["projection", "ev"] = "projection"
     contest: Optional[EvContest] = None
 
@@ -1024,12 +1024,9 @@ class OptimizeRequest(OptimizeGoal):
     qb_stack: int = Field(0, ge=0, le=4)
     bring_back: int = Field(0, ge=0, le=3)
     no_opp_dst: bool = False
-    randomness: float = Field(0.0, ge=0, le=1)
     max_per_team: int = Field(4, ge=1, le=8)
-    min_salary: int = Field(0, ge=0)
     swap_utc: Optional[str] = None     # late swap: players kicking off before it are left out unless locked
     slot_locks: Dict[str, str] = {}    # dk_player_id -> slot (own position or FLEX); also locks the player
-    seed: Optional[int] = None
 
 
 def _swap_excludes(pool, swap_utc: Optional[str], locks, time_key: str) -> set:
@@ -1083,7 +1080,6 @@ def _run_optimize(req: OptimizeRequest):
             pool, n=req.n, locks=locks, excludes=excludes,
             max_exposure=req.max_exposure, min_unique=req.min_unique, qb_stack=req.qb_stack,
             bring_back=req.bring_back, no_opp_dst=req.no_opp_dst, max_per_team=req.max_per_team,
-            min_salary=req.min_salary, randomness=0.0 if improve else req.randomness, seed=req.seed,
             exposures=exposures or None, slot_locks=slot_locks or None, improve=improve,
         )
     except (ValueError, RuntimeError) as e:
@@ -1126,10 +1122,7 @@ class NbaOptimizeRequest(OptimizeGoal):
     exposures: Dict[str, float] = {}   # dk_player_id -> max exposure 0..1
     max_exposure: float = Field(1.0, gt=0, le=1)
     min_unique: int = Field(1, ge=1, le=8)
-    randomness: float = Field(0.0, ge=0, le=1)
-    min_salary: int = Field(0, ge=0, le=50000)
     slot_locks: Dict[str, str] = {}    # dk_player_id -> slot (PG..UTIL, one he is eligible for); also locks him
-    seed: Optional[int] = None
 
 
 def _nba_pool(game_day: str, draft_group_id: int, run_id: Optional[int]):
@@ -1214,9 +1207,8 @@ def _nba_run_optimize(req: NbaOptimizeRequest):
     try:
         lineups = nbaopt.optimize(
             pool, n=req.n, locks=locks, excludes=tuple(excludes), exclude_teams=teams,
-            max_exposure=req.max_exposure, min_unique=req.min_unique, min_salary=req.min_salary,
-            randomness=0.0 if improve else req.randomness, seed=req.seed, exposures=exposures or None,
-            slot_locks=slot_locks or None, improve=improve)
+            max_exposure=req.max_exposure, min_unique=req.min_unique,
+            exposures=exposures or None, slot_locks=slot_locks or None, improve=improve)
     except (ValueError, RuntimeError) as e:
         raise HTTPException(422, f"optimizer failed: {e}")
     if not lineups:
