@@ -21,6 +21,8 @@ Replay of the 14 uploaded double-ups (12 slates), with what the site had before 
 | Really cashed, projection | 1 of 4 | 3 of 5 | 17 of 38 | 36 of 54 |
 | Really cashed, EV | 1 of 4 | 4 of 7 | 17 of 39 | 33 of 55 |
 
+These runs are from before NFL games were simulated whole (ADR 0048); with those games EV has only been tried on one open slate, where it built nearly the same lineups again.
+
 The results files have points only for drafted players, so lineups with anyone else are left out of the last two rows. In a double-up the lineup with the most points is close to the one most likely to cash, so the two builds are nearly the same. Not proven.
 
 ## Consequences
