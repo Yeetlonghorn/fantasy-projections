@@ -101,7 +101,6 @@ tbody tr:hover td{background:var(--panel2)}
 .tg{padding:0 6px;font-size:12px;min-height:28px}
 .tg.lock.on{background:var(--lock);color:var(--fg)}
 .tg.excl.on{background:var(--bad);color:#fff;border-color:var(--bad)}
-.tg.mine.on{background:var(--fg);color:#fff}
 tr.locked td{background:#FFEDBF}tr.locked:hover td{background:#FFE6A3}
 tr.excluded td{color:var(--mut)}tr.excluded .pos{background:none;color:var(--mut)}tr.excluded td:first-child{text-decoration:line-through}
 td input.ex{width:46px;padding:1px 4px;min-height:28px;appearance:textfield}td input.ex::-webkit-inner-spin-button{display:none}
@@ -209,23 +208,20 @@ html.mobile .tw tr.lg-mine td:nth-child(2){background:#CFE3C0}html.mobile .tw tr
 /* phone: both lineups next to each other, names wrap, remarks on their own line */
 html.mobile .lgp td,html.mobile .lgp th{padding:4px 3px;font-size:12px}html.mobile .lgp td.l{white-space:normal}html.mobile .lgp .lgt{display:block;margin-left:0}
 html.mobile .tw .lgt{display:block;margin-left:0;max-width:170px;overflow:hidden;text-overflow:ellipsis}
-/* Two lineups side by side with the points gained or given up (fast_lineup.js, team.js) */
+/* Two lineups side by side with the points gained or given up (team.js) */
 .vsp{background:var(--panel);border:1px solid var(--fg);padding:18px clamp(12px,1.6vw,22px) 20px;margin-bottom:22px}
 .vsh{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px 24px;margin-bottom:12px}
 .vsh>div:first-child{flex:1 1 380px}.vsh h2{font-size:clamp(28px,2.9vw,38px);margin:0 0 3px}
-.vsb{display:flex;flex-wrap:wrap;gap:10px}.vsb button{min-height:48px;padding:0 18px;font-weight:700}.vsb .primary{font-size:16px}
 .vs{table-layout:fixed}.vs th{position:static;cursor:default}.vs td{height:46px;padding:2px 8px}.vs td,.vs th{text-align:left;white-space:normal}
-.vs .s{width:6.5%}.vs .y{width:29%}.vs .k{width:7%;text-align:center}.vs .g{width:25%}.vs td.s{font-weight:700}
+.vs .s{width:6.5%}.vs .y{width:29%}.vs .g{width:25%}.vs td.s{font-weight:700}
 .vs .p{display:flex;gap:4px 9px;align-items:baseline;flex-wrap:wrap}.vs .p small{font-size:13px;color:var(--mut)}.vs .p b{font-weight:700}.vs .p>strong{margin-left:auto}
 .vs .new b{color:var(--acc)}.vs .same b{font-weight:500;color:var(--mut)}
 .gain{position:relative;display:block;height:26px}.gain i{position:absolute;top:4px;height:18px;background:var(--good)}.gain.dn i{background:var(--bad)}
 .gain::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--fg)}
 .gain strong{position:absolute;top:2px;color:var(--good);white-space:nowrap}.gain.dn strong{color:var(--bad)}.gain.eq strong{font-weight:500;font-size:13px;top:3px;color:var(--mut)}
-.keep{width:44px;height:44px;min-height:0;padding:0;border:0}.keep svg{display:block;margin:auto;fill:none;stroke:var(--fg);stroke-width:2}.keep.on svg{fill:var(--lock)}
-.vsn{margin:10px 0 0}.vsn .err{margin:4px 0}.vsn p{margin:4px 0}.vsn button{min-height:34px;margin-left:6px}
-.vsw{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-top:14px}.vsw button{min-height:44px;padding:0 16px;font-weight:700}.vsw .swap{border-color:var(--acc);color:var(--acc)}
+.vsn{margin:10px 0 0}.vsn .err{margin:4px 0}.vsn p{margin:4px 0}
 html.mobile .vs td,html.mobile .vs th{padding:4px 3px;font-size:13px}html.mobile .vs .p{display:block}html.mobile .vs .p small{display:block;font-size:12px}html.mobile .vs .p>strong{display:block}
-html.mobile .vs .s{width:11%}html.mobile .vs .y{width:30%}html.mobile .vs .k{width:12.5%}html.mobile .vs .g{width:16%}html.mobile .keep{width:40px}
+html.mobile .vs .s{width:11%}html.mobile .vs .y{width:30%}html.mobile .vs .g{width:16%}
 html.mobile .vs.team .s{width:15%}html.mobile .vs.team .y{width:35%}
 html.mobile .gain::after{display:none}html.mobile .gain i{top:auto;bottom:0;height:4px;left:0!important;right:auto!important}html.mobile .gain strong{left:0!important;right:auto!important}
 /* My team (team.js) */
