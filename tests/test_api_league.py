@@ -256,3 +256,36 @@ def test_history_is_for_the_rosters_week_only(env):
     pc.post("/api/leagues/connect", json=BODY)
     assert pc.get("/api/leagues/777/history", params={"season": SEASON, "week": WEEK - 1}).json() == {"current": False}
     assert pc.get("/api/leagues/999/history", params={"season": SEASON, "week": WEEK}).status_code == 404
+
+
+@pytest.mark.parametrize("name,table", [("index.html", ".tw"), ("team.html", ".tml")])
+def test_the_scoring_note_is_closed_below_the_table_until_clicked(env, name, table):
+    from pathlib import Path
+    from urllib.parse import urlsplit
+    pw = pytest.importorskip("playwright.sync_api")
+    pc, _, site, _ = env
+    # sacks taken (stat 64) are a rule we do not project
+    site.raw["league"]["settings"]["scoringSettings"]["scoringItems"].append({"statId": 64, "points": -1.0, "pointsOverrides": {}})
+    assert pc.post("/api/leagues/connect", json=BODY).status_code == 200
+    assert pc.put("/api/leagues/777/team", json={"team_id": 1}).status_code == 200
+
+    def serve(route):
+        u = urlsplit(route.request.url)
+        r = pc.request(route.request.method, u.path + (f"?{u.query}" if u.query else ""), content=route.request.post_data)
+        route.fulfill(status=r.status_code, body=r.content, content_type=r.headers.get("content-type", ""))
+    with pw.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch()
+        except pw.Error as e:
+            pytest.skip(f"no browser: {e}")
+        page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        page.route("**/*", serve)
+        page.goto(f"http://localhost:8000/{name}")
+        note = page.locator("#lgnotes details")
+        note.wait_for()
+        assert note.locator("summary").inner_text() == "Scoring"
+        assert not note.locator("div").is_visible()
+        assert note.bounding_box()["y"] >= page.locator(table).bounding_box()["y"] + page.locator(table).bounding_box()["height"]
+        note.locator("summary").click()
+        assert "sacked (-1" in note.locator("div").inner_text()
+        browser.close()
