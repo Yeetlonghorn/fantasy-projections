@@ -48,5 +48,12 @@ def test_an_opponents_starter_without_props_is_named_as_starting_at_0(browser, e
     page.goto("http://localhost:8000/team.html")
     page.wait_for_selector("#versus h2")
     text = page.inner_text("#versus")
+    assert "to your first lock" in text
     assert "The Rivals has Buf WRthree starting at 0" in text and "no props, projected as not playing" in text
+    page.wait_for_selector("#tbody tr")
+    assert "Nobody Known" in page.inner_text("#lgnotes") and "optimal" not in page.inner_text("body").lower()
+    page.goto("http://localhost:8000/")
+    page.wait_for_selector("tr.lg-mine")
+    page.wait_for_function("document.getElementById('lgnotes').innerText.includes('Nobody Known')")
+    assert "optimal" not in page.inner_text("body").lower()
     assert errors == []

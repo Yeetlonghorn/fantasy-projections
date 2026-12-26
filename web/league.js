@@ -1,9 +1,8 @@
-// The Owner's ESPN leagues on NFL Rankings and My team: league picker, My league scoring tab, who is on which fantasy team, and the
-// optimal lineup. app.js and team.js ask window.fpLeague; without a connected league every part of it stays out of the page.
+// The Owner's ESPN leagues on NFL Rankings and My team: league picker, My league scoring tab, and who is on which
+// fantasy team. app.js and team.js ask window.fpLeague; without a connected league every part of it stays out of the page.
 window.fpLeague = (function () {
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const f1 = v => v == null ? "–" : (+v).toFixed(1);
   const TAB = "fp.rankTab", LEAGUE = "fp.league", FILTERS = [["", "All"], ["mine", "Mine"], ["available", "Available"], ["taken", "Taken"]];
   const YA = "yards allowed not included", YA_TIP = "Your league scores a defense's yards allowed. We don't project them, so they are not in these points and two close defenses may be in the wrong order.";
   const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
@@ -27,8 +26,8 @@ window.fpLeague = (function () {
     id = (list.find(l => l.league_id === want) || list[0] || {}).league_id || null;
   }
   // hooks: {changed(): league or its data changed, redraw and load; redraw(): only the filter changed;
-  // ownLineup: the page draws the lineups itself, so the panel only says why there are none}
-  async function init(h) { hooks = h; if (h.ownLineup) filter = "mine"; await reload(); bar(); }
+  // mine: the page starts on the Owner's players}
+  async function init(h) { hooks = h; if (h.mine) filter = "mine"; await reload(); bar(); }
   // Opens on My league the first time a league is there, then on the tab used last.
   const startTab = known => { const t = get(TAB); return !id ? null : t && (t === "league" || known.includes(t)) ? t : "league"; };
   const useTab = t => { if (id) put(TAB, t); };
@@ -85,15 +84,8 @@ window.fpLeague = (function () {
     };
   }
 
-  // ---- lineup panel and the notes about what the points leave out
-  const WHY = { bye: "no game", out: "", no_projection: "no projection", no_props: "no props, projected as not playing" };
+  // ---- why there is no team to show, and the notes about what the points leave out
   const yaNote = p => (p.position === "DST" || p.position === "DEF") && week && week.yards_allowed ? `<span class="lgt" title="${YA_TIP}">${YA}</span>` : "";
-  function cell(p) {
-    if (!p) return '<td class="l mut">empty</td><td></td>';
-    const inj = p.injury ? `<span class="inj ${esc(p.injury)}">${esc(p.injury.slice(0, 4).toUpperCase())}</span>` : "";
-    const ya = yaNote(p);
-    return `<td class="l">${esc(p.name)} <small class="mut">${esc(p.team || "")}</small>${inj}${WHY[p.why] ? `<span class="lgt">${WHY[p.why]}</span>` : ""}${ya}${p.started ? '<span class="lock" title="Game started: stays where he is">🔒</span>' : ""}</td><td>${f1(p.points)}</td>`;
-  }
   function panel() {
     const box = $("lgpanel"), l = cur();
     if (!on()) {
@@ -109,26 +101,15 @@ window.fpLeague = (function () {
       wireTeams(box);
       return;
     }
-    if (hooks.ownLineup) { box.innerHTML = ""; return; }
-    const by = {}; L.players.forEach(p => { by[p.key] = p; });
-    const names = ks => ks.map(k => esc(by[k].name)).join(", ");
-    const open = box.querySelector("details") ? box.querySelector("details").open : !document.documentElement.classList.contains("mobile");
-    const moved = L.start.length || L.sit.length;
-    box.innerHTML = `<details class="panel lgp"${open ? " open" : ""}><summary><b>Optimal lineup ${f1(L.optimal_points)}</b> <span class="mut">projected points · your ESPN lineup ${f1(L.current_points)}</span> ${moved ? `<b class="up">+${f1(L.gain)}</b>` : '<span class="up">your ESPN lineup is already optimal</span>'}</summary>` +
-      (moved ? `<div class="lgswap">${L.start.length ? `Start <b class="up">${names(L.start)}</b>` : ""}${L.start.length && L.sit.length ? " · " : ""}${L.sit.length ? `Bench <b>${names(L.sit)}</b>` : ""}</div>` : "") +
-      `<div class="lgtw"><table><thead><tr><th class="l">Slot</th><th class="l">ESPN lineup</th><th>Proj</th><th class="l">Optimal lineup</th><th>Proj</th></tr></thead><tbody>` +
-      L.rows.map(r => `<tr class="${r.current === r.optimal ? "" : "lgchg"}"><td class="l mut">${esc(r.slot)}</td>${cell(by[r.current])}${cell(by[r.optimal])}</tr>`).join("") +
-      `<tr class="lgtot"><td class="l">Total</td><td></td><td>${f1(L.current_points)}</td><td></td><td>${f1(L.optimal_points)}</td></tr></tbody></table></div>` +
-      lineupNotes(L) + "</details>";
+    box.innerHTML = "";
   }
-  function lineupNotes(L) {
-    const none = L.players.filter(p => p.why === "no_projection" && p.slot !== 21).map(p => p.name), um = week.unmatched;
-    return (none.length ? `<div class="mut lgnote">No projection, so left in place and not in the totals: ${esc(none.join(", "))}.</div>` : "") +
-      (um.length ? `<div class="mut lgnote">On a fantasy team but not found in our player list (${um.length}): ${esc(um.map(u => `${u.name} (${u.position}, ${u.team})`).join(", "))}. If one of them is in the table below, he wrongly shows as available.</div>` : "");
-  }
+  // Who of the fantasy teams is missing from the numbers, and the league's rules the points leave out.
   function notes(scoring) {
-    const u = scoring === "league" && week ? week.unscored : [];
-    $("lgnotes").innerHTML = u.length ? `<div class="mut lgnote">Your league also scores these, which we don't project, so they are not in the points: ${u.map(x => `${esc(x.rule)} (${x.points > 0 ? "+" : ""}${+x.points}, ${esc(x.positions.join("/"))})`).join(", ")}.</div>` : "";
+    const L = on() && week.lineup, u = scoring === "league" && week ? week.unscored : [];
+    const none = L ? L.players.filter(p => p.why === "no_projection" && p.slot !== 21).map(p => p.name) : [], um = L ? week.unmatched : [];
+    $("lgnotes").innerHTML = (none.length ? `<div class="mut lgnote">On your team without a projection, so not in its total: ${esc(none.join(", "))}.</div>` : "") +
+      (um.length ? `<div class="mut lgnote">On a fantasy team but not found in our player list (${um.length}): ${esc(um.map(u => `${u.name} (${u.position}, ${u.team})`).join(", "))}. If one of them is in the table below, he wrongly shows as available.</div>` : "") +
+      (u.length ? `<div class="mut lgnote">Your league also scores these, which we don't project, so they are not in the points: ${u.map(x => `${esc(x.rule)} (${x.points > 0 ? "+" : ""}${+x.points}, ${esc(x.positions.join("/"))})`).join(", ")}.</div>` : "");
   }
   function draw(scoring) { bar(); panel(); notes(scoring); }
 
@@ -173,5 +154,5 @@ window.fpLeague = (function () {
     if (!d.open) d.showModal();
   }
 
-  return { init, startTab, useTab, loadWeek, shows, rowClass, tag, status, draw, lineupNotes, yaNote, connect, get league() { return cur(); }, get week() { return week; }, get canConnect() { return canConnect || canSignIn; }, get failed() { return failed; }, get filter() { return filter; } };
+  return { init, startTab, useTab, loadWeek, shows, rowClass, tag, status, draw, yaNote, connect, get league() { return cur(); }, get week() { return week; }, get canConnect() { return canConnect || canSignIn; }, get failed() { return failed; }, get filter() { return filter; } };
 })();

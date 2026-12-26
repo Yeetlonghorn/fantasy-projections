@@ -199,16 +199,13 @@ tr.lg-mine td{background:#CFE3C0}tr.lg-available td{background:#E3E6F2}tr.lg-tak
 tr.lg-mine:hover td{background:#BFD9AD}tr.lg-available:hover td{background:#D5DBEE}
 html.mobile .tw tr.lg-mine td:nth-child(2){background:#CFE3C0}html.mobile .tw tr.lg-available td:nth-child(2){background:#E3E6F2}
 .lgw{font-size:11px;font-weight:700;color:var(--acc);margin-left:6px;cursor:help}.lgt{font-size:12px;color:var(--mut);margin-left:6px}
-#lgbar select{max-width:240px}#lgpanel .up{color:var(--good)}
-.lgnote{margin:0 0 8px;font-size:13px}.lgp{margin-bottom:14px;max-width:960px}.lgp summary{cursor:pointer}.lgp[open] summary{margin-bottom:8px}.lgp .lgnote{margin:8px 0 0}
-.lgswap{margin-bottom:8px}.lgp th{position:static;cursor:default}.lgtw{overflow-x:auto}.lgp .lgchg td{background:#E3E6F2}.lgp .lgtot td{font-weight:700;border:0}
+#lgbar select{max-width:240px}
+.lgnote{margin:0 0 8px;font-size:13px}
 #lgdialog{background:var(--panel);color:var(--fg);border:2px solid var(--fg);width:min(560px,calc(100vw - 24px))}#lgdialog::backdrop{background:rgba(27,33,64,.6)}
 #lgdialog h3{margin:14px 0 6px}#lgdialog label{display:flex;flex-direction:column;gap:2px;margin-bottom:8px;color:var(--mut);font-size:13px}
 .lgrow{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap}.lgrow b{flex:1}.lgbtns{display:flex;gap:8px;justify-content:flex-end}
-/* phone: both lineups next to each other, names wrap, remarks on their own line */
-html.mobile .lgp td,html.mobile .lgp th{padding:4px 3px;font-size:12px}html.mobile .lgp td.l{white-space:normal}html.mobile .lgp .lgt{display:block;margin-left:0}
 html.mobile .tw .lgt{display:block;margin-left:0;max-width:170px;overflow:hidden;text-overflow:ellipsis}
-/* Two lineups side by side with the points gained or given up (team.js) */
+/* The matchup's two lineups side by side (team.js) */
 .vsp{background:var(--panel);border:1px solid var(--fg);padding:18px clamp(12px,1.6vw,22px) 20px;margin-bottom:22px}
 .vsh{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px 24px;margin-bottom:12px}
 .vsh>div:first-child{flex:1 1 380px}.vsh h2{font-size:clamp(28px,2.9vw,38px);margin:0 0 3px}
@@ -222,7 +219,6 @@ html.mobile .tw .lgt{display:block;margin-left:0;max-width:170px;overflow:hidden
 .vsn{margin:10px 0 0}.vsn .err{margin:4px 0}.vsn p{margin:4px 0}
 html.mobile .vs td,html.mobile .vs th{padding:4px 3px;font-size:13px}html.mobile .vs .p{display:block}html.mobile .vs .p small{display:block;font-size:12px}html.mobile .vs .p>strong{display:block}
 html.mobile .vs .s{width:11%}html.mobile .vs .y{width:30%}html.mobile .vs .g{width:16%}
-html.mobile .vs.team .s{width:15%}html.mobile .vs.team .y{width:35%}
 html.mobile .gain::after{display:none}html.mobile .gain i{top:auto;bottom:0;height:4px;left:0!important;right:auto!important}html.mobile .gain strong{left:0!important;right:auto!important}
 /* My team (team.js) */
 .duel{display:flex;height:22px;margin:0 0 6px;border:1px solid var(--fg)}.duel i{background:var(--good)}.duel u{flex:1;background:var(--line)}
