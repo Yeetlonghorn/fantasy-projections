@@ -7,7 +7,7 @@ window.fpLeague = (function () {
   const YA = "yards allowed not included", YA_TIP = "Your league scores a defense's yards allowed. We don't project them, so they are not in these points and two close defenses may be in the wrong order.";
   const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const put = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { } };
-  let list = [], canConnect = false, canSignIn = false, failed = "", id = null, week = null, filter = "", hooks = {}, asked = 0;
+  let list = [], canConnect = false, canSignIn = false, failed = "", id = null, week = null, filter = new Set(), hooks = {}, asked = 0;
   const cur = () => list.find(l => l.league_id === id) || null;
   const when = iso => { const d = new Date(iso), t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) + " " + t; };
@@ -50,7 +50,13 @@ window.fpLeague = (function () {
     const o = week.owners[r.player_id];
     return !o ? { kind: "available" } : o.status === "waivers" ? { kind: "available", waivers: true } : { kind: o.status, team: o.team };
   }
-  const shows = r => !on() || !filter || status(r).kind === filter;
+  const shows = r => !on() || !filter.size || filter.has(status(r).kind);
+  // Mine, Available and Taken switch on and off, together if wanted. All clears them, and all three at once is All again.
+  const chosen = k => k ? filter.has(k) : !filter.size;
+  function choose(k) {
+    if (!k) filter.clear(); else if (!filter.delete(k)) filter.add(k);
+    if (filter.size === FILTERS.length - 1) filter.clear();
+  }
   const rowClass = r => { const s = status(r); return s ? "lg-" + s.kind : ""; };
   function tag(r, scoring) {
     const s = status(r);
@@ -69,12 +75,12 @@ window.fpLeague = (function () {
     }
     el.hidden = false;
     el.innerHTML = (list.length > 1 ? `<label class="mut">League <select id="lgpick">${list.map(x => `<option value="${x.league_id}"${x.league_id === id ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>` : `<b>${esc(l.name)}</b>`) +
-      `<span class="pills" id="lgfilter"${on() && !hooks.noList ? "" : " hidden"}>${FILTERS.map(([k, t]) => `<button data-k="${k}" class="${k === filter ? "on" : ""}">${t}</button>`).join("")}</span>` +
+      `<span class="pills" id="lgfilter" role="group" aria-label="Players"${on() && !hooks.noList ? "" : " hidden"}>${FILTERS.map(([k, t]) => `<button data-k="${k}" class="${chosen(k) ? "on" : ""}" aria-pressed="${chosen(k)}">${t}</button>`).join("")}</span>` +
       `<button id="lgsync" title="Read rosters, lineups and scoring rules from ESPN again">Sync ESPN</button>` +
       (canConnect ? '<button id="lgconnect">Leagues…</button>' : "") +
       (l.last_error ? `<span class="updwarn">ESPN sync failed: ${esc(l.last_error)} Showing the rosters of ${esc(when(l.synced_at))}.${canSignIn && /sign-in/.test(l.last_error) ? ` <a href="espn-signin.html?league=${l.league_id}">Sign in to ESPN again</a>` : ""}</span>` : `<span class="mut">Synced ${esc(when(l.synced_at))}</span>`);
     if ($("lgpick")) $("lgpick").onchange = e => { id = e.target.value; put(LEAGUE, id); bar(); hooks.changed(); };
-    $("lgfilter").querySelectorAll("button").forEach(b => b.onclick = () => { filter = b.dataset.k; bar(); hooks.redraw(); });
+    $("lgfilter").querySelectorAll("button").forEach(b => b.onclick = () => { const k = b.dataset.k; choose(k); bar(); $("lgfilter").querySelector(`[data-k="${k}"]`).focus(); hooks.redraw(); });
     if ($("lgconnect")) $("lgconnect").onclick = dialog;
     $("lgsync").onclick = async e => {
       const b = e.target; b.disabled = true; b.textContent = "Syncing…";
@@ -155,5 +161,5 @@ window.fpLeague = (function () {
     if (!d.open) d.showModal();
   }
 
-  return { init, startTab, useTab, loadWeek, shows, rowClass, tag, status, draw, yaNote, connect, get league() { return cur(); }, get week() { return week; }, get canConnect() { return canConnect || canSignIn; }, get failed() { return failed; }, get filter() { return filter; } };
+  return { init, startTab, useTab, loadWeek, shows, rowClass, tag, status, draw, yaNote, connect, get league() { return cur(); }, get week() { return week; }, get canConnect() { return canConnect || canSignIn; }, get failed() { return failed; } };
 })();

@@ -84,7 +84,8 @@ def test_the_player_list_is_only_on_rankings(browser, env):  # noqa: F811
         page.wait_for_selector("[aria-label=Players]" if phone else "#lgfilter")
         assert "which we don't project" in page.text_content("#lgnotes")   # closed under "Scoring"
         if phone:
-            page.select_option("[aria-label=Players]", "mine")
+            page.click("[aria-label=Players]")
+            page.click('.rkm [data-k="mine"]')
         else:
             page.click('#lgfilter [data-k="mine"]')
         assert "on" in page.get_attribute('#lgfilter [data-k="mine"]', "class")
