@@ -254,15 +254,20 @@ def _is_out(status: Optional[str], roster_status: Optional[str]) -> bool:
 def roster(con: sqlite3.Connection, league: Dict[str, Any], run_id: Optional[int], now: datetime,
            team_id: Optional[int] = None) -> List[Dict[str, Any]]:
     """A fantasy team's players (not given: the Owner's) with what decides the lineup: points (None = no projection), why
-    they are 0 or missing, whether their game has started; final = ESPN's points once his game was over at the sync."""
+    they are 0 or missing, whether their game has started; final = ESPN's points once his game was over at the sync; game =
+    {opp, home, score}, None = no game, score = [his team's, the opponent's] once it is over."""
     season, week = league["season"], league["week"]
     proj = points.league_points(con, run_id, league_rules(league)) if run_id is not None else {}
-    kickoff, any_games = {}, False
-    for g in con.execute("SELECT away_team, home_team, kickoff_utc, status FROM games WHERE season=? AND week=?",
-                         (season, week)):
+    kickoff, game, any_games = {}, {}, False
+    for g in con.execute("SELECT away_team, home_team, kickoff_utc, status, away_score, home_score FROM games"
+                         " WHERE season=? AND week=?", (season, week)):
         any_games = True
         if (g["status"] or "") not in NO_GAME:
             kickoff[g["away_team"]] = kickoff[g["home_team"]] = _utc(g["kickoff_utc"])
+            for us, them in (("home", "away"), ("away", "home")):
+                score = [g[us + "_score"], g[them + "_score"]]
+                game[g[us + "_team"]] = {"opp": g[them + "_team"], "home": us == "home",
+                                         "score": score if g["status"] == "final" and None not in score else None}
     injury = injuries.week_statuses(con, season, week)
     no_props = {r[0] for r in con.execute("SELECT player_id FROM fp_projections WHERE run_id=? AND scoring='ppr'"
                                           " AND no_props=1", (run_id,))}
@@ -287,7 +292,7 @@ def roster(con: sqlite3.Connection, league: Dict[str, Any], run_id: Optional[int
                     "position": r["position"], "team": team, "slot": r["slot"], "eligible": json.loads(r["eligible"]),
                     "points": pts, "why": why, "plays": why is None, "started": started, "final": r["points"],
                     "injury": tag or (r["roster_status"] if why == "out" else None),
-                    "kickoff_utc": _iso(ko) if ko else None})
+                    "kickoff_utc": _iso(ko) if ko else None, "game": game.get(team)})
     return out
 
 

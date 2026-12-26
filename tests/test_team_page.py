@@ -74,7 +74,7 @@ def test_the_player_list_is_only_on_rankings(browser, env):  # noqa: F811
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.route("**/*", answer)
         page.goto("http://localhost:8000/team.html")
-        page.wait_for_selector("#versus h2")
+        page.wait_for_selector("#moved *")
         assert page.inner_text("#moved") and page.is_visible("#lgsync")
         assert not page.is_visible("#lgfilter") and page.locator("#tbody, #pills, #q, #lgnotes").count() == 0
         page.click('#range [data-k="week"]')
