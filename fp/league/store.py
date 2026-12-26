@@ -89,7 +89,7 @@ def match(con: sqlite3.Connection, players: List[Dict[str, Any]]) -> None:
 def _save(con: sqlite3.Connection, league_id: str, league: Dict[str, Any], at: datetime, new: bool) -> None:
     match(con, league["players"])
     with _write, con:
-        old = con.execute("SELECT my_team_id, synced_at FROM leagues WHERE league_id=?", (league_id,)).fetchone()
+        old = con.execute("SELECT my_team_id, synced_at, season, week FROM leagues WHERE league_id=?", (league_id,)).fetchone()
         if old is None and not new:
             return      # removed while it was being read
         if old is not None and old["synced_at"] > _iso(at):
@@ -102,6 +102,16 @@ def _save(con: sqlite3.Connection, league_id: str, league: Dict[str, Any], at: d
         final = {t for g in con.execute("SELECT away_team, home_team FROM games WHERE season=? AND week=? AND status='final'",
                                         (league["season"], league["week"])) for t in g}
         team_of = {r[0]: r[1] for r in con.execute("SELECT player_id, team FROM players")}
+        # when his points were first there; stored before that was kept: at the latest at the sync that stored them
+        since = {} if old is None or (old["season"], old["week"]) != (league["season"], league["week"]) else {
+            r["espn_id"]: r["points_at"] or old["synced_at"] for r in con.execute(
+                "SELECT espn_id, points_at FROM league_players WHERE league_id=? AND points IS NOT NULL", (league_id,))}
+
+        def ended(p: Dict[str, Any]) -> Tuple[Optional[float], Optional[str]]:
+            team = team_of.get(p["player_id"]) if p["player_id"] else p["nfl_team"]
+            if team not in final or p["points"] is None:
+                return None, None
+            return p["points"], since.get(p["espn_id"], _iso(at))
         for t in ("leagues", "league_teams", "league_players"):
             con.execute(f"DELETE FROM {t} WHERE league_id=?", (league_id,))
         con.execute("""INSERT INTO leagues (league_id, season, week, name, my_team_id, slots, scoring, synced_at, matchups)
@@ -112,11 +122,10 @@ def _save(con: sqlite3.Connection, league_id: str, league: Dict[str, Any], at: d
                         [(league_id, t["team_id"], t["name"]) for t in league["teams"]])
         con.executemany("""INSERT OR REPLACE INTO league_players
                            (league_id, espn_id, team_id, player_id, name, position, nfl_team, slot, eligible, locked,
-                            points)
-                           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                            points, points_at)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                         [(league_id, p["espn_id"], p["team_id"], p["player_id"], p["name"], p["position"], p["nfl_team"],
-                          p["slot"], json.dumps(p["eligible"]), int(p["locked"]),
-                          p["points"] if (team_of.get(p["player_id"]) if p["player_id"] else p["nfl_team"]) in final else None)
+                          p["slot"], json.dumps(p["eligible"]), int(p["locked"]), *ended(p))
                          for p in league["players"]])
 
 
@@ -254,7 +263,7 @@ def _is_out(status: Optional[str], roster_status: Optional[str]) -> bool:
 def roster(con: sqlite3.Connection, league: Dict[str, Any], run_id: Optional[int], now: datetime,
            team_id: Optional[int] = None) -> List[Dict[str, Any]]:
     """A fantasy team's players (not given: the Owner's) with what decides the lineup: points (None = no projection), why
-    they are 0 or missing, whether their game has started; final = ESPN's points once his game was over at the sync; game =
+    they are 0 or missing, whether their game has started; final = ESPN's points once his game was over at the sync, final_at = the first sync that had them; game =
     {opp, home, score}, None = no game, score = [his team's, the opponent's] once it is over."""
     season, week = league["season"], league["week"]
     proj = points.league_points(con, run_id, league_rules(league)) if run_id is not None else {}
@@ -291,6 +300,7 @@ def roster(con: sqlite3.Connection, league: Dict[str, Any], run_id: Optional[int
         out.append({"key": r["espn_id"], "player_id": pid, "name": r["full_name"] or r["name"],
                     "position": r["position"], "team": team, "slot": r["slot"], "eligible": json.loads(r["eligible"]),
                     "points": pts, "why": why, "plays": why is None, "started": started, "final": r["points"],
+                    "final_at": (r["points_at"] or league["synced_at"]) if r["points"] is not None else None,
                     "injury": tag or (r["roster_status"] if why == "out" else None),
                     "kickoff_utc": _iso(ko) if ko else None, "game": game.get(team)})
     return out

@@ -10,4 +10,4 @@ The Owner asked for the chance to beat this week's opponent once an ESPN league 
 - **Finished games count ESPN's points. A game being played counts the projection from before kickoff**, and the page names those players. We have no model of the rest of a game, and points so far without one would be a guess.
 - **Matchups of several weeks show the chance to lead after this week.** Later weeks have no projections, so a chance to win the whole matchup would be made up.
 - **A tie counts half.** Leagues' own tie rules are not read.
-- **"Not proven yet" stays on the page** until enough saved matchups have been scored. Every sync saves the chance for each kickoff to come.
+- **"Not proven yet" is not on the page** (Owner, 2026-12-26; it was until then). It still holds until enough saved matchups have been scored, and `docs/status/league.md` says so. Every sync saves the chance for each kickoff to come.

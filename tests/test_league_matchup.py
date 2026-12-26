@@ -130,3 +130,21 @@ def test_old_databases_get_the_new_columns(tmp_path):
     for table, col in (("leagues", "matchups"), ("league_players", "points"), ("league_lineups", "matchup")):
         assert col in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
     c.close()
+
+
+def test_the_time_a_finished_players_points_came_in_is_kept(con, site):  # noqa: F811
+    con.execute("UPDATE games SET status='final' WHERE game_id='2026_13_NYG_PHI'")
+    site.raw = fake_espn.answer(mine=[fake_espn.played(e, 30.5) if e["playerId"] in (8, 1) else e for e in fake_espn.MINE])
+    connected(con)
+
+    def at():
+        return {r["espn_id"]: r["points_at"] for r in con.execute("SELECT espn_id, points_at FROM league_players")}
+    first = at()
+    assert first[8] and first[1] is None                    # 1: his game is not over
+    con.execute("UPDATE games SET status='final'")
+    store.connect_league(con, "777", SEASON, SIGN_IN, EARLY)
+    assert at()[8] == first[8] and at()[1] == store._iso(EARLY) > first[8]
+    con.execute("UPDATE league_players SET points_at=NULL")   # stored by an older version: by its last sync at the latest
+    league = store.get(con, "777")
+    run = db.latest_run_id(con, SEASON, WEEK)
+    assert {p["final_at"] for p in store.roster(con, league, run, EARLY) if p["final"] is not None} == {store._iso(EARLY)}
