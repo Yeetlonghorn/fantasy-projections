@@ -373,6 +373,17 @@ def _only_here(request: Request) -> None:
         raise HTTPException(403, "Do this in a browser on the PC that runs the site, at http://localhost")
 
 
+def _from_tailscale(host: str) -> bool:
+    """The address behind a request that came through Tailscale's proxy. The proxy connects from this computer, but
+    uvicorn then puts the visitor's Tailscale address in its place (it does so only for connections from here)."""
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip in ipaddress.ip_network("100.64.0.0/10" if ip.version == 4 else "fd7a:115c:a1e0::/48")
+
+
 def _may_sign_in(request: Request) -> bool:
     """This PC, or one of the Owner's own devices over Tailscale: its proxy runs here, says who is asking (it drops that
     header when a visitor sends it) and encrypts the way. Not the home network, which reaches the site unencrypted."""
@@ -381,7 +392,7 @@ def _may_sign_in(request: Request) -> bool:
         return True
     host = request.headers.get("host", "")
     origin = request.headers.get("origin")
-    return bool(request.client and request.client.host in ("127.0.0.1", "::1")
+    return bool(request.client and _from_tailscale(request.client.host)
                 and request.headers.get("tailscale-user-login")
                 and (urlsplit("//" + host).hostname or "").endswith(".ts.net")
                 and (origin is None or urlsplit(origin).netloc == host))
