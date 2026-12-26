@@ -230,9 +230,18 @@ html.mobile .vs.team .s{width:15%}html.mobile .vs.team .y{width:35%}
 html.mobile .gain::after{display:none}html.mobile .gain i{top:auto;bottom:0;height:4px;left:0!important;right:auto!important}html.mobile .gain strong{left:0!important;right:auto!important}
 /* My team (team.js) */
 .duel{display:flex;height:22px;margin:0 0 6px;border:1px solid var(--fg)}.duel i{background:var(--good)}.duel u{flex:1;background:var(--line)}
-.duels{display:flex;justify-content:space-between;gap:16px;font-weight:700;margin-bottom:10px}.duels span:last-child{text-align:right}
-.vs.pair .s{width:10%}.vs.pair .y{width:45%}html.mobile .vs.pair .s{width:16%}html.mobile .vs.pair .y{width:42%}
-#versus summary{cursor:pointer;font-weight:700;min-height:34px}
+.duels{display:flex;justify-content:space-between;gap:16px;font-weight:700}
+/* the matchup, laid out as in ESPN's app: names outside, points beside the slot in the middle */
+#versus{background:none;border:0;padding:0;max-width:860px;margin-left:auto;margin-right:auto}
+.mh{background:var(--panel);border:1px solid var(--fg);padding:12px 14px}.mo{margin-top:6px}
+.mt{display:flex;justify-content:space-between;gap:16px;margin-bottom:10px}.mt>div{min-width:0;overflow-wrap:anywhere}.mt>div:last-child{text-align:right}
+.mt h2{font:700 15px/1.3 'Libre Franklin','Segoe UI',Roboto,sans-serif;margin:0}.mt strong{display:block;font:900 48px/1 var(--head)}.mt small,.ml small{display:block;font-size:12px;color:var(--mut)}
+.ml{list-style:none;margin:0;padding:0}.ml li{display:grid;grid-template-columns:minmax(0,1fr) 40px minmax(0,1fr);margin-top:6px}
+.ms{display:grid;place-items:center;font-size:12px;font-weight:700;text-align:center}
+.mc{display:flex;justify-content:space-between;align-items:center;gap:6px;min-width:0;min-height:52px;padding:7px 10px;background:var(--panel)}
+.mc:last-child{flex-direction:row-reverse}.mc:last-child .mn,.mc:first-child .mp{text-align:right}
+.mn{min-width:0;overflow-wrap:anywhere}.mn i{font-style:normal;font-size:11px;color:var(--mut)}.mn .lgt{margin:0}.mp{flex:none}.mp strong{font-size:16px}
+html.mobile .mc{padding:7px 6px;font-size:13px}html.mobile .ml small{font-size:11px}html.mobile .mn i{font-size:10px}html.mobile .mn .inj{margin-left:3px;padding:0 3px}html.mobile .ml li{grid-template-columns:minmax(0,1fr) 30px minmax(0,1fr)}
 #lgpanel.lead .lgnote{font-size:17px;color:var(--fg)}
 .tmtop{display:flex;flex-wrap:wrap;gap:24px 36px;align-items:flex-start;margin-bottom:24px}
 .tmtop>section{min-width:0}.tmtop>:first-child{flex:999 1 min(560px,100%)}.tmtop>:last-child{flex:1 1 min(380px,100%)}

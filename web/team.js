@@ -102,7 +102,7 @@
   // ---- ESPN lineup against the optimal one
   const WHY = { bye: "no game", out: "out", no_projection: "no projection", no_props: "no props, projected as not playing" };
   const inj = s => s ? `<span class="inj ${esc(s)}" title="${esc(s)}">${esc(s.slice(0, 4).toUpperCase())}</span>` : "";
-  const who = p => !p ? '<span class="mut">Empty</span>' : `<span class="p"><b>${esc(p.name)}</b>${inj(p.injury)}<small>${esc(p.team || "")}${WHY[p.why] ? ", " + WHY[p.why] : ""}${p.started ? ' <span class="lock" title="Game started: stays where he is">🔒</span>' : ""}${p.done ? "" : lg.yaNote(p)}</small><strong>${f1(p.points)}</strong></span>`;
+  const who = p => !p ? '<span class="mut">Empty</span>' : `<span class="p"><b>${esc(p.name)}</b>${inj(p.injury)}<small>${esc(p.team || "")}${WHY[p.why] ? ", " + WHY[p.why] : ""}${p.started ? ' <span class="lock" title="Game started: stays where he is">🔒</span>' : ""}${lg.yaNote(p)}</small><strong>${f1(p.points)}</strong></span>`;
 
   // ---- this week's matchup: the chance to win, both ESPN lineups
   const pct = v => v > 0 && v < 0.01 ? "under 1%" : v < 1 && v > 0.99 ? "over 99%" : Math.round(v * 100) + "%";
@@ -110,16 +110,24 @@
     const box = $("versus"), M = lg.week.matchup;
     box.hidden = !M;
     if (!M) return;
-    if (M.why) { box.innerHTML = `<p style="margin:0">${M.why === "no_opponent" ? "You have no opponent this week." : "No matchup for this week in the last ESPN sync. Press Sync ESPN to read it."}</p>`; return; }
+    if (M.why) { box.innerHTML = `<div class="mh">${M.why === "no_opponent" ? "You have no opponent this week." : "No matchup for this week in the last ESPN sync. Press Sync ESPN to read it."}</div>`; return; }
     const mine = {}, foes = {}; L.players.forEach(p => { mine[p.key] = p; }); M.players.forEach(p => { foes[p.key] = p; });
     const foe = esc(M.opponent.name), part = M.through > M.week, a = M.mine, b = M.theirs, small = document.documentElement.classList.contains("mobile");
     const starters = [...M.rows.map(r => mine[r.mine]), ...M.rows.map(r => foes[r.theirs])].filter(Boolean), names = ps => esc(ps.map(p => p.name).join(", "));
-    const head = M.over ? (M.win === 0.5 ? `Level with ${foe}` : `${M.win > 0.5 ? "Ahead of" : "Behind"} ${foe}`) + `, ${a.total.toFixed(2)} to ${b.total.toFixed(2)}`
-      : part ? `${pct(M.win)} chance to be ahead of ${foe} after week ${M.week}` : `${pct(M.win)} chance to beat ${foe}`;
+    const me = esc((lg.league.teams.find(t => t.team_id === lg.league.my_team_id) || {}).name || "You");
     const better = M.win_optimal == null ? null : M.win_optimal - M.win;
     const live = starters.filter(p => p.started && p.final == null && !p.why), none = starters.filter(p => p.why === "no_projection" && p.final == null), idle = M.rows.map(r => foes[r.theirs]).filter(p => p && p.final == null && p.why && p.why !== "no_projection");
-    const empty = M.rows.filter(r => r.theirs == null).length, open = box.querySelector("details") ? box.querySelector("details").open : !small;
-    const cell = p => who(p && p.final != null ? { ...p, points: p.final, done: true, why: null, team: (p.team || "") + ", final" } : p);
+    const empty = M.rows.filter(r => r.theirs == null).length;
+    // as in ESPN's app: his points once his game is over, our projection from before kickoff under them
+    const name = p => !small || p.position === "DST" ? p.name : p.name.replace(/^(\S)\S*\s+/, "$1. ");
+    const tag = s => !s ? "" : small ? `<span class="inj ${esc(s)}" title="${esc(s)}">${esc({ Questionable: "Q", Doubtful: "D", Out: "O" }[s] || s.slice(0, 4).toUpperCase())}</span>` : inj(s);
+    const game = p => { const g = p.game; if (!g) return "";
+      return (g.home ? "" : "@") + esc(g.opp) + (g.score ? ` ${g.score[0]}-${g.score[1]} Final` : p.started ? ", started" : p.kickoff_utc ? " " + time(p.kickoff_utc) : ""); };
+    const cell = p => { if (!p) return '<div class="mc"><div class="mn mut">Empty</div><div class="mp"><strong>–</strong><small>0.0</small></div></div>';
+      const more = p.final != null ? "" : WHY[p.why] || lg.yaNote(p), g = game(p);
+      return `<div class="mc"><div class="mn"><b>${esc(name(p))}</b> <i>${esc(p.team || "")}</i>${tag(p.injury)}${g ? `<small>${g}</small>` : ""}${more ? `<small>${more}</small>` : ""}</div>` +
+        `<div class="mp"><strong title="Points scored">${f1(p.final)}</strong><small title="Our projection">${f1(p.points)}</small></div></div>`; };
+    const side = (n, t) => `<div><h2>${n}</h2><strong>${f1(t.before + t.scored)}</strong>${M.over ? "" : `<small>${f1(t.total)} projected</small>`}</div>`;
     const notes = [
       part ? `Your matchup runs through week ${M.through}. Later weeks are not projected yet, so this is only the chance to lead after this week.` : "",
       a.before || b.before ? `Both totals include the points brought into this week: ${f1(a.before)} for you, ${f1(b.before)} for ${foe}.` : "",
@@ -127,11 +135,12 @@
       live.length ? `Playing now or waiting for the next sync, so counted at the projection from before kickoff: ${names(live)}.` : "",
       none.length ? `No projection, so counted as 0: ${names(none)}.` : "",
       M.over ? "" : "Both lineups are as set on ESPN at the last sync. The chance comes from 5,000 simulated weeks. Not proven yet: it has not been checked against real matchups."].filter(Boolean);
-    box.innerHTML = `<div class="vsh"><div><h2>${head}</h2>` +
-      (better == null || M.over ? "" : `<div>${Math.abs(better) < 0.01 ? "Your optimal lineup has about the same chance." : `With your optimal lineup: <b>${pct(M.win_optimal)}</b>.`}</div>`) + "</div></div>" +
-      (M.over ? "" : `<div class="duel" role="img" aria-label="You ${pct(M.win)}, ${foe} ${pct(1 - M.win)}"><i style="width:${M.win * 100}%"></i><u></u></div><div class="duels"><span>You ${pct(M.win)}</span><span>${foe} ${pct(1 - M.win)}</span></div>`) +
-      `<details${open ? " open" : ""}><summary>Both lineups</summary><table class="vs fixed pair"><thead><tr><th class="s">Slot</th><th class="y">You, ${f1(a.total)}</th><th class="y">${foe}, ${f1(b.total)}</th></tr></thead><tbody>` +
-      M.rows.map(r => `<tr><td class="s">${esc(r.slot)}</td><td>${cell(mine[r.mine])}</td><td>${cell(foes[r.theirs])}</td></tr>`).join("") + `</tbody></table></details>` +
+    box.innerHTML = `<div class="mh"><div class="mt">${side(me, a)}${side(foe, b)}</div>` +
+      (M.over ? `<div class="mo">${M.win === 0.5 ? `Level with ${foe}` : `${M.win > 0.5 ? "Ahead of" : "Behind"} ${foe}`}, ${a.total.toFixed(2)} to ${b.total.toFixed(2)}</div>`
+        : `<div class="duel" role="img" aria-label="${part ? `Chance to lead after week ${M.week}` : "Win chance"}: you ${pct(M.win)}, ${foe} ${pct(1 - M.win)}"><i style="width:${M.win * 100}%"></i><u></u></div>` +
+          `<div class="duels"><span>${pct(M.win)}</span><span>${part ? `Chance to lead after week ${M.week}` : "Win chance"}</span><span>${pct(1 - M.win)}</span></div>` +
+          (better == null ? "" : `<div class="mo">${Math.abs(better) < 0.01 ? "Your optimal lineup has about the same chance." : `With your optimal lineup: <b>${pct(M.win_optimal)}</b>.`}</div>`)) + "</div>" +
+      `<ul class="ml" aria-label="Both lineups">${M.rows.map(r => `<li>${cell(mine[r.mine])}<span class="ms">${esc(r.slot)}</span>${cell(foes[r.theirs])}</li>`).join("")}</ul>` +
       `<div class="vsn">${notes.map(t => `<p class="mut">${t}</p>`).join("")}</div>`;
   }
   function slots() {

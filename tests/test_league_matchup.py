@@ -68,8 +68,19 @@ def test_decided_week(con, site):  # noqa: F811
                                 others=[fake_espn.played(e, 20) for e in fake_espn.OTHERS])
     store.connect_league(con, "777", SEASON, SIGN_IN, EARLY)
     m = versus(con, EARLY)
+    assert all(p["game"]["score"] is None for p in m["players"] if p["game"])      # final, but no score stored: none made up
     # the unmatched starter counts too once ESPN has his points
     assert m["over"] and m["win"] == 1 and m["theirs"]["total"] == 60 and m["mine"]["total"] == 90
+
+
+def test_each_player_has_his_opponent_and_the_final_score(con, site):  # noqa: F811
+    connected(con)
+    con.execute("UPDATE games SET status='final', away_score=17, home_score=24 WHERE game_id='2026_13_NYG_PHI'")
+    con.execute("UPDATE games SET status='in_progress', away_score=3, home_score=7 WHERE game_id<>'2026_13_NYG_PHI'")
+    league, run = store.get(con, "777"), db.latest_run_id(con, SEASON, WEEK)
+    games = {p["team"]: p["game"] for t in (1, 2) for p in store.roster(con, league, run, EARLY, t)}
+    assert games["PHI"] == {"opp": "NYG", "home": True, "score": [24, 17]}
+    assert games["KC"]["opp"] and games["KC"]["score"] is None          # still being played: no score that goes stale
 
 
 def test_two_week_matchup_brings_the_first_weeks_points(con, site):  # noqa: F811
