@@ -1,15 +1,14 @@
 // Entry plan under the Cash % panel (ADR 0036): how many times to play each built lineup. Loaded before cash.js;
 // uses the optimizer page's esc() at call time. The server works it out on the nights behind the Cash % on screen, so
 // changing a setting here never simulates again.
-// entryPlan({el, sport, cash: () => the /api/cash answer, null while it is worked out, rerun: () => work out Cash % again, redraw})
-//   -> {run(), count(i): entries of lineup i or null, clear(), multi(): is the contest multi entry, setMulti(v): remember it;
-//       the choice is made in the Cash % panel, because it also picks the field, and Cash % must be worked out again after it}
+// entryPlan({el, sport, cash: () => the /api/cash answer, null while it is worked out, multi: () => is the contest multi entry, rerun: () => work out Cash % again, redraw})
+//   -> {run(), count(i): entries of lineup i or null, clear(), contest(): another contest was chosen, show its settings}
 function entryPlan(o){
   const KEY="fp.entryPlan."+o.sport,NBA=o.sport==="nba";
-  let P={multi:false,how:"bankroll",max:10,bankroll:"",stake:"balanced",give:50};
+  let P={how:"bankroll",max:10,bankroll:"",stake:"balanced",give:50};
   try{P=Object.assign(P,JSON.parse(localStorage.getItem(KEY)||"null"))}catch(e){}
   let R=null,err="",busy=false,seq=0,timer=null,retried=false,waiting=false,again=false;
-  const way=()=>P.multi?P.how:"single";
+  const way=()=>o.multi()?P.how:"single";
   const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(P))}catch(e){}};
   const usd=v=>"$"+Math.abs(v).toLocaleString([],{minimumFractionDigits:2,maximumFractionDigits:2});
   const money=v=>(v<0?"-":"+")+usd(v);
@@ -21,8 +20,8 @@ function entryPlan(o){
   const set=o.el.querySelector(".epset"),out=o.el.querySelector(".epout");
   function controls(){
     const opt=(v,l,cur)=>`<option value="${v}"${v===cur?" selected":""}>${l}</option>`;
-    set.hidden=!P.multi;
-    set.innerHTML=(!P.multi?"":`<label title="The most entries you will play, over all contests with this fee and payout">Most entries<input type="number" data-e="max" value="${esc(P.max)}" min="1" max="500" step="1"></label>`+
+    set.hidden=!o.multi();
+    set.innerHTML=(!o.multi()?"":`<label title="The most entries you will play, over all contests with this fee and payout">Most entries<input type="number" data-e="max" value="${esc(P.max)}" min="1" max="500" step="1"></label>`+
       `<label>Decide by<select data-e="how">${opt("bankroll","My bankroll",P.how)}${opt("choice","My own choice",P.how)}</select></label>`+
       (P.how==="bankroll"?`<label title="The money you set aside for DraftKings">Bankroll ($)<input type="number" data-e="bankroll" value="${esc(P.bankroll)}" min="0" step="any" placeholder="Enter yours"></label>`+
         `<label title="How much of the growth rule's stake to use. Balanced leaves room for Cash % being too high.">Stake<select data-e="stake">${opt("cautious","Cautious (quarter)",P.stake)}${opt("balanced","Balanced (half)",P.stake)}${opt("aggressive","Aggressive (full)",P.stake)}</select></label>`
@@ -94,5 +93,5 @@ function entryPlan(o){
   function count(i){return R&&!err?R.counts[i]??null:null}
   function clear(){clearTimeout(timer);seq++;R=null;err="";busy=false;draw()}
   controls();draw();
-  return {run,count,clear,multi:()=>P.multi,setMulti:v=>{P.multi=v;save();controls()}};
+  return {run,count,clear,contest:controls};
 }

@@ -113,6 +113,7 @@ function body(){
 const post=(url,b)=>fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
 $("ngo").onclick=async()=>{
   if(!S.dg)return;
+  const no=GOAL.problem();if(no){$("nerr").textContent=no;return}
   const b=body();
   $("nerr").textContent="";$("nstatus").textContent=GOAL.on()?"Optimizing for EV…":"Optimizing…";$("ngo").disabled=true;
   try{const r=await post("/api/nba/optimize",b);
@@ -128,8 +129,9 @@ $("ncsv").onclick=()=>{ // built from the lineups on screen, so the file always 
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv"}));a.download=`dk_nba_lineups_${S.lusDg}.csv`;a.click();
 };
 const OWN=ownershipBox({el:$("nownbar"),sport:"nba",dg:()=>S.run?S.dg:null,redraw:()=>{render();if(S.lus.length)cards()}});
-const CASH=cashBox({el:$("ncash"),sport:"nba",state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),owned:i=>OWN.total(S.lus[i],CASH.own(i)),redraw:()=>cards(),changed:()=>GOAL.draw()});
-const GOAL=evGoal({pre:"n",cash:()=>CASH});
+const CONTESTS=savedContests({el:$("ncontest"),sport:"nba",changed:()=>{CASH.changed();GOAL.draw()}});
+const CASH=cashBox({el:$("ncash"),sport:"nba",contests:CONTESTS,state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),owned:i=>OWN.total(S.lus[i],CASH.own(i)),redraw:()=>cards()});
+const GOAL=evGoal({pre:"n",contests:CONTESTS});
 function show(j){
   $("nexpo").innerHTML=j.exposure.map(e=>`<tr><td class="l">${posBadge(e.position)} ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
   S.lus=j.lineups;
@@ -196,7 +198,7 @@ $("nimpfile").onchange=async()=>{
   finally{b.disabled=false;b.textContent="Import DK salaries (CSV)";$("nimpfile").value=""}
 };
 (async()=>{
-  restoreSettings();GOAL.draw();$("nno_low_mkt").addEventListener("change",render);pillUi();
+  restoreSettings();GOAL.draw();CONTESTS.load();$("nno_low_mkt").addEventListener("change",render);pillUi();
   try{
     const days=await (await fetch("/api/nba/game_days")).json();
     if(!days.length){$("ngameday").innerHTML="<option>None yet</option>";$("ngameday").disabled=true;

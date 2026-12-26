@@ -983,7 +983,7 @@ async def nba_import_slate(request: Request, label: Optional[str] = None):
 
 # --------------------------------------------------------------------------- optimizer
 class EvContest(BaseModel):
-    """The double-up or 50/50 lineups are built for, as the Cash % box describes it (CashRequest)."""
+    """The double-up or 50/50 lineups are built for, as chosen in Settings (CashRequest)."""
     entries: int = Field(..., ge=2, le=1000000)
     paid: int = Field(..., ge=1)
     fee: float = Field(..., gt=0)
@@ -1336,6 +1336,62 @@ def delete_locked_lineup(lineup_id: int):
     con = _con()
     try:
         return {"deleted": ll.delete(con, lineup_id)}
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        con.close()
+
+
+# --------------------------------------------------------------------------- saved contests
+class SavedContest(BaseModel):
+    """A double-up or 50/50 to build lineups for. id = the saved one to change, none = a new one."""
+    id: Optional[int] = None
+    sport: str
+    name: str = ""
+    type: str = "double_up"
+    entries: int
+    paid: int
+    fee: float
+    prize: float
+    multi: bool = False
+
+
+@app.get("/api/saved_contests")
+def saved_contests(sport: str):
+    """The sport's saved contests, oldest first: [{id, sport, name, type 'double_up'|'fifty_fifty'|'custom', entries,
+    paid (places), fee, prize (per paid place), multi}]."""
+    from fp import saved_contests as sc
+    sport = _sport(sport)
+    con = _con()
+    try:
+        return sc.list_contests(con, sport)
+    finally:
+        con.close()
+
+
+@app.post("/api/saved_contests")
+def save_contest(body: SavedContest):
+    """Add a contest or change a saved one; answers it as saved. 422 with a plain reason when it is impossible."""
+    from fp import saved_contests as sc
+    sport = _sport(body.sport)
+    con = _con()
+    try:
+        return sc.save(con, sport, body.model_dump(exclude={"id", "sport"}), body.id)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
+    finally:
+        con.close()
+
+
+@app.delete("/api/saved_contests/{contest_id}")
+def delete_saved_contest(contest_id: int):
+    """deleted = False when it was already gone (deleted in another browser)."""
+    from fp import saved_contests as sc
+    con = _con()
+    try:
+        return {"deleted": sc.delete(con, contest_id)}
     except sqlite3.OperationalError:
         raise HTTPException(503, "The database is busy (a refresh is running). Try again in a minute.")
     finally:
