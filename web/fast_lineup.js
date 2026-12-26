@@ -158,7 +158,7 @@ function fastLineup(o) {
     const on = [op.minSalary && "minimum salary", op.stack && "QB stack", op.bring && "bring-back", op.noOppDst && "no DST vs own offense"].filter(Boolean);
     const begun = [...by.values()].filter(p => outWhy(p) === "his game has started").length;
     const cap = Object.entries(S.exp).filter(([i, v]) => +v > 0 && +v < 100 && by.has(+i)).length;
-    notes.push(`<p class="mut">Whole slate: ${plural(free.length, "player")} after your locks, excludes, swap time and low-market setting${begun ? ", without " + plural(begun, "player") + " whose game has started" : ""}${on.length ? ", with your " + on.join(", ") : ""}. Randomness, Min unique${cap ? ", Max % (set on " + plural(cap, "player") + ")" : ""} and Max exposure are for building many lineups and are not used here.</p>`);
+    notes.push(`<p class="mut">Whole slate: ${plural(free.length, "player")} after your locks, excludes, swap time and low-market setting${begun ? ", without " + plural(begun, "player") + " whose game has started" : ""}${on.length ? ", with your " + on.join(", ") : ""}. Randomness, Min unique${cap ? ", Max % (set on " + plural(cap, "player") + ")" : ""} and Max exposure are for building many lineups and are not used here.${op.ev ? " Best here always means the most projected points, not EV." : ""}</p>`);
 
     const canSwap = full && r.players && !same && !bad.filter(x => /cap/.test(x)).length, sw = canSwap ? F.bestSwap(o.sport, have, free, { ...op, slot: op.seats }) : null;
     const big = Math.max(1, ...SLOTS.map((s, i) => Math.abs((top[i] ? top[i].proj : 0) - (lu[i] ? lu[i].proj : 0))));

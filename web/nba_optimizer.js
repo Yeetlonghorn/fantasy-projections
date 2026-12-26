@@ -6,7 +6,7 @@ const NSLOTS=["PG","SG","SF","PF","C","G","F","UTIL"];
 const S={tips:[],pool:[],left:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},slot:{},swap:null,run:null,gd:null,dg:null,slate:null,sort:"proj",dir:-1,lus:[],es:null};
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}return null};
 const SLK=d=>"fp.nbaSlate."+d,OPK=g=>"fp.nbaOpt."+g,SETK="fp.nbaOptSettings";
-const SET=["nn","nmin_unique","nrandomness","nmin_salary","nmax_exposure","nno_low_mkt"];
+const SET=["ngoal","nn","nmin_unique","nrandomness","nmin_salary","nmax_exposure","nno_low_mkt"];
 const val=p=>p.salary?p.proj/(p.salary/1000):0;
 const rp=p=>Array.isArray(p.roster_positions)?p.roster_positions:String(p.roster_positions||p.position||"").split(/[\/,]/).map(x=>x.trim());
 const nbaSlots=p=>NSLOTS.filter(s=>rp(p).includes(s));
@@ -103,7 +103,7 @@ function render(){
 const LL=lockedLineups({sport:"nba",S,pre:"n",startKey:"tip_utc",fmt:t=>tipFmt(t),next:defSwap,
   badge:p=>posBadge(p.position),chips:injChip,changed:()=>{saveOpt();render()},open:(ps,t)=>FAST.open(ps,t),listed:()=>FAST.listed()});
 const FAST=fastLineup({sport:"nba",S,pre:"n",slots:nbaSlots,startKey:"tip_utc",early,low:p=>lowOut(p,S.lock,"nno_low_mkt"),chips:p=>injChip(p)+startChip(p)+lowMkt(p),LL,
-  settings:()=>({minSalary:+$("nmin_salary").value||0}),changed:()=>{saveOpt();render()}});
+  settings:()=>({minSalary:+$("nmin_salary").value||0,ev:$("ngoal").value==="ev"}),changed:()=>{saveOpt();render()}});
 
 // ---- optimize
 function body(){
@@ -111,16 +111,17 @@ function body(){
   for(const [k,v] of Object.entries(S.exp))ex[k]=v/100;
   return {game_day:S.gd,draft_group_id:S.dg,run_id:S.run,n:g("nn"),locks:[...S.lock],excludes:[...new Set([...S.excl,...S.pool.filter(p=>lowOut(p,S.lock,"nno_low_mkt")).map(p=>p.dk_player_id)])],swap_utc:S.swap,
     exposures:ex,max_exposure:g("nmax_exposure")/100,min_unique:g("nmin_unique"),randomness:g("nrandomness"),min_salary:g("nmin_salary"),
-    slot_locks:Object.fromEntries(Object.entries(S.slot).filter(([k])=>S.lock.has(+k)))};
+    slot_locks:Object.fromEntries(Object.entries(S.slot).filter(([k])=>S.lock.has(+k))),...GOAL.body()};
 }
-const post=url=>fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body())});
+const post=(url,b)=>fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
 $("ngo").onclick=async()=>{
   if(!S.dg)return;
-  $("nerr").textContent="";$("nstatus").textContent="Optimizing…";$("ngo").disabled=true;
-  try{const r=await post("/api/nba/optimize");
+  const b=body();
+  $("nerr").textContent="";$("nstatus").textContent=GOAL.on()?"Optimizing for EV…":"Optimizing…";$("ngo").disabled=true;
+  try{const r=await post("/api/nba/optimize",b);
     if(!r.ok){$("nerr").textContent=await errText(r);$("nstatus").textContent="";return}
     const j=await r.json();S.lusDg=S.dg;
-    $("nstatus").textContent=j.requested!=null&&j.n<j.requested?`Only ${j.n} of ${j.requested} lineups: the locks, exposure and min-unique settings allow no more.`:`${j.n} lineups`;$("ncsv").disabled=false;show(j);
+    $("nstatus").textContent=j.requested!=null&&j.n<j.requested?`Only ${j.n} of ${j.requested} lineups: the locks, exposure and min-unique settings allow no more.`:`${j.n} lineups${j.ev?", built for EV":""}`;GOAL.built(b);$("ncsv").disabled=false;show(j);
   }catch(e){$("nerr").textContent="Could not reach the server.";$("nstatus").textContent=""}
   finally{$("ngo").disabled=false}
 };
@@ -130,7 +131,8 @@ $("ncsv").onclick=()=>{ // built from the lineups on screen, so the file always 
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv"}));a.download=`dk_nba_lineups_${S.lusDg}.csv`;a.click();
 };
 const OWN=ownershipBox({el:$("nownbar"),sport:"nba",dg:()=>S.run?S.dg:null,redraw:()=>{render();if(S.lus.length)cards()}});
-const CASH=cashBox({el:$("ncash"),sport:"nba",state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),owned:i=>OWN.total(S.lus[i],CASH.own(i)),redraw:()=>cards()});
+const CASH=cashBox({el:$("ncash"),sport:"nba",state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),owned:i=>OWN.total(S.lus[i],CASH.own(i)),redraw:()=>cards(),changed:()=>GOAL.draw()});
+const GOAL=evGoal({pre:"n",cash:()=>CASH});
 function show(j){
   $("nexpo").innerHTML=j.exposure.map(e=>`<tr><td class="l">${posBadge(e.position)} ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
   S.lus=j.lineups;
@@ -197,7 +199,7 @@ $("nimpfile").onchange=async()=>{
   finally{b.disabled=false;b.textContent="Import DK salaries (CSV)";$("nimpfile").value=""}
 };
 (async()=>{
-  restoreSettings();$("nno_low_mkt").addEventListener("change",render);$("nmin_salary").addEventListener("change",FAST.draw);pillUi();
+  restoreSettings();GOAL.draw();$("ngoal").addEventListener("change",FAST.draw);$("nno_low_mkt").addEventListener("change",render);$("nmin_salary").addEventListener("change",FAST.draw);pillUi();
   try{
     const days=await (await fetch("/api/nba/game_days")).json();
     if(!days.length){$("ngameday").innerHTML="<option>None yet</option>";$("ngameday").disabled=true;
