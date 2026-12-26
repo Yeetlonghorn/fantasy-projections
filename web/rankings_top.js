@@ -22,7 +22,7 @@
   // [element, where it goes on a phone], in order; its place on a wide screen is kept by a marker
   const moves = (nba ? [[q, at(".rks label")], [$("gameday"), chipOf("day")], [$("nbaslate"), chipOf("slate")], [$("nbaimp"), under], [$("nbaimpfile"), under]] :
     [[$("pills"), at(".rkp")], [q, at(".rks label")], [$("week"), chipOf("week")], [$("games").closest("label"), under]])
-    .concat([[document.querySelector("header .refresh"), under]], nba ? [] : [[$("lgbar"), under], [$("info"), under], [$("lgnotes"), under]])
+    .concat([[document.querySelector("header .refresh"), under]], nba ? [] : [[$("lgbar"), under], [$("info"), under], [$("lgmiss"), under], [$("lgnotes"), under]])
     .map(([el, to]) => { const mark = document.createComment(""); el.before(mark); return { el, to, mark }; });
   let placed = false;
   function place() {

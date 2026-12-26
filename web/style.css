@@ -240,7 +240,7 @@ html.mobile .mc{padding:7px 6px;font-size:13px}html.mobile .ml small{font-size:1
 #typer{display:flex;gap:8px;position:sticky;top:0;background:var(--bg);padding:6px 0}#typer input{flex:1}#hint{margin:0 0 8px}.esi [hidden]{display:none}
 #pic{display:block;width:100%;aspect-ratio:390/740;border:1px solid var(--fg);touch-action:manipulation;cursor:pointer}.esb{display:flex;gap:8px;margin:8px 0}
 /* Rankings on a phone (rankings_top.js): pills, one row of buttons, the table, and everything else under it */
-html.mobile .rk header .sp,html.mobile .rk header>label,html.mobile .rk #rkbar,html.mobile .rk #lgpanel .lgp,.rku #lgfilter,html.mobile .rk #pills [data-k=IDP]{display:none}
+html.mobile .rk header .sp,html.mobile .rk header>label,html.mobile .rk #rkbar,.rku #lgfilter,html.mobile .rk #pills [data-k=IDP]{display:none}
 .rkt [hidden]{display:none!important}.rkt svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
 .rka{margin-bottom:10px}
 .rkp #pills{display:flex;flex-wrap:nowrap;gap:8px;overflow-x:auto;margin:0 -12px 12px;padding:2px 12px;scrollbar-width:none}.rkp #pills::-webkit-scrollbar{display:none}
