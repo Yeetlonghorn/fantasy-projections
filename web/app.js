@@ -20,7 +20,7 @@ const STATS={QB:["pass_yds","pass_tds","pass_int","rush_yds"],RB:["rush_att","ru
 const LBL={pass_yds:"Pass Yds",pass_tds:"Pass TD",pass_int:"INT",rush_att:"Rush Att",rush_yds:"Rush Yds",rush_tds:"Rush TD",rec:"Rec",rec_yds:"Rec Yds",rec_tds:"Rec TD",fg_made:"FG",fg_made_0_39:"0-39",fg_made_40_49:"40-49",fg_made_50p:"50+",xp_made:"XP",tackles:"Tackles"};
 
 function head(){
-  const cols=[["rank","Rank","l"],["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["proj","Proj","pl"],["p10","Floor"],["p90","Ceiling"]];
+  const cols=[["rank",'<span class="long">Rank</span><span class="short">#</span>',"l"],["name","Player","l"],["team","Team","l"],["opp","Opp","l"],["proj","Proj","pl"],["p10","Floor"],["p90","Ceiling"]];
   STATS[st.pos].forEach(s=>cols.push(["s_"+s,LBL[s]]));
   if(st.scoring==="dk")cols.push(["salary","Salary"],["value","Value"]);
   if(!NO_MKT.includes(st.pos))cols.push(["market_share","Market"]);
