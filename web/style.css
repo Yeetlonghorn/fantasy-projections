@@ -239,3 +239,26 @@ html.mobile .mc{padding:7px 6px;font-size:13px}html.mobile .ml small{font-size:1
 .esi{max-width:460px}.esi label{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}.esi input{font-size:16px;min-height:44px;min-width:0}.esi button{min-height:44px}
 #typer{display:flex;gap:8px;position:sticky;top:0;background:var(--bg);padding:6px 0}#typer input{flex:1}#hint{margin:0 0 8px}.esi [hidden]{display:none}
 #pic{display:block;width:100%;aspect-ratio:390/740;border:1px solid var(--fg);touch-action:manipulation;cursor:pointer}.esb{display:flex;gap:8px;margin:8px 0}
+/* Rankings on a phone (rankings_top.js): pills, one row of buttons, the table, and everything else under it */
+html.mobile .rk header .sp,html.mobile .rk header>label,html.mobile .rk #rkbar,html.mobile .rk #lgpanel .lgp,.rku #lgfilter,html.mobile .rk #pills [data-k=IDP]{display:none}
+.rkt [hidden]{display:none!important}.rkt svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.rka{margin-bottom:10px}
+.rkp #pills{display:flex;flex-wrap:nowrap;gap:8px;overflow-x:auto;margin:0 -12px 12px;padding:2px 12px;scrollbar-width:none}.rkp #pills::-webkit-scrollbar{display:none}
+html.mobile .rkp #pills button{flex:none;min-height:44px;min-width:52px;padding:0 16px;margin:0;font-size:16px;border-radius:22px;background:var(--panel);border-color:var(--line)}
+html.mobile .rkp #pills button.on{background:var(--fg);border-color:var(--fg)}
+.rks{display:flex;gap:8px;margin-bottom:10px}.rks label{flex:1;display:flex;align-items:center;gap:8px;min-width:0;height:46px;padding:0 14px;border:1px solid var(--fg);border-radius:23px;background:var(--panel)}
+html.mobile .rks input{flex:1;min-width:0;margin:0;padding:0;border:0;outline:0;background:none}
+.rks button{flex:none;width:46px;height:46px;padding:0;border-radius:50%;background:var(--panel);display:flex;align-items:center;justify-content:center}
+.rkf{display:flex;gap:6px;margin-bottom:12px}
+.rkf>*{position:relative;flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:5px;min-width:0;min-height:44px;padding:0 7px;border:1px solid var(--fg);border-radius:8px;background:var(--panel);font-size:14px;white-space:nowrap}
+.rkf>button{flex:0 0 44px;padding:0}.rkf>button[aria-expanded=true],.rkf>.on{background:var(--fg);color:#fff}
+.rkf b{font-weight:600;overflow:hidden;text-overflow:ellipsis}.rkf i{flex:none;width:6px;height:6px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
+html.mobile .rkf select{position:absolute;inset:0;width:100%;max-width:none;height:100%;opacity:0;cursor:pointer}
+.rks label:focus-within,.rkf .chip:focus-within{outline:3px solid var(--acc);outline-offset:1px}
+.rku{margin-top:18px;padding-top:12px;border-top:2px solid var(--fg);display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+.rku>label{display:flex;align-items:center;gap:10px;width:100%}.rku>label select{flex:1;min-width:0}.rku .refresh{flex-wrap:wrap;margin:0}.rku #lgbar{margin:0}.rku>:empty{display:none}
+/* Proj in view without swiping: position rank under the rank, narrower columns */
+.short{display:none}html.mobile .rk .long{display:none}html.mobile .rk .short{display:inline}
+html.mobile .rk .tw td,html.mobile .rk .tw th{padding-left:5px;padding-right:5px}html.mobile .rk .tw td:first-child small{display:block;font-size:11px;line-height:1.2}
+html.mobile .rk .tw td:nth-child(2),html.mobile .rk .tw th:nth-child(2){min-width:126px;max-width:150px;overflow-wrap:anywhere}
+html.mobile .rk .tw th.pl,html.mobile .rk .tw td.pl{padding-right:20px}html.mobile .rk .tw td.pl .lock{right:2px}
