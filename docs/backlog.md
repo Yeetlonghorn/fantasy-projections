@@ -14,7 +14,7 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 ## Thursday build (approved 2026-12-08)
 - Product: save all settings in the browser, plus "Reset to original".
 - League: ESPN sync, league scoring, optimal lineup and matchup win chance (2026-12-25) are built (`docs/status/league.md`). Next: a yards-allowed projection for DSTs (own backtest), scoring the saved lineups, Sleeper sync, waivers, trades; optional password lock.
-- DFS: field-simulation ownership; cash and GPP win rate and EV of lineups. Cash % built (2026-12-21, not proven yet; see `docs/status/dfs.md`); Entry plan (how often to play each lineup) built (2026-12-23); GPP ownership shown as a guess (2026-12-23, ADR 0035), to be fitted on uploaded GPP results; GPP win rate and EV not started.
+- DFS: field-simulation ownership; cash and GPP win rate and EV of lineups. Cash % built (2026-12-21, not proven yet; see `docs/status/dfs.md`); Entry plan (how often to play each lineup) built (2026-12-23); GPP ownership shown as a guess (2026-12-23, ADR 0035), to be fitted on uploaded GPP results; "Optimize for: Projection or EV" for double-ups and 50/50s built (2026-12-25, ADR 0049, not proven yet); GPP win rate and EV not started.
 - NBA (DK Classic): data, projections, optimizer, late swap, backtest. Design and build order: `docs/nba-plan.md`. Tickets #2-#14 are BUILT ON `wip` (2026-12-10), awaiting Owner release to `main`; the Owner answers the BLOCKED questions (#4-#8, #14) first. Detail: `docs/nba-progress.md`.
 
 ## Later (approved)

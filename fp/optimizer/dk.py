@@ -81,12 +81,14 @@ def add_game_rows(pool, first_var, add):
 
 
 def build_lineups(pool, n, roster, model, assemble, *, locks=(), excludes=(), max_exposure=1.0,
-                  min_unique=1, randomness=0.0, seed=None, exposures=None):
+                  min_unique=1, randomness=0.0, seed=None, exposures=None, improve=None):
     """Shared outer loop of the DK optimizers. One MILP per lineup: maximise the (perturbed) projection of
     the y vars (one per pool row) under the exposure / lock / exclude bounds and the min-unique rows.
     model(lb, ub) -> (rows, lo, hi, nv): the sport's constraint rows (list of {col: coef}) over nv columns,
     the first len(pool) being y; extra columns are 0/1 integers. assemble(x, chosen) -> lineup dict.
-    Stops at the first infeasible lineup."""
+    Stops at the first infeasible lineup.
+    improve(chosen, A, lo, hi, lb, ub) -> chosen: may trade each lineup for another legal one (fp.dfs.ev_lineups). A, lo,
+    hi = the rows above that only count players, min unique included: lo <= A @ y <= hi; lb and ub bound each y."""
     rng = np.random.default_rng(seed)
     locks, excludes = set(locks), set(excludes)
     exposures = exposures or {}
@@ -151,6 +153,10 @@ def build_lineups(pool, n, roster, model, assemble, *, locks=(), excludes=(), ma
         chosen = [i for i in range(N) if res.x[i] > 0.5]
         if len(chosen) != roster:
             break
+        if improve is not None:
+            own = [r for r, coefs in enumerate(rows) if max(coefs, default=0) < N]
+            chosen = sorted(improve(chosen, A.tocsr()[own][:, :N].toarray(), np.array(lo, float)[own],
+                                    np.array(hi, float)[own], lb, ub))
         prev.append(chosen)
         counts[chosen] += 1
         results.append(assemble(res.x, chosen))
@@ -226,7 +232,7 @@ def _solve(pool, *, qb_stack, bring_back, no_opp_dst, max_per_team, min_salary, 
 
 def optimize(pool, n=1, *, locks=(), excludes=(), max_exposure=1.0, min_unique=1, qb_stack=1,
              bring_back=0, no_opp_dst=True, max_per_team=4, min_salary=0, randomness=0.0,
-             seed=None, exposures=None, slot_locks=None):
+             seed=None, exposures=None, slot_locks=None, improve=None):
     """slot_locks {dk_player_id: slot}: lock a player in one slot (his position's, or FLEX for RB/WR/TE);
     he is also locked into every lineup. A player projected as not playing because no book has a prop on him (ADR 0047)
     is left out unless he is locked."""
@@ -240,7 +246,7 @@ def optimize(pool, n=1, *, locks=(), excludes=(), max_exposure=1.0, min_unique=1
 
     return build_lineups(pool, n, 9, model, lambda x, chosen: _build(pool, chosen, slot_locks), locks=locks,
                          excludes=excludes, max_exposure=max_exposure, min_unique=min_unique,
-                         randomness=randomness, seed=seed, exposures=exposures)
+                         randomness=randomness, seed=seed, exposures=exposures, improve=improve)
 
 
 def _build(pool, chosen, slot_locks=None):

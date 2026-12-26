@@ -12,7 +12,8 @@ Cash % = the average of that over the simulated games. Expected profit = prize x
 prize. Each lineup is judged on its own: your other lineups in the same contest are not among its opponents.
 A multi entry contest is played against the multi entry double-up field, any other against the single entry one
 (ADR 0040). Every player is assumed active; one ruled OUT, or projected as not playing because no book has a prop on
-him (ADR 0047), scores 0. Before lock only. It never changes which lineups are built.
+him (ADR 0047), scores 0. Before lock only. It never changes which lineups are built, unless the
+Owner builds for EV (fp.dfs.ev_lineups, ADR 0049).
 """
 from __future__ import annotations
 
@@ -229,28 +230,36 @@ def _out_ids(players: List[dict]) -> frozenset:
     return frozenset(p["dk_player_id"] for p in players if p["out"])
 
 
-def cash_percent(con, sport: str, gid: int, run_id: int, lineups: List[List[int]], contest: dict,
-                 now: Optional[datetime] = None, save: bool = True) -> dict:
-    """Cash % of each lineup, and when saved cash_id (its row; plan_entries needs it). ValueError with a plain reason
-    when it cannot be worked out."""
+def ready(con, sport: str, gid: int, run_id: int, contest: dict, now: Optional[datetime] = None) -> tuple:
+    """(contest as numbers, players, the field's lineups, where they came from): what it takes to play lineups on a
+    slate. ValueError with a plain reason when it cannot be done."""
     now = now or datetime.now(timezone.utc)
     contest = check_contest(contest)
     sl = ownership.slate(con, sport, gid)
     if sl is None:
         raise ValueError("This slate has no start times.")
     if now >= sl["lock"]:
-        raise ValueError("Cash % is for before lock only: this slate has started.")
+        raise ValueError("Cash % and EV are for before lock only: this slate has started.")
     players = load_players(con, sport, gid, run_id)
     if not any(p["q"] is not None for p in players):
         raise ValueError("This projection run has no simulated numbers saved (runs from before Cash % existed). "
                          "Press Refresh for a new run.")
-    by_id = {p["dk_player_id"]: p for p in players}
-    missing = sorted({by_id[d]["name"] for lu in lineups for d in lu
-                      if d in by_id and by_id[d]["q"] is None and not by_id[d]["out"]})
     field_lineups, source = field_for(con, sport, gid, run_id, sl, _out_ids(players),
                                       DOUBLE_UP_MULTI if contest["multi"] else DOUBLE_UP)
     if not field_lineups:
         raise ValueError("The field simulation found no legal lineups for this slate.")
+    return contest, players, field_lineups, source
+
+
+def cash_percent(con, sport: str, gid: int, run_id: int, lineups: List[List[int]], contest: dict,
+                 now: Optional[datetime] = None, save: bool = True) -> dict:
+    """Cash % of each lineup, and when saved cash_id (its row; plan_entries needs it). ValueError with a plain reason
+    when it cannot be worked out."""
+    now = now or datetime.now(timezone.utc)
+    contest, players, field_lineups, source = ready(con, sport, gid, run_id, contest, now)
+    by_id = {p["dk_player_id"]: p for p in players}
+    missing = sorted({by_id[d]["name"] for lu in lineups for d in lu
+                      if d in by_id and by_id[d]["q"] is None and not by_id[d]["out"]})
     won = play(sport, players, lineups, field_lineups, contest, seed=(gid, run_id))
     res = summarize(won, contest["fee"], contest["prize"])
     share = Counter(d for lu in field_lineups for d in set(lu))      # projected ownership: share of the field
@@ -266,7 +275,7 @@ def cash_percent(con, sport: str, gid: int, run_id: int, lineups: List[List[int]
             cur = con.execute(
                 "INSERT INTO cash_predictions (draft_group_id, run_id, created_at, lock_utc, contest, field, lineups,"
                 " cash) VALUES (?,?,?,?,?,?,?,?)",
-                (gid, run_id, ownership._iso(now), ownership._iso(sl["lock"]), json.dumps(contest),
+                (gid, run_id, ownership._iso(now), ownership._iso(ownership.slate(con, sport, gid)["lock"]), json.dumps(contest),
                  json.dumps(res["field"]), json.dumps(lineups), json.dumps([round(r["cash"], 4) for r in res["lineups"]])))
         res["cash_id"] = cur.lastrowid
         with _KEPT_LOCK:

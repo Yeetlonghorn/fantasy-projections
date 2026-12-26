@@ -189,7 +189,7 @@ html.mobile .cashset{grid-template-columns:1fr 1fr}
 .ep{margin-top:14px;padding-top:12px;border-top:2px solid var(--fg)}.ep[hidden]{display:none}.ephead{margin:4px 0 8px;font-size:15px}.epn{display:inline-block;margin-right:10px;white-space:nowrap}
 .settings .epslide{grid-column:span 3}.eprange{display:flex;align-items:center;gap:8px;min-height:34px;white-space:nowrap}.settings .eprange input{flex:1;min-width:60px;width:auto;padding:0;accent-color:var(--acc)}
 .eptw{overflow-x:auto;max-width:900px}.eptab th{position:static;cursor:default;white-space:normal;vertical-align:bottom}.eptab td.epon{font-weight:700}.eptab .up{color:var(--good);font-weight:700}.eptab .down{color:var(--bad);font-weight:700}
-.epnotes{margin:8px 0 0;padding-left:18px;max-width:900px}.epnotes .tagw{color:var(--warn);font-weight:700}.card .epcard{background:var(--acc);color:#fff;font-weight:700;padding:1px 6px}
+.epnotes{margin:8px 0 0;padding-left:18px;max-width:900px}.epnotes .tagw{color:var(--warn);font-weight:700}.settings input:disabled{opacity:.45}.evnote{margin:0 0 10px;max-width:640px}.card .epcard{background:var(--acc);color:#fff;font-weight:700;padding:1px 6px}
 html.mobile .settings .epslide{grid-column:1/-1}html.mobile .eptab th,html.mobile .eptab td{padding:4px 5px;font-size:12px}html.mobile .eptab td.l{white-space:normal}
 /* Projected ownership (ownership.js) */
 .ownbar:empty{display:none}.ownbar{margin:4px 0 8px}.ownbar .mut{cursor:help}.ownbar .err{margin:0}.ownbar .tagw{color:var(--warn);font-weight:700;cursor:help}

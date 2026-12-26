@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Literal, Optional, Union
 
 try:
     from zoneinfo import ZoneInfo
@@ -982,7 +982,37 @@ async def nba_import_slate(request: Request, label: Optional[str] = None):
 
 
 # --------------------------------------------------------------------------- optimizer
-class OptimizeRequest(BaseModel):
+class EvContest(BaseModel):
+    """The double-up or 50/50 lineups are built for, as the Cash % box describes it (CashRequest)."""
+    entries: int = Field(..., ge=2, le=1000000)
+    paid: int = Field(..., ge=1)
+    fee: float = Field(..., gt=0)
+    prize: float = Field(..., gt=0)
+    multi: bool = False
+
+
+class OptimizeGoal(BaseModel):
+    """optimize_for: projection = most projected points; ev = most expected profit in contest (ADR 0049), which it
+    needs. Randomness is not used for ev."""
+    optimize_for: Literal["projection", "ev"] = "projection"
+    contest: Optional[EvContest] = None
+
+
+def _ev_step(con, sport: str, req, run_id: int, pool: list) -> tuple:
+    """(build_lineups' improve step, {contest, field} for the answer), both None when building for projection. 422 with
+    a plain reason when EV cannot be worked out."""
+    if req.optimize_for != "ev":
+        return None, None
+    if req.contest is None:
+        raise HTTPException(422, "Building for EV needs a contest.")
+    from fp.dfs import ev_lineups
+    try:
+        return ev_lineups.prepare(con, sport, req.draft_group_id, run_id, pool, req.contest.model_dump())
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+class OptimizeRequest(OptimizeGoal):
     run_id: int
     draft_group_id: int
     n: int = Field(10, ge=1, le=150)
@@ -1031,10 +1061,11 @@ def _run_optimize(req: OptimizeRequest):
     con = _con()
     try:
         pool = dk.load_pool(con, req.run_id, req.draft_group_id)
+        if not pool:
+            raise HTTPException(404, "empty player pool for that run / draft group")
+        improve, ev = _ev_step(con, "nfl", req, req.run_id, pool)
     finally:
         con.close()
-    if not pool:
-        raise HTTPException(404, "empty player pool for that run / draft group")
     # optimizer keys everything on dk_player_id; accept player_id too
     lookup = {}
     for p in pool:
@@ -1052,14 +1083,14 @@ def _run_optimize(req: OptimizeRequest):
             pool, n=req.n, locks=locks, excludes=excludes,
             max_exposure=req.max_exposure, min_unique=req.min_unique, qb_stack=req.qb_stack,
             bring_back=req.bring_back, no_opp_dst=req.no_opp_dst, max_per_team=req.max_per_team,
-            min_salary=req.min_salary, randomness=req.randomness, seed=req.seed,
-            exposures=exposures or None, slot_locks=slot_locks or None,
+            min_salary=req.min_salary, randomness=0.0 if improve else req.randomness, seed=req.seed,
+            exposures=exposures or None, slot_locks=slot_locks or None, improve=improve,
         )
     except (ValueError, RuntimeError) as e:
         raise HTTPException(422, f"optimizer failed: {e}")
     if not lineups:
         raise HTTPException(422, "no feasible lineups with those settings")
-    return dk, lineups
+    return dk, lineups, ev
 
 
 def _exposure(lineups: list[dict]) -> list[dict]:
@@ -1078,7 +1109,7 @@ def _exposure(lineups: list[dict]) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- NBA optimizer (#11)
-class NbaOptimizeRequest(BaseModel):
+class NbaOptimizeRequest(OptimizeGoal):
     """DK NBA Classic build. run_id None = the game day's latest run; the page sends the run it showed so a
     background refresh between loading the pool and pressing Optimize does not change the numbers under it.
     locks / excludes / exposures key on dk_player_id (player_id also accepted). exclude_teams = team
@@ -1171,6 +1202,11 @@ def _nba_run_optimize(req: NbaOptimizeRequest):
     conv = lambda xs: tuple(lookup[str(x)] for x in xs if str(x) in lookup)
     exposures = {lookup[str(k)]: (0.0, max(0.0, min(1.0, float(v))))
                  for k, v in req.exposures.items() if str(k) in lookup}
+    con = nba_db.connect()
+    try:
+        improve, ev = _ev_step(con, "nba", req, run_id, pool)
+    finally:
+        con.close()
     teams = tuple(t for t in (nba_teams.norm_team(x) for x in req.exclude_teams) if t)
     slot_locks = {lookup[str(k)]: v for k, v in req.slot_locks.items() if str(k) in lookup}
     locks = tuple(set(conv(req.locks)) | set(slot_locks))
@@ -1179,20 +1215,22 @@ def _nba_run_optimize(req: NbaOptimizeRequest):
         lineups = nbaopt.optimize(
             pool, n=req.n, locks=locks, excludes=tuple(excludes), exclude_teams=teams,
             max_exposure=req.max_exposure, min_unique=req.min_unique, min_salary=req.min_salary,
-            randomness=req.randomness, seed=req.seed, exposures=exposures or None, slot_locks=slot_locks or None)
+            randomness=0.0 if improve else req.randomness, seed=req.seed, exposures=exposures or None,
+            slot_locks=slot_locks or None, improve=improve)
     except (ValueError, RuntimeError) as e:
         raise HTTPException(422, f"optimizer failed: {e}")
     if not lineups:
         raise HTTPException(422, "no feasible lineups with those settings")
-    return nbaopt, run_id, lineups
+    return nbaopt, run_id, lineups, ev
 
 
 @app.post("/api/nba/optimize")
 def nba_optimize(req: NbaOptimizeRequest):
     """Lineups in slot order PG SG SF PF C G F UTIL (each player dict has slot), salary, proj, exposure_sum
     (sum of the lineup's players' exposure %); exposure = per-player counts/pct; exposure_sum = {avg, min, max}
-    over the set (the "vs set average" figure); run_id = the run the numbers came from."""
-    _, run_id, lineups = _nba_run_optimize(req)
+    over the set (the "vs set average" figure); run_id = the run the numbers came from; ev = {contest, field} when
+    built for EV (OptimizeGoal), else None."""
+    _, run_id, lineups, ev = _nba_run_optimize(req)
     exposure = _exposure(lineups)
     pct = {e["dk_player_id"]: e["pct"] for e in exposure}
     for lu in lineups:
@@ -1200,13 +1238,13 @@ def nba_optimize(req: NbaOptimizeRequest):
     sums = [lu["exposure_sum"] for lu in lineups]
     summary = {"avg": round(sum(sums) / len(sums), 1), "min": min(sums), "max": max(sums)}
     return {"n": len(lineups), "requested": req.n, "run_id": run_id, "lineups": lineups, "exposure": exposure,
-            "exposure_sum": summary}
+            "exposure_sum": summary, "ev": ev}
 
 
 @app.post("/api/nba/optimize/csv")
 def nba_optimize_csv(req: NbaOptimizeRequest):
     """DK NBA upload CSV: header PG,SG,SF,PF,C,G,F,UTIL then one row of DK player ids per lineup."""
-    nbaopt, _, lineups = _nba_run_optimize(req)
+    nbaopt, _, lineups, _ = _nba_run_optimize(req)
     return Response(
         nbaopt.to_dk_csv(lineups), media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="dk_nba_lineups_{req.draft_group_id}.csv"'},
@@ -1225,19 +1263,19 @@ def pool(run_id: int, draft_group_id: int):
 
 @app.post("/api/optimize")
 def optimize(req: OptimizeRequest):
-    _, lineups = _run_optimize(req)
+    _, lineups, ev = _run_optimize(req)
     exposure = _exposure(lineups)
     pct = {e["dk_player_id"]: e["pct"] for e in exposure}
     for lu in lineups:
         lu["exposure_sum"] = round(sum(pct[p["dk_player_id"]] for p in lu["players"]), 1)
     sums = [lu["exposure_sum"] for lu in lineups]
     summary = {"avg": round(sum(sums) / len(sums), 1), "min": min(sums), "max": max(sums)} if sums else None
-    return {"n": len(lineups), "lineups": lineups, "exposure": exposure, "exposure_sum": summary}
+    return {"n": len(lineups), "lineups": lineups, "exposure": exposure, "exposure_sum": summary, "ev": ev}
 
 
 @app.post("/api/optimize/csv")
 def optimize_csv(req: OptimizeRequest):
-    dk, lineups = _run_optimize(req)
+    dk, lineups, _ = _run_optimize(req)
     return Response(
         dk.to_dk_csv(lineups), media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="dk_lineups_{req.draft_group_id}.csv"'},

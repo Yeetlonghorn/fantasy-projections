@@ -153,6 +153,10 @@ DraftKings' fee taken from every contest; an edge must beat it to be +EV.
 A lineup's simulated chance of finishing in a contest's paid places, against the simulated field of that kind of contest (single or multi entry). For double-ups and 50/50s only.
 _Avoid_: win percentage, win rate (could mean finishing 1st)
 
+**EV** (in the optimizer):
+A lineup's expected profit per entry in the contest set in the Cash % box: prize x Cash % - entry fee. For double-ups and 50/50s only. "Optimize for EV" builds the lineups where it is highest (ADR 0049).
+_Avoid_: actual EV (that's for finished contests, against the lineups really entered)
+
 **Actual EV**:
 What an entry in a finished contest was worth before the games: its simulated prize against every lineup really entered (so the real ownership), minus the entry fee (ADR 0034). It uses our projections, never the actual scores.
 _Avoid_: actual profit (that's what was won)

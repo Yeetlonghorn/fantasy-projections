@@ -16,7 +16,7 @@ The Owner wants each optimizer lineup's chance of cashing (2026-12-21). It cover
 - **Players in the same game move together** by amounts measured on past box scores, in the Cash % simulation only.
 - **A tie at the cash line counts as the share of the prize it pays**, so Cash % and expected profit agree.
 - **Before lock only**, and every player in the lineup is assumed to play; tagged players get a warning.
-- **It never changes which lineups are built** (ADR 0010).
+- **It never changes which lineups are built** (ADR 0010). Amended by ADR 0049: only when the Owner picks "Optimize for: EV".
 
 ## Consequences
 - "Not proven yet" stays until, per sport, 10 slates predicted before lock beat guessing the paid share for every lineup, and lineups given 60% cash about 60% of the time within the margin of error. A contest is one slate, however many entries it has.
