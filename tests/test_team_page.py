@@ -50,3 +50,33 @@ def test_an_opponents_starter_without_props_is_named_as_starting_at_0(browser, e
     text = page.inner_text("#versus")
     assert "The Rivals has Buf WRthree starting at 0" in text and "no props, projected as not playing" in text
     assert errors == []
+
+
+def test_the_player_list_is_only_on_rankings(browser, env):  # noqa: F811
+    """Owner, 2026-12-25: My team ends after the lineups; the list, its filter and the scoring note stay on Rankings."""
+    pc = env[0]
+    assert pc.post("/api/leagues/connect", json=BODY).status_code == 200
+
+    def answer(route):
+        url = route.request.url.replace("http://localhost:8000", "")
+        r = pc.request(route.request.method, url, content=route.request.post_data)
+        route.fulfill(status=r.status_code, body=r.content, headers={"content-type": r.headers.get("content-type", "")})
+
+    for size in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
+        page = browser.new_page(viewport=size)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/*", answer)
+        page.goto("http://localhost:8000/team.html")
+        page.wait_for_selector("#slots h2")
+        assert page.inner_text("#moved") and page.is_visible("#lgsync")
+        assert not page.is_visible("#lgfilter") and page.locator("#tbody, #pills, #q, #lgnotes").count() == 0
+        page.click('#range [data-k="week"]')
+        assert page.get_attribute('#range [data-k="week"]', "aria-pressed") == "true"
+        page.goto("http://localhost:8000/")
+        page.wait_for_selector("#lgfilter")
+        assert page.is_visible("#lgfilter") and "which we don't project" in page.inner_text("#lgnotes")
+        page.click('#lgfilter [data-k="mine"]')
+        assert "on" in page.get_attribute('#lgfilter [data-k="mine"]', "class")
+        assert errors == []
+        page.close()

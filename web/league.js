@@ -26,9 +26,9 @@ window.fpLeague = (function () {
     const want = get(LEAGUE);
     id = (list.find(l => l.league_id === want) || list[0] || {}).league_id || null;
   }
-  // hooks: {changed(): league or its data changed, redraw and load; redraw(): only the filter changed;
-  // ownLineup: the page draws the lineups itself, so the panel only says why there are none}
-  async function init(h) { hooks = h; if (h.ownLineup) filter = "mine"; await reload(); bar(); }
+  // hooks: {changed(): league or its data changed, redraw and load; redraw(): only the filter changed (Rankings);
+  // ownLineup: My team draws the lineups itself, so the panel only says why there are none; it has no player list, so no filter and no scoring note}
+  async function init(h) { hooks = h; await reload(); bar(); }
   // Opens on My league the first time a league is there, then on the tab used last.
   const startTab = known => { const t = get(TAB); return !id ? null : t && (t === "league" || known.includes(t)) ? t : "league"; };
   const useTab = t => { if (id) put(TAB, t); };
@@ -70,11 +70,10 @@ window.fpLeague = (function () {
     }
     el.hidden = false;
     el.innerHTML = (list.length > 1 ? `<label class="mut">League <select id="lgpick">${list.map(x => `<option value="${x.league_id}"${x.league_id === id ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>` : `<b>${esc(l.name)}</b>`) +
-      `<span class="pills" id="lgfilter"${on() ? "" : " hidden"}>${FILTERS.map(([k, t]) => `<button data-k="${k}" class="${k === filter ? "on" : ""}">${t}</button>`).join("")}</span>` +
+      `<span class="pills" id="lgfilter"${on() && !hooks.ownLineup ? "" : " hidden"}>${FILTERS.map(([k, t]) => `<button data-k="${k}" class="${k === filter ? "on" : ""}">${t}</button>`).join("")}</span>` +
       `<button id="lgsync" title="Read rosters, lineups and scoring rules from ESPN again">Sync ESPN</button>` +
       (canConnect ? '<button id="lgconnect">Leagues…</button>' : "") +
       (l.last_error ? `<span class="updwarn">ESPN sync failed: ${esc(l.last_error)} Showing the rosters of ${esc(when(l.synced_at))}.${canSignIn && /sign-in/.test(l.last_error) ? ` <a href="espn-signin.html?league=${l.league_id}">Sign in to ESPN again</a>` : ""}</span>` : `<span class="mut">Synced ${esc(when(l.synced_at))}</span>`);
-    if ($("lgfilterat")) $("lgfilterat").replaceChildren($("lgfilter"));     // My team has it above the player list
     if ($("lgpick")) $("lgpick").onchange = e => { id = e.target.value; put(LEAGUE, id); bar(); hooks.changed(); };
     $("lgfilter").querySelectorAll("button").forEach(b => b.onclick = () => { filter = b.dataset.k; bar(); hooks.redraw(); });
     if ($("lgconnect")) $("lgconnect").onclick = dialog;
@@ -124,9 +123,10 @@ window.fpLeague = (function () {
   function lineupNotes(L) {
     const none = L.players.filter(p => p.why === "no_projection" && p.slot !== 21).map(p => p.name), um = week.unmatched;
     return (none.length ? `<div class="mut lgnote">No projection, so left in place and not in the totals: ${esc(none.join(", "))}.</div>` : "") +
-      (um.length ? `<div class="mut lgnote">On a fantasy team but not found in our player list (${um.length}): ${esc(um.map(u => `${u.name} (${u.position}, ${u.team})`).join(", "))}. If one of them is in the table below, he wrongly shows as available.</div>` : "");
+      (um.length ? `<div class="mut lgnote">On a fantasy team but not found in our player list (${um.length}): ${esc(um.map(u => `${u.name} (${u.position}, ${u.team})`).join(", "))}. If one of them is in ${hooks.ownLineup ? "the Rankings list" : "the table below"}, he wrongly shows as available.</div>` : "");
   }
   function notes(scoring) {
+    if (!$("lgnotes")) return;
     const u = scoring === "league" && week ? week.unscored : [];
     $("lgnotes").innerHTML = u.length ? `<div class="mut lgnote">Your league also scores these, which we don't project, so they are not in the points: ${u.map(x => `${esc(x.rule)} (${x.points > 0 ? "+" : ""}${+x.points}, ${esc(x.positions.join("/"))})`).join(", ")}.</div>` : "";
   }
