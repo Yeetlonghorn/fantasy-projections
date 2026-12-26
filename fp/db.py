@@ -372,6 +372,20 @@ CREATE TABLE IF NOT EXISTS locked_lineups (
     created_at       TEXT NOT NULL,
     UNIQUE (sport, draft_group_id, lineup_key)
 );
+
+-- Double-ups and 50/50s the Owner entered on the optimizer page, both sports, to build lineups for (fp.saved_contests).
+CREATE TABLE IF NOT EXISTS saved_contests (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    sport            TEXT NOT NULL,         -- 'nfl' / 'nba'
+    name             TEXT NOT NULL,         -- '' = the page describes it
+    type             TEXT NOT NULL,         -- 'double_up' / 'fifty_fifty' / 'custom'
+    entries          INTEGER NOT NULL,
+    paid             INTEGER NOT NULL,      -- places paid
+    fee              REAL NOT NULL,
+    prize            REAL NOT NULL,         -- per paid place
+    multi            INTEGER NOT NULL,      -- 1 = each user may enter more than once
+    created_at       TEXT NOT NULL
+);
 """
 
 # Projected ownership per contest type (ADR 0030, 0035; types: fp.dfs.settings.CONTESTS), the same tables in both databases; written by fp.dfs.ownership.

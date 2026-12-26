@@ -125,6 +125,7 @@ function body(){
 async function post(url,b){return fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)})}
 async function errText(r){try{const j=await r.json();return j.detail||r.status}catch{return r.status}}
 $("go").onclick=async()=>{
+  const no=GOAL.problem();if(no){$("err").textContent=no;return}
   const b=body();
   $("err").textContent="";$("status").textContent=GOAL.on()?"Optimizing for EV…":"Optimizing…";$("go").disabled=true;
   try{const r=await post("/api/optimize",b);
@@ -138,8 +139,9 @@ $("csv").onclick=()=>{ // built from the lineups on screen, so the file always m
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv"}));a.download=`dk_lineups_${S.lusDg}.csv`;a.click();
 };
 const OWN=window.fpSport==="nba"?null:ownershipBox({el:$("ownbar"),sport:"nfl",dg:()=>S.run?S.dg:null,redraw:()=>{render();if(S.lus.length)cards()}});
-const CASH=window.fpSport==="nba"?null:cashBox({el:$("cash"),sport:"nfl",state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),owned:i=>OWN.total(S.lus[i],CASH.own(i)),redraw:()=>cards(),changed:()=>GOAL.draw()});
-const GOAL=window.fpSport==="nba"?null:evGoal({pre:"",cash:()=>CASH});
+const CONTESTS=window.fpSport==="nba"?null:savedContests({el:$("contest"),sport:"nfl",changed:()=>{CASH.changed();GOAL.draw()}});
+const CASH=window.fpSport==="nba"?null:cashBox({el:$("cash"),sport:"nfl",contests:CONTESTS,state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),owned:i=>OWN.total(S.lus[i],CASH.own(i)),redraw:()=>cards()});
+const GOAL=window.fpSport==="nba"?null:evGoal({pre:"",contests:CONTESTS});
 function show(j){
   $("expo").innerHTML=j.exposure.map(e=>`<tr><td class="l"><span class="pos ${e.position}">${e.position}</span> ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
   S.lus=j.lineups;
@@ -200,5 +202,5 @@ $("impfile").onchange=async()=>{
     try{localStorage.setItem("slate-"+$("week").value,S.dg)}catch(e){}loadPool()};
   $("q").oninput=e=>{S.q=e.target.value;render()};
   $("clear").onclick=()=>{S.lock.clear();S.excl.clear();S.exp={};S.slot={};saveOpt();render()};
-  restoreSettings();GOAL.draw();$("no_low_mkt").addEventListener("change",render);pillUi();if(WEEKS.length)loadWeek();else $("err").textContent="No projection runs yet.";
+  restoreSettings();GOAL.draw();CONTESTS.load();$("no_low_mkt").addEventListener("change",render);pillUi();if(WEEKS.length)loadWeek();else $("err").textContent="No projection runs yet.";
 })();

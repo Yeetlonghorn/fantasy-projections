@@ -3,7 +3,7 @@
 The Owner asked on 2026-12-25 to choose between optimizing for EV and for projection. Until now nothing but projected points decided which lineups are built (ADR 0010, 0029).
 
 ## Decisions
-- **EV is the expected profit the Cash % box already shows**: prize x Cash % - fee, in the contest set there. One definition, so the cards show what the build aimed for. With a flat prize the best EV is the best Cash %.
+- **EV is the expected profit the Cash % box already shows**: prize x Cash % - fee, in the contest chosen in Settings (a saved contest since 2026-12-26; before, it was set in that box). One definition, so the cards show what the build aimed for. With a flat prize the best EV is the best Cash %.
 - **Double-ups and 50/50s only.** GPP EV needs the payout of every place and a GPP field. We only have a guess at that field (ADR 0035), so it is left out and the page says so.
 - **Projection stays the default** (ADR 0010): the replay below shows no gain that would justify a change.
 - **Same rules, one copy.** The optimizer builds each lineup as before. Then players are swapped, one or two at a time, while that raises the chance to cash, checked against the optimizer's own table of rules. It also starts from the best lineups of the simulated field. Writing the rules a third time (after `fast_solver.js`, since removed) was rejected.

@@ -24,8 +24,9 @@
   <div class="panel" style="margin-bottom:10px"><div class="tabs lltabs" id="lltabs"><button data-t="players">Locked players</button><button data-t="lineups">Locked lineups<span id="llcount"></span></button></div>
    <div class="llmsg" id="llmsg" hidden></div><div class="err" id="llerr"></div><div id="lockboard" class="lockboard"></div><div id="lllist" class="lockboard lllist" hidden></div></div>
   <div class="panel"><h2>Settings</h2>
+   <div class="ctst" id="contest"></div>
    <div class="settings">
-    <label title="Projection: the lineups with the most DK points. EV: the lineups with the highest expected profit in the double-up or 50/50 set under Cash %.">Optimize for<select id="goal"><option value="projection" selected>Projection</option><option value="ev">EV</option></select></label>
+    <label title="Projection: the lineups with the most DK points. EV: the lineups with the highest expected profit in the double-up or 50/50 chosen under Contest.">Optimize for<select id="goal"><option value="projection" selected>Projection</option><option value="ev">EV</option></select></label>
     <label>Lineups<input type="number" id="n" value="10" min="1" max="150"></label>
     <label>Min unique players<input type="number" id="min_unique" value="2" min="1" max="9"></label>
     <label>QB stack (WR/TE teammates)<select id="qb_stack"><option value="0" selected>Off</option><option value="1">QB + 1</option><option value="2">QB + 2</option><option value="3">QB + 3</option></select></label>
@@ -43,7 +44,7 @@
   <div class="panel" style="margin-top:10px"><h2>Exposure</h2><div class="scroll" style="max-height:40vh"><table><thead><tr><th class="l">Player</th><th class="l">Team</th><th>Sal</th><th>Proj</th><th>Count</th><th>%</th></tr></thead><tbody id="expo"></tbody></table></div></div>
  </div>
 </div>
-<div class="panel cashp" id="cash"></div>
+<div class="panel cashp" id="cash" hidden></div>
 <div class="cards" id="cards"></div></main><main class="nba-only"><div class="grid">
  <div class="panel"><h2>Player pool <span class="mut" id="npinfo"></span></h2>
   <div class="bar"><div class="pills" id="npills"></div><input id="nq" placeholder="Search" size="16">
@@ -59,8 +60,9 @@
   <div class="panel" style="margin-bottom:10px"><div class="tabs lltabs" id="nlltabs"><button data-t="players">Locked players</button><button data-t="lineups">Locked lineups<span id="nllcount"></span></button></div>
    <div class="llmsg" id="nllmsg" hidden></div><div class="err" id="nllerr"></div><div id="nlockboard" class="lockboard"></div><div id="nlllist" class="lockboard lllist" hidden></div></div>
   <div class="panel"><h2>Settings</h2>
+   <div class="ctst" id="ncontest"></div>
    <div class="settings">
-    <label title="Projection: the lineups with the most DK points. EV: the lineups with the highest expected profit in the double-up or 50/50 set under Cash %.">Optimize for<select id="ngoal"><option value="projection" selected>Projection</option><option value="ev">EV</option></select></label>
+    <label title="Projection: the lineups with the most DK points. EV: the lineups with the highest expected profit in the double-up or 50/50 chosen under Contest.">Optimize for<select id="ngoal"><option value="projection" selected>Projection</option><option value="ev">EV</option></select></label>
     <label>Lineups<input type="number" id="nn" value="10" min="1" max="150"></label>
     <label>Min unique players<input type="number" id="nmin_unique" value="2" min="1" max="8"></label>
     <label>Randomness (0-1)<input type="number" id="nrandomness" value="0.15" min="0" max="1" step="0.05"></label>
@@ -77,5 +79,5 @@
 </div>
 <div class="panel cashp" id="ncash"></div>
 <div class="cards" id="ncards"></div></main>
-<script src="sport.js"></script><script src="locked_lineups.js"></script><script src="entry_plan.js"></script><script src="cash.js"></script><script src="ownership.js"></script><script src="optimizer.js"></script><script src="nba_optimizer.js"></script><script src="refresh.js"></script><script src="align.js"></script>
+<script src="sport.js"></script><script src="locked_lineups.js"></script><script src="entry_plan.js"></script><script src="saved_contests.js"></script><script src="cash.js"></script><script src="ownership.js"></script><script src="optimizer.js"></script><script src="nba_optimizer.js"></script><script src="refresh.js"></script><script src="align.js"></script>
 </body></html>
