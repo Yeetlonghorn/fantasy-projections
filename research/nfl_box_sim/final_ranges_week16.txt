@@ -1,0 +1,8 @@
+Spread of a player's volume against his own range, in % (0 = the same)
+  pass  real roles             n  28  median +0.2  middle 90% -0.5 to +0.8  all -0.6 to +0.9
+  rec   fewer than 10 / 4 / 2  n 389  median +2.1  middle 90% -6.7 to +5.9  all -9.2 to +10.8
+  rec   real roles             n 112  median -0.9  middle 90% -2.8 to +0.5  all -4.1 to +2.4
+  rush  fewer than 10 / 4 / 2  n 250  median -1.3  middle 90% -7.6 to +6.9  all -16.6 to +18.0
+  rush  real roles             n  60  median +0.6  middle 90% -9.2 to +8.3  all -17.1 to +14.4
+Touchdowns that do not fit a player's touches: ['13491 rec_tds 0.05 projected, 0.02 simulated, rec 0.03']
+Share of games with more targets than attempts, by team: 0% to 99%, median 55%

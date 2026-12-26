@@ -1,5 +1,7 @@
 # The best single lineup is worked out in the browser, by a second solver kept equal to the server's
 
+**No longer in use:** the Owner had the section removed from both optimizers on 2026-12-25, and the solver and its test went with it. The server's optimizer is the only one again.
+
 One lineup from the server takes about 2 seconds on the main NFL slate. The Owner wants the best lineup, the best single swap and player locks to answer right away, because the page is used minutes before lock (2026-12-23).
 
 ## Decisions

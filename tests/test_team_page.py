@@ -48,5 +48,45 @@ def test_an_opponents_starter_without_props_is_named_as_starting_at_0(browser, e
     page.goto("http://localhost:8000/team.html")
     page.wait_for_selector("#versus h2")
     text = page.inner_text("#versus")
+    assert "to your first lock" in text
     assert "The Rivals has Buf WRthree starting at 0" in text and "no props, projected as not playing" in text
+    assert "Nobody Known" in page.inner_text("#lgmiss") and "optimal" not in page.inner_text("body").lower()
+    page.goto("http://localhost:8000/")
+    page.wait_for_selector("tr.lg-mine")
+    page.wait_for_function("document.getElementById('lgmiss').innerText.includes('Nobody Known')")
+    assert "optimal" not in page.inner_text("body").lower()
     assert errors == []
+
+
+def test_the_player_list_is_only_on_rankings(browser, env):  # noqa: F811
+    """Owner, 2026-12-25: My team has no player list; the list, its filter and the scoring note stay on Rankings."""
+    pc = env[0]
+    assert pc.post("/api/leagues/connect", json=BODY).status_code == 200
+
+    def answer(route):
+        url = route.request.url.replace("http://localhost:8000", "")
+        r = pc.request(route.request.method, url, content=route.request.post_data)
+        route.fulfill(status=r.status_code, body=r.content, headers={"content-type": r.headers.get("content-type", "")})
+
+    for size in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
+        page = browser.new_page(viewport=size)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/*", answer)
+        page.goto("http://localhost:8000/team.html")
+        page.wait_for_selector("#moved *")
+        assert page.inner_text("#moved") and page.is_visible("#lgsync")
+        assert not page.is_visible("#lgfilter") and page.locator("#tbody, #pills, #q, #lgnotes").count() == 0
+        page.click('#range [data-k="week"]')
+        assert page.get_attribute('#range [data-k="week"]', "aria-pressed") == "true"
+        page.goto("http://localhost:8000/")
+        phone = size["width"] == 390                  # there the filter is a menu in the row of buttons (rankings_top.js)
+        page.wait_for_selector("[aria-label=Players]" if phone else "#lgfilter")
+        assert "which we don't project" in page.text_content("#lgnotes")   # closed under "Scoring"
+        if phone:
+            page.select_option("[aria-label=Players]", "mine")
+        else:
+            page.click('#lgfilter [data-k="mine"]')
+        assert "on" in page.get_attribute('#lgfilter [data-k="mine"]', "class")
+        assert errors == []
+        page.close()

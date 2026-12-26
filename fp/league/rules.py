@@ -100,6 +100,27 @@ def _who(stat_id: int) -> Tuple[str, ...]:
 _DST_ONLY = set(range(93, 107))
 
 
+def offense_stats(stats: Dict[str, Any]) -> Dict[str, Any]:
+    """A QB's, RB's, WR's or TE's stats with the sums and differences ESPN scores; means and simulated games alike."""
+    return {**stats, "pass_inc": stats.get("pass_att", 0.0) - stats.get("pass_cmp", 0.0),
+            "turnovers": stats.get("pass_int", 0.0) + stats.get("fumbles_lost", 0.0)}
+
+
+def step_means(games: Dict[str, np.ndarray]) -> Dict[str, float]:
+    """The simulated average of every rule that is not proportional and could be about these stats, by step_key. Saved with
+    each run, so that a mean under any league's rules needs no games drawn again."""
+    out = {step_key(stat, n): float(np.floor(np.maximum(games[stat], 0.0) / n).mean())
+           for stat, n in EVERY.values() if stat in games}
+    out.update({step_key(stat, lo, hi): float(((games[stat] >= lo) & (games[stat] < (np.inf if hi is None else hi + 1))).mean())
+                for stat, lo, hi in BAND.values() if stat in games})
+    return {k: round(v, 6) for k, v in out.items() if v}
+
+
+def step_key(stat: str, *numbers: Optional[int]) -> str:
+    """"pass_yds/25" = for every 25, "pass_yds/300/399" = from 300 to 399, "pass_yds/400/" = from 400."""
+    return "/".join([stat] + ["" if n is None else str(n) for n in numbers])
+
+
 class PositionRules(NamedTuple):
     linear: Dict[str, float]                                        # stat -> points each
     every: List[Tuple[str, int, float]]                             # (stat, N, points)
@@ -122,6 +143,11 @@ class PositionRules(NamedTuple):
             if stat in games:
                 out += pts * ((games[stat] >= lo) & (games[stat] < (np.inf if hi is None else hi + 1)))
         return out
+
+    def step_points(self, steps: Dict[str, float]) -> float:
+        """The average points of `every` and `band`, from step_means."""
+        return (sum(pts * steps.get(step_key(stat, n), 0.0) for stat, n, pts in self.every)
+                + sum(pts * steps.get(step_key(stat, lo, hi), 0.0) for stat, lo, hi, pts in self.band))
 
     def weights(self) -> Dict[str, float]:
         """Rough points per unit of each stat, for the market share only."""

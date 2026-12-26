@@ -1,7 +1,8 @@
 """League points: one projection run's players under one ESPN league's rules (fp.league.rules).
 
-Nothing is projected here. The same simulated games the run used are drawn again from what it saved (stat means in
-stat_projections, the rest in sim_inputs, seeded by season, week and player), and the league's rules are applied to them.
+Nothing is projected here. The same simulated games the run used are drawn again from what it saved, and the league's
+rules are applied to them: QB, RB, WR and TE from the whole games in box_sim_inputs (ADR 0048), everyone else and older runs
+player by player (stat means in stat_projections, the rest in sim_inputs, seeded by season, week and player).
 As for the site's own scorings: mean = exact points of the stat means + the simulated average of what is not
 proportional (yardage bonuses); a DST's mean is the average of its games. Floor and Ceiling come from the games.
 A game copied at kickoff has its means and inputs copied too, so its league points stay the same.
@@ -12,13 +13,13 @@ import json
 import sqlite3
 import threading
 from collections import OrderedDict
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 import numpy as np
 
-from fp.league.rules import IDP, OFFENSE, LeagueRules, PositionRules
-from fp.model import dst, idp, kicker
-from fp.model.simulate import simulate_stats, summarize
+from fp.league.rules import IDP, OFFENSE, LeagueRules, PositionRules, offense_stats
+from fp.model import dst, idp, kicker, nfl_box_sim
+from fp.model.simulate import N_SIMS, simulate_stats, summarize
 
 KEEP = 12       # finished (run, rules) results kept in memory
 _kept: "OrderedDict[Tuple[str, int, str], Dict[str, dict]]" = OrderedDict()
@@ -29,11 +30,10 @@ _means: "OrderedDict[tuple, float]" = OrderedDict()
 
 def _derived(stats: Dict[str, Any], position: str) -> Dict[str, Any]:
     """Add the sums and differences ESPN scores; works on means and on simulated games."""
-    out = dict(stats)
     if position in OFFENSE:
-        out["pass_inc"] = out.get("pass_att", 0.0) - out.get("pass_cmp", 0.0)
-        out["turnovers"] = out.get("pass_int", 0.0) + out.get("fumbles_lost", 0.0)
-    elif position == "DST":
+        return offense_stats(stats)
+    out = dict(stats)
+    if position == "DST":
         out["half_sacks"] = 2.0 * out["sacks"]
         out["return_td"] = out["int_td"] + out["fum_td"]
     return out
@@ -41,11 +41,12 @@ def _derived(stats: Dict[str, Any], position: str) -> Dict[str, Any]:
 
 def simulated_games(position: str, player_id: str, means: Dict[str, float], inputs: Optional[Dict[str, Any]],
                     season: int, week: int) -> Optional[Tuple[Dict[str, float], Dict[str, np.ndarray]]]:
-    """(stat means, simulated games) exactly as the run drew them. None: the run did not save what they need."""
+    """(stat means, simulated games) of a player drawn by himself, exactly as the run drew them. None: the run did not save
+    what they need, or his games are in whole_games."""
     seed = f"{season}-{week}-{player_id}"
     if position in IDP:
         return dict(means), {"tackles": idp.simulate_tackles(means["tackles"], seed=seed)}
-    if inputs is None:
+    if inputs is None or "steps" in inputs:
         return None
     if position == "K":
         return dict(means), kicker.simulate_kicker(means, inputs["rates"], seed=seed)
@@ -55,6 +56,17 @@ def simulated_games(position: str, player_id: str, means: Dict[str, float], inpu
     else:
         games = simulate_stats(means, seed=seed, ranges=inputs["ranges"])
     return _derived(means, position), _derived(games, position)
+
+
+def whole_games(con: sqlite3.Connection, run_id: int) -> Iterator[Tuple[str, Dict[str, Dict[str, np.ndarray]], Dict[str, np.ndarray]]]:
+    """(game_id, {player_id: his simulated games}, {DST or kicker: how good each game was for him}) of every game the run
+    simulated whole, exactly as it drew them; one game at a time, they are big. Column k is the same game for everybody. A
+    game copied at kickoff comes from the run it was copied from."""
+    for r in con.execute("SELECT b.game_id, b.inputs FROM box_sim_inputs b JOIN (SELECT DISTINCT game_id,"
+                         " COALESCE(frozen_run_id, run_id) AS run_id FROM fp_projections WHERE run_id=? AND scoring='ppr') f"
+                         " ON f.run_id=b.run_id AND f.game_id=b.game_id ORDER BY b.game_id", (run_id,)).fetchall():
+        players, others = nfl_box_sim.player_games(r[1], N_SIMS)
+        yield r[0], {pid: offense_stats(g) for pid, g in players.items()}, others
 
 
 def score(position: str, rules: PositionRules, means: Dict[str, float], games: Dict[str, np.ndarray]) -> dict:
@@ -105,19 +117,24 @@ def _league_points(con: sqlite3.Connection, run_id: int, rules: LeagueRules) -> 
     inputs = {r["player_id"]: json.loads(r["inputs"])
               for r in con.execute("SELECT player_id, inputs FROM sim_inputs WHERE run_id=?", (run_id,))}
     out: Dict[str, dict] = {}
-    for r in con.execute("SELECT player_id, position, market_share FROM fp_projections WHERE run_id=? AND scoring='ppr'",
-                         (run_id,)):
-        pid, pos = r["player_id"], "DST" if r["position"] == "DEF" else r["position"]
-        rule = rules.by_position.get(pos)
-        if not rule or pid not in means:
-            continue
-        got = simulated_games(pos, pid, means[pid], inputs.get(pid), run["season"], run["week"])
+    rows = {r["player_id"]: ("DST" if r["position"] == "DEF" else r["position"], r["market_share"]) for r in con.execute(
+        "SELECT player_id, position, market_share FROM fp_projections WHERE run_id=? AND scoring='ppr'", (run_id,))}
+
+    def add(pid: str, got: Optional[tuple]) -> None:
+        pos, share = rows[pid]
+        rule = rules.by_position[pos]
         if got is None:
-            continue
+            return
         d = {k: v + 0.0 for k, v in score(pos, rule, *got).items()}      # + 0.0: no "-0.0" on the page
         d["position"] = pos
-        d["market_share"] = _market_share(rule, got[0], sources[pid]) if pos in OFFENSE else r["market_share"]
+        d["market_share"] = _market_share(rule, got[0], sources[pid]) if pos in OFFENSE else share
         out[pid] = d
+    scored = {pid for pid, (pos, _share) in rows.items() if rules.by_position.get(pos) and pid in means}
+    for _gid, players, _others in whole_games(con, run_id):
+        for pid in sorted(scored & set(players)):
+            add(pid, (_derived(means[pid], rows[pid][0]), players[pid]))
+    for pid in sorted(scored - set(out)):
+        add(pid, simulated_games(rows[pid][0], pid, means[pid], inputs.get(pid), run["season"], run["week"]))
     return out
 
 
@@ -135,8 +152,11 @@ def _mean(position: str, rules: PositionRules, means: Dict[str, float], inputs: 
         if key in _means:
             _means.move_to_end(key)
             return _means[key]
-    got = simulated_games(position, player_id, means, json.loads(inputs) if inputs else None, season, week)
-    out = score(position, rules, *got)["mean"] + 0.0
+    saved = json.loads(inputs) if inputs else None
+    if saved and "steps" in saved:      # drawn with his whole game: the averages the rules need were saved with it
+        out = float(rules.linear_points(_derived(means, position))) + rules.step_points(saved["steps"])
+    else:
+        out = score(position, rules, *simulated_games(position, player_id, means, saved, season, week))["mean"] + 0.0
     with _lock:
         _means[key] = out
         while len(_means) > KEEP_MEANS:

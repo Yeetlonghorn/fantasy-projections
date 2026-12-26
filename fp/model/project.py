@@ -5,8 +5,9 @@
 
 Pipeline: week games -> team contexts (team totals / lines) -> prop consensus (volume and yards
 solved under each player's range, fp.model.nfl_ranges) -> per-team usage
-allocation (markets first, usage model fills gaps, team adds up) -> Monte Carlo fantasy distributions
--> DSTs -> kickers (fp.model.kicker) and IDP tackles (fp.model.idp) -> write projection_runs / stat_projections / fp_projections. Missing data degrades to model
+allocation (markets first, usage model fills gaps, team adds up)
+-> DSTs -> kickers (fp.model.kicker) and IDP tackles (fp.model.idp) -> both teams of each game simulated together
+(fp.model.nfl_box_sim) -> write projection_runs / stat_projections / fp_projections. Missing data degrades to model
 defaults; any per-team/per-player failure is logged in projection_runs.notes, never raised.
 """
 from __future__ import annotations
@@ -29,11 +30,12 @@ from fp.model import dst as dst_mod
 from fp.model import dst_sacks
 from fp.model import idp as idp_mod
 from fp.model import kicker as kicker_mod
-from fp.model import nfl_ranges, no_props, reuse
+from fp.league.rules import offense_stats, step_means
+from fp.model import nfl_box_sim, nfl_ranges, no_props, reuse
 from fp.model.nfl_ranges import NflRanges, resolve_market
 from fp.model.props import market_consensus
 from fp.model.scoring import DST_WEIGHTS
-from fp.model.simulate import fantasy_distribution
+from fp.model.simulate import N_SIMS, describe, fantasy_distribution, seed_of
 from fp.model.team import build_team_contexts, week_games
 from fp.model.usage import VOLUME_COLUMNS, allocate_team, availability, load_history, recent_player_rows
 from fp.teams import norm_team
@@ -284,11 +286,37 @@ def find_freeze_sources(con, season: int, week: int, games: dict, now: datetime)
     return frozen, live_started
 
 
+def simulate_games(ctx: dict, drawn: dict, dst_stats: dict, kickers: dict, seed: str, notes: list) -> tuple[list, dict]:
+    """Both teams of each game together (ADR 0048): ([(game_id, what it was drawn from)], {player_id: (distribution, stat
+    sds, fp.league.rules.step_means)}). Players projected for nothing are left out; so is a game that fails (noted)."""
+    games: dict[str, list] = defaultdict(list)
+    for team in sorted(drawn):
+        games[ctx[team]["game_id"]].append(team)
+    boxes, out = [], {}
+    for gid, teams in sorted(games.items()):
+        try:
+            sides, means = [], {}
+            for team in teams + [ctx[t]["opp"] for t in teams if len(teams) == 1]:
+                rows = [r for r in drawn.get(team, []) if any(v > 0 for v in r[2].values())]
+                means.update({p["pid"]: m for p, _s, m, _r in rows})
+                sides.append({"team": team, "implied": float(ctx[team]["implied"]), "dst": dst_stats.get(team),
+                              "kicker": kickers.get(team), "players": [{"player_id": p["pid"], "means": m, "ranges": r} for p, _s, m, r in rows]})
+            box, got = nfl_box_sim.new_games(sides, seed_of(f"{seed}-{gid}"), N_SIMS)
+            out.update({pid: describe(means[pid], g) + (step_means(offense_stats(g)),) for pid, g in got.items()})
+            boxes.append((gid, box))
+        except Exception:  # noqa: BLE001 - these players are simulated one by one instead
+            notes.append(f"{gid}: whole-game simulation failed, players drawn alone: "
+                         f"{traceback.format_exc(limit=1).strip().splitlines()[-1]}")
+    return boxes, out
+
+
 def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, notes_extra: str = "",
-                    ranges_cfg: Optional[dict] = None, no_props_hours: Optional[float] = None) -> int:
+                    ranges_cfg: Optional[dict] = None, no_props_hours: Optional[float] = None,
+                    box_sim: Optional[bool] = None) -> int:
     """ranges_cfg: player ranges to use instead of fp/model/nfl_ranges.json ({} = the old fixed ranges, ADR 0029).
     no_props_hours: hours before kickoff from which a player without any prop counts as not playing (ADR 0047), 0 =
-    never. None = as set (fp.model.no_props)."""
+    never. None = as set (fp.model.no_props). box_sim: simulate each game whole (ADR 0048), or every
+    player by himself. None = as set (fp.model.nfl_box_sim)."""
     notes: list[str] = []
     now_dt = _parse_ts(now) or datetime.now(timezone.utc)
     all_games = week_games(con, season, week)
@@ -370,7 +398,8 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
     stat_rows, fp_rows = [], []
     sim_rows = []    # (player_id, JSON): what his simulated games need besides the stat means, for league scoring
     quantiles = []   # (player_id, DK points if he plays): fp.model.simulate.quantile_grid, for Cash %
-    n_players = 0
+    drawn: dict[str, list] = {}   # team -> [(player, stats, means, ranges)], simulated once every team is known
+    dst_stats: dict[str, dict] = {}
     starters: dict[str, str | None] = {}  # team -> starting QB pid (allocated teams only)
     for team, roster in sorted(rosters.items()):
         c = ctx[team]
@@ -386,22 +415,8 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
             stats = alloc.get(p["pid"])
             if stats is None:
                 continue
-            try:
-                means = {k: v["mean"] for k, v in stats.items()}
-                p_ranges = player_ranges.for_player(p["pid"], p["pos"])
-                dist, sds = fantasy_distribution(means, seed=f"{season}-{week}-{p['pid']}", ranges=p_ranges)
-            except Exception:  # noqa: BLE001
-                notes.append(f"{p['pid']}: simulation failed")
-                continue
-            n_players += 1
-            quantiles.append((p["pid"], dist["dk"]["q"]))
-            sim_rows.append((p["pid"], json.dumps({"ranges": p_ranges})))
-            for k, v in stats.items():
-                stat_rows.append((p["pid"], k, v["mean"], sds.get(k), v["source"], v["n_books"]))
-            for sc in SCORING_SYSTEMS:
-                d = dist[sc]
-                fp_rows.append((p["pid"], sc, p["name"], p["pos"], team, c["opp"], c["game_id"], d["mean"], d["sd"],
-                                d["p10"], d["p50"], d["p90"], _market_share(stats, sc)))
+            drawn.setdefault(team, []).append((p, stats, {k: v["mean"] for k, v in stats.items()},
+                                               player_ranges.for_player(p["pid"], p["pos"])))
 
     # DST (after every offense, so the opposing starter is known): INTs = his pass_int props (ADR 0020);
     # sacks = defenders' sack props + the model for defenders without one (ADR 0022)
@@ -419,6 +434,7 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
             c["sack_market"] = sack_mkt.get(team)
             m, sds, d = dst_mod.project_dst(c)
             quantiles.append((team, d["q"]))
+            dst_stats[team] = m
             sim_rows.append((team, json.dumps({"opp_implied": float(c["opp_implied"])})))
             src = dst_mod.dst_sources(c)
             frac = dst_mod.market_fraction(c, m)
@@ -439,9 +455,38 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
         stat_rows += k_stats
         fp_rows += k_fp
         sim_rows += k_sim
+        kickers = {r[4]: r[0] for r in k_fp if r[3] == "K"}
     except Exception:  # noqa: BLE001
-        kd_counts = {}
+        kd_counts, kickers = {}, {}
         notes.append(f"K/IDP failed: {traceback.format_exc(limit=1).strip().splitlines()[-1]}")
+
+    boxes, dists = [], {}
+    if nfl_box_sim.is_on(con) if box_sim is None else box_sim:
+        boxes, dists = simulate_games(ctx, drawn, dst_stats, kickers, f"{season}-{week}", notes)
+    n_players = 0
+    for team, rows in drawn.items():
+        c = ctx[team]
+        for p, stats, means, p_ranges in rows:
+            pid = p["pid"]
+            try:
+                if pid in dists:
+                    dist, sds, steps = dists[pid]
+                    inputs = {"steps": steps}
+                else:
+                    dist, sds = fantasy_distribution(means, seed=f"{season}-{week}-{pid}", ranges=p_ranges)
+                    inputs = {"ranges": p_ranges}
+            except Exception:  # noqa: BLE001
+                notes.append(f"{pid}: simulation failed")
+                continue
+            n_players += 1
+            quantiles.append((pid, dist["dk"]["q"]))
+            sim_rows.append((pid, json.dumps(inputs)))
+            for k, v in stats.items():
+                stat_rows.append((pid, k, v["mean"], sds.get(k), v["source"], v["n_books"]))
+            for sc in SCORING_SYSTEMS:
+                d = dist[sc]
+                fp_rows.append((pid, sc, p["name"], p["pos"], team, c["opp"], c["game_id"], d["mean"], d["sd"],
+                                d["p10"], d["p50"], d["p90"], _market_share(stats, sc)))
 
     n_tt = sum(1 for c in ctx.values() if c.get("has_team_totals"))
     head = (f"games={len(games)} teams={len(ctx)} teams_with_team_totals={n_tt} players={n_players} "
@@ -466,6 +511,8 @@ def run_projections(con: sqlite3.Connection, season: int, week: int, now=None, n
                         [(run_id, *r) for r in quantiles])
         con.executemany("INSERT OR REPLACE INTO sim_inputs (run_id, player_id, inputs) VALUES (?,?,?)",
                         [(run_id, *r) for r in sim_rows])
+        con.executemany("INSERT OR REPLACE INTO box_sim_inputs (run_id, game_id, inputs) VALUES (?,?,?)",
+                        [(run_id, *r) for r in boxes])
         for gid, src in frozen.items():
             con.execute("""INSERT OR REPLACE INTO fp_projections
                            (run_id,player_id,scoring,name,position,team,opp,game_id,mean,sd,p10,p50,p90,market_share,no_props,

@@ -43,6 +43,28 @@ def test_only_the_pc_and_tailscale_devices_may_sign_in(env, fake):  # noqa: F811
     assert pc.post("/api/leagues/connect", json=ok, headers=TAIL).status_code == 403     # cookies: still the PC only
 
 
+@pytest.mark.parametrize("address", ["100.64.0.9", "fd7a:115c:a1e0::9"])
+def test_a_tailscale_device_may_sign_in_behind_the_real_servers_proxy_handling(env, fake, address):  # noqa: F811
+    """uvicorn replaces the proxy's address (127.0.0.1) with the visitor's before our check sees it."""
+    from fastapi.testclient import TestClient
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+    from fp.api.app import app
+    served = ProxyHeadersMiddleware(app)
+    proxy = TestClient(served, client=("127.0.0.1", 5000))
+    home = TestClient(served, client=("192.168.1.77", 5000))
+    h = {**TAIL, "X-Forwarded-For": address, "X-Forwarded-Proto": "https", "Origin": "https://pc.tail1234.ts.net"}
+    assert home.post(URL, json={"league": "777"}, headers=h).status_code == 403          # it can't pretend
+    for bad in ({"X-Forwarded-For": "203.0.113.5"}, {"X-Forwarded-For": "192.168.1.77"}, {"Tailscale-User-Login": ""}):
+        assert proxy.post(URL, json={"league": "777"}, headers={**h, **bad}).status_code == 403
+    assert signin._current is None
+    assert proxy.post(URL, json={"league": "777"}, headers=h).status_code == 200
+    got = proxy.get("/api/leagues", headers=h).json()
+    assert got["can_sign_in"] is True and got["can_connect"] is False
+    assert proxy.post("/api/leagues/connect", json={"league": "777"}, headers=h).status_code == 403
+    if address.startswith("100."):
+        assert proxy.get("/api/snapshot", headers=h).status_code == 403                  # still the home network only
+
+
 def test_the_token_is_needed_and_a_new_sign_in_ends_the_old_one(env, fake):  # noqa: F811
     pc, _, _, _ = env
     one = {"X-Sign-In": pc.post(URL, json={"league": "777"}).json()["token"]}

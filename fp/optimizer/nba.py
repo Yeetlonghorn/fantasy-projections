@@ -5,6 +5,7 @@ player vars y_i, slot vars z[i, s] for eligible pairs, game vars (at least 2 dis
 from __future__ import annotations
 
 import json
+from functools import partial
 from typing import Dict, List, Optional, Tuple
 
 from fp.optimizer.dk import add_game_rows, build_lineups
@@ -79,6 +80,22 @@ def _eligible(p: dict) -> List[str]:
     return [s for s in SLOTS if s in have]
 
 
+def _seated(can: List[List[str]]) -> bool:
+    """True when every player gets a slot of his own; can = the slots each may fill."""
+    who: Dict[str, int] = {}
+
+    def seat(i: int, tried: set) -> bool:
+        for s in can[i]:
+            if s not in tried:
+                tried.add(s)
+                if s not in who or seat(who[s], tried):
+                    who[s] = i
+                    return True
+        return False
+
+    return all(seat(i, set()) for i in range(len(can)))
+
+
 def assign_slots(players: List[dict], fixed: Optional[Dict[int, str]] = None) -> Dict[str, int]:
     """Late-swap slot order for 8 chosen players: {slot: index into players}. Later tip-offs go to the flexible
     slots (UTIL first, then G/F), earlier ones to PG SG SF PF C, so a late player can still be swapped out
@@ -119,8 +136,9 @@ def assign_slots(players: List[dict], fixed: Optional[Dict[int, str]] = None) ->
 
 def optimize(pool, n=1, *, locks=(), excludes=(), exclude_teams=(), max_exposure=1.0, min_unique=1,
              min_salary=0, randomness=0.0, seed=None, exposures: Optional[Dict] = None,
-             slot_locks: Optional[Dict] = None):
-    """slot_locks {dk_player_id: slot}: lock a player in one slot he is eligible for (he is also locked)."""
+             slot_locks: Optional[Dict] = None, improve=None):
+    """slot_locks {dk_player_id: slot}: lock a player in one slot he is eligible for (he is also locked).
+    improve: see build_lineups; it also gets fits(chosen) -> the players fill the eight slots."""
     N = len(pool)
     teams = {t.upper() for t in exclude_teams}
     excludes = set(excludes)
@@ -183,8 +201,11 @@ def optimize(pool, n=1, *, locks=(), excludes=(), exclude_teams=(), max_exposure
                 "salary": int(sum(pool[i]["salary"] for i in chosen)),
                 "proj": float(sum(pool[i]["proj"] for i in chosen))}
 
+    if improve is not None:
+        improve = partial(improve, fits=lambda chosen: _seated([[slot_locks[pool[i]["dk_player_id"]]]
+                          if pool[i]["dk_player_id"] in slot_locks else elig[i] for i in chosen]))
     return build_lineups(pool, n, 8, model, assemble, locks=locks, excludes=excludes, max_exposure=max_exposure,
-                         min_unique=min_unique, randomness=randomness, seed=seed, exposures=exposures)
+                         min_unique=min_unique, randomness=randomness, seed=seed, exposures=exposures, improve=improve)
 
 
 def to_dk_csv(lineups):

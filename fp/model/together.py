@@ -1,5 +1,7 @@
 """Players in the same game move together (ADR 0029), for the Cash % simulation only.
 
+For runs saved before games were simulated whole (NBA ADR 0043, NFL ADR 0048), and for players a whole game leaves out.
+
 Each player's own simulated DK points stay exactly as they are; only WHICH simulated game each number belongs to is
 rearranged, so that players of one game rise and fall together as much as they did in past box scores. No player's
 mean, Floor, Median or Ceiling can change.

@@ -111,7 +111,7 @@ NFL or NBA, picked with the header toggle (remembered in the browser). Each spor
 Once a game starts (NFL kickoff, NBA tip-off), its players' projections stop changing; later runs copy them from the last run before the start (the *frozen run*).
 
 **Floor / Median / Ceiling**:
-The 10th, 50th and 90th percentile of a player's simulated DK points: a bad night, a typical night, a great night. NBA: from the whole box score simulation; for a player without props they include the games he never enters, so under a 50% chance to play his Median is 0.
+The 10th, 50th and 90th percentile of a player's simulated DK points: a bad night, a typical night, a great night. NFL: from the whole game simulation. NBA: from the whole box score simulation; for a player without props they include the games he never enters, so under a 50% chance to play his Median is 0.
 _Avoid_: p10/p50/p90 on the page
 
 **Player range**:
@@ -121,6 +121,10 @@ _Avoid_: volatility, consistency rating
 **Whole box score simulation** (NBA):
 Many simulated games per matchup, each a complete box score: both teams' possessions and scores, 240 minutes a team shared by the players, then every stat, so assists come from teammates' baskets, rebounds from misses and steals from turnovers. Every player's averages stay the projected ones. Gives Floor, Median and Ceiling, the double-double bonus, and the nights behind Cash % (ADR 0043).
 _Avoid_: correlation model
+
+**Whole game simulation** (NFL):
+Many simulated games per matchup with both teams in them: the scores first, then the touchdowns that make them, then who threw, caught and ran. The receivers' catches, yards and touchdowns add up to the quarterback's. Every player's average stats stay the projected ones. Gives Floor, Median and Ceiling, the yardage bonuses, the ESPN win chance, and the nights behind Cash % (ADR 0048).
+_Avoid_: correlation model, game script model
 
 **Minutes-first simulation** (NBA, runs before Dec 25, 2026):
 Many simulated games per player, each player by himself: minutes are drawn first, then each stat given those minutes (so a short night lowers every stat together), with DK double-double/triple-double bonuses scored on each draw. Gives DK points (mean incl. expected bonus) and Floor/Median/Ceiling.
@@ -148,6 +152,10 @@ DraftKings' fee taken from every contest; an edge must beat it to be +EV.
 **Cash %**:
 A lineup's simulated chance of finishing in a contest's paid places, against the simulated field of that kind of contest (single or multi entry). For double-ups and 50/50s only.
 _Avoid_: win percentage, win rate (could mean finishing 1st)
+
+**EV** (in the optimizer):
+A lineup's expected profit per entry in the contest set in the Cash % box: prize x Cash % - entry fee. For double-ups and 50/50s only. "Optimize for EV" builds the lineups where it is highest (ADR 0049).
+_Avoid_: actual EV (that's for finished contests, against the lineups really entered)
 
 **Actual EV**:
 What an entry in a finished contest was worth before the games: its simulated prize against every lineup really entered (so the real ownership), minus the entry fee (ADR 0034). It uses our projections, never the actual scores.
@@ -221,12 +229,8 @@ Stack: a QB with his own receivers. Bring-back: a player from the opposing team 
 **Lock / Slot lock**:
 A *lock* puts a player in every lineup the Optimizer builds; a *slot lock* also pins him to one roster slot he can play (NFL: his position or FLEX; NBA: any DraftKings slot he is listed for, e.g. UTIL). The *Locked players* tab on the Optimizer shows the slots with the locked players in them (unpinned ones shown where they fit, marked "any"), plus salary used and left.
 
-**Fast lineup**:
-The section at the top of the Optimizer that compares one lineup, *yours*, with the best one for the slate and settings, worked out in the browser. *Keep* there is the same as *lock*. *Yours* is saved in that browser only until it is locked.
-_Avoid_: optimal lineup (that is the ESPN team)
-
 **Locked lineup**:
-A finished lineup the Owner saved from the Optimizer (Lock on its card, or Lock this lineup in the fast lineup), kept per slate on the server in the *Locked lineups* tab. Its Late swap button locks its players whose games have started in their slots and leaves the rest open.
+A finished lineup the Owner saved from the Optimizer (Lock on its card), kept per slate on the server in the *Locked lineups* tab. Its Late swap button locks its players whose games have started in their slots and leaves the rest open.
 _Avoid_: locked lineup for the board of locked players (say locked players)
 
 **Late swap**:
@@ -291,8 +295,8 @@ _Avoid_: owned, ownership (that's the share of a DraftKings field)
 The league's own scoring rules as read from ESPN, applied to our projected stats. A rule for something we do not project is named on the page, never estimated.
 
 **Optimal lineup**:
-The legal lineup from the Owner's own roster with the most projected points in league scoring for the week. Players whose games have started stay where they are. It never suggests available players.
-_Avoid_: best lineup by win chance (it goes by points; its own win chance is shown next to it); lineup, alone, for DraftKings lineups
+The legal lineup from the Owner's own roster with the most projected points in league scoring for the week. Players whose games have started stay where they are. It never suggests available players. Saved with each sync, not shown on the pages.
+_Avoid_: best lineup by win chance (it goes by points); lineup, alone, for DraftKings lineups
 
 **Your team** (My team page):
 The players in the Owner's current ESPN starting lineup. Its total at an earlier update is those same players' points at that update, not the lineup the Owner had then.

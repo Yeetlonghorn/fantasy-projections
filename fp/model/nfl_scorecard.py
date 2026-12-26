@@ -1,7 +1,8 @@
 """Scores one finished NFL week for the scorecard (fp.scorecard, ADR 0033): volume, rates, score ranges and the
 simulator. Nothing here writes a projection. QB, RB, WR and TE only.
 
-Ranges: each game's last run before kickoff, as saved. Runs from before the full spreads were saved (week 16) are
+Ranges: each game's last run before kickoff, as saved. A game simulated whole (ADR 0048) is drawn again from what it
+was drawn from. Runs from before the full spreads were saved (week 16) are
 simulated again from their saved means, seeds and ranges, and used only when that gives the Floor and Ceiling saved
 then (to within rounding).
 
@@ -21,7 +22,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 import numpy as np
 
 from fp import scorecard
-from fp.model import nfl_ranges, project, props, simulate, usage
+from fp.model import nfl_box_sim, nfl_ranges, project, props, simulate, usage
 from fp.model.scoring import points_draws
 from fp.model.team import build_team_contexts, parse_game_id
 from fp.teams import norm_team
@@ -156,8 +157,15 @@ def _stats_scored(p: dict) -> List[str]:
     return (["rush_att", "rush_yds"] if p["position"] == "RB" else []) + ["targets", "rec", "rec_yds", "rec_tds"]
 
 
+def _whole_game(con, players: List[dict]) -> Dict[str, dict]:
+    """{player_id: his simulated stats} of a game simulated whole, {} for one that was not. Column k is one game."""
+    r = con.execute("SELECT inputs FROM box_sim_inputs WHERE run_id=? AND game_id=?",
+                    (players[0]["made"], players[0]["game_id"])).fetchone() if players else None
+    return nfl_box_sim.player_games(r[0], simulate.N_SIMS)[0] if r else {}
+
+
 def _ranges(t: scorecard.Tally, w: Week, players: List[dict], ranges: Callable, results: dict, past: dict,
-            dk_avg: Dict[str, float], info: dict) -> None:
+            dk_avg: Dict[str, float], info: dict, whole: Dict[str, dict]) -> None:
     """One game's players on their simulated spreads. His spread is "if he is active" with props and without, so a
     player who did not play is left out in both groups. So is one projected for nothing at all (out, or a backup
     quarterback): he has no spread to judge. But one we gave 0 for having no props who did play counts, as our miss."""
@@ -166,13 +174,18 @@ def _ranges(t: scorecard.Tally, w: Week, players: List[dict], ranges: Callable, 
         x = results.get(p["player_id"])
         if not _plays(p) and not (p["no_props"] and x is not None):
             continue
-        q, draws, stats = _spread(w, p, [ranges(p), None])
+        stats = whole.get(p["player_id"]) or {}
+        if stats:
+            q, draws = simulate.unpack_quantiles(p["saved"]), points_draws(stats, "dk")
+        else:
+            q, draws, stats = _spread(w, p, [ranges(p), None])
         src = "props" if (p["market_share"] or 0) >= MOSTLY_PROPS else "fill"
         if q is None:
             info["no_spread"] = info.get("no_spread", 0) + 1
             continue
         row = {"dk_player_id": p["player_id"], "game_id": p["game_id"], "team": p["team"], "position": p["position"],
-               "proj": p["mean"], "q": q, "real": None if x is None else x["dk_pts"], "src": src}
+               "proj": p["mean"], "q": q, "real": None if x is None else x["dk_pts"], "src": src,
+               "draws": None if not whole else draws if stats else np.zeros(simulate.N_SIMS)}
         rows.append(row)
         if x is None:
             continue
@@ -248,7 +261,7 @@ def measure_week(con, w: Week) -> Tuple[Dict[str, scorecard.Row], Dict[str, Any]
     for gid, run_id in sorted(runs.items()):
         players = _projected(con, run_id, gid)
         _add_zeros(con, w, players, results, past)
-        _ranges(t, w, players, of, results, past, dk_avg, info)
+        _ranges(t, w, players, of, results, past, dk_avg, info, _whole_game(con, players))
         if _changed_after(con, gid, run_id):
             info["left_out"].append(gid)
             continue

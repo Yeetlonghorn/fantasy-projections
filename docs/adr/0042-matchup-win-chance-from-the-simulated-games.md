@@ -1,5 +1,7 @@
 # Matchup win chance comes from the games the projections already simulate
 
+> Amended by ADR 0048: NFL games are simulated whole, so starters of one game (kickers too) are already in the same games.
+
 The Owner asked for the chance to beat this week's opponent once an ESPN league is synced (2026-12-25).
 
 ## Decisions

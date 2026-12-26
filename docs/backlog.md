@@ -13,14 +13,15 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 
 ## Thursday build (approved 2026-12-08)
 - Product: save all settings in the browser, plus "Reset to original".
-- League: ESPN sync, league scoring, optimal lineup and matchup win chance (2026-12-25) are built (`docs/status/league.md`). Next: a yards-allowed projection for DSTs (own backtest), scoring the saved lineups, Sleeper sync, waivers, trades; optional password lock.
-- DFS: field-simulation ownership; cash and GPP win rate and EV of lineups. Cash % built (2026-12-21, not proven yet; see `docs/status/dfs.md`); Entry plan (how often to play each lineup) built (2026-12-23); GPP ownership shown as a guess (2026-12-23, ADR 0035), to be fitted on uploaded GPP results; GPP win rate and EV not started.
+- League: ESPN sync, league scoring and matchup win chance (2026-12-25) are built (`docs/status/league.md`). Next: a yards-allowed projection for DSTs (own backtest), scoring the saved lineups, Sleeper sync, waivers, trades; optional password lock.
+- DFS: field-simulation ownership; cash and GPP win rate and EV of lineups. Cash % built (2026-12-21, not proven yet; see `docs/status/dfs.md`); Entry plan (how often to play each lineup) built (2026-12-23); GPP ownership shown as a guess (2026-12-23, ADR 0035), to be fitted on uploaded GPP results; "Optimize for: Projection or EV" for double-ups and 50/50s built (2026-12-25, ADR 0049, not proven yet); GPP win rate and EV not started.
 - NBA (DK Classic): data, projections, optimizer, late swap, backtest. Design and build order: `docs/nba-plan.md`. Tickets #2-#14 are BUILT ON `wip` (2026-12-10), awaiting Owner release to `main`; the Owner answers the BLOCKED questions (#4-#8, #14) first. Detail: `docs/nba-progress.md`.
 
 ## Later (approved)
 - NBA locked props and bench match (ADR 0044, live 2026-12-25): after 10 new game days, bring the Owner the Backtest page's comparison with the points fit (variant `props_not_locked`), which decides whether it stays.
 - NBA minutes before props (ADR 0045): after 10 scored game days, compare `props_off_early` with `props_off_fill`, and the morning trees with the tip-off trees before lineups are confirmed.
 - NBA implied-minutes weights from props (tracking, Owner 2026-12-12): the box-score weights are live (ADR 0018); the props fit (`fp/model/nba_implied_weights.py`, daily in the NBA refresh, Backtest page section) keeps scoring them against the old weights and its own fitted set. Once it has 14 game days, bring its verdict to the Owner, who may switch to the props-fitted weights.
+- NFL whole games (ADR 0048): after 8 to 10 scored weeks, compare the scorecard's ranges and stack games with the old simulation.
 - Season-long projections.
 - Rest-of-season (ROS) projections.
 
@@ -29,7 +30,6 @@ The Owner approves everything that moves into "Thursday" or "Later". Order withi
 - Backtest projections against actual results.
 - DL IDP projections (tackle props exist).
 - DK Showdown slates.
-- Correlation between teammates/opponents in simulations.
 - Project status page on the site.
 - NBA: import DK entries CSV so late swap exports an upload file and handles many entries.
 - NBA: a Showdown CSV imported by hand gives only "no feasible lineups"; give a clear message.

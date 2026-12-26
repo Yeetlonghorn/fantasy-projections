@@ -1,0 +1,56 @@
+33 games, 800 player-games
+
+How often ALL of them are in their own top 30 / 20 / 10% of games, in % of 66 stacks
+  QB + his top receiver                  top 30%: real 13.64 (6.06 to 22.73) | today 13.20 | whole 15.25 | alone 9.00
+  QB + his top receiver                  top 20%: real 4.55 (0.00 to 10.61) | today 6.86 | whole 8.65 | alone 4.00
+  QB + his top receiver                  top 10%: real 3.03 (0.00 to 7.58) | today 2.25 | whole 3.38 | alone 1.00
+  QB + 2 receivers                       top 30%: real 6.06 (1.52 to 12.12) | today 5.29 | whole 6.59 | alone 2.70
+  QB + 2 receivers                       top 20%: real 1.52 (0.00 to 4.55) | today 2.06 | whole 2.92 | alone 0.80
+  QB + 2 receivers                       top 10%: real 0.00 (0.00 to 0.00) | today 0.41 | whole 0.73 | alone 0.10
+  QB + 2 receivers + opposing receiver   top 30%: real 1.52 (0.00 to 4.55) | today 1.89 | whole 2.17 | alone 0.81
+  QB + 2 receivers + opposing receiver   top 20%: real 0.00 (0.00 to 0.00) | today 0.53 | whole 0.66 | alone 0.16
+  QB + 2 receivers + opposing receiver   top 10%: real 0.00 (0.00 to 0.00) | today 0.06 | whole 0.08 | alone 0.01
+  QB + opposing receiver                 top 30%: real 10.61 (3.03 to 19.70) | today 9.92 | whole 9.66 | alone 9.00
+  QB + opposing receiver                 top 20%: real 4.55 (0.00 to 9.09) | today 4.60 | whole 4.40 | alone 4.00
+  QB + opposing receiver                 top 10%: real 1.52 (0.00 to 4.55) | today 1.26 | whole 1.17 | alone 1.00
+  average correlation QB, WR a, WR b, opp WR: real
+[[ 1.     0.387  0.325  0.078]
+ [ 0.387  1.    -0.139  0.155]
+ [ 0.325 -0.139  1.     0.278]
+ [ 0.078  0.155  0.278  1.   ]]
+   old
+[[1.    0.324 0.296 0.077]
+ [0.324 1.    0.005 0.05 ]
+ [0.296 0.005 1.    0.031]
+ [0.077 0.05  0.031 1.   ]]
+   new
+[[1.    0.425 0.338 0.043]
+ [0.425 1.    0.032 0.011]
+ [0.338 0.032 1.    0.012]
+ [0.043 0.011 0.012 1.   ]]
+
+Real totals on the simulated totals
+  double 66 average real 44.0, simulated 42.2 / 42.1; spread 16.6 / 17.5; miss sd 17.0
+    old  middle 80%: 78.79 (69.70 to 87.88) | over 90%: 15.15 (7.58 to 24.24) | over 95%: 6.06 (1.52 to 12.12) | over 99%: 0.00 (0.00 to 0.00)
+    new  middle 80%: 78.79 (68.18 to 87.88) | over 90%: 15.15 (7.58 to 22.73) | over 95%: 4.55 (0.00 to 10.61) | over 99%: 0.00 (0.00 to 0.00)
+    whole games better by  -0.35 (-1.05 to 0.32) % of the score
+  game 33 average real 174.5, simulated 165.7 / 165.6; spread 34.3 / 35.6; miss sd 35.3
+    old  middle 80%: 75.76 (60.61 to 90.91) | over 90%: 18.18 (6.06 to 33.33) | over 95%: 9.09 (0.00 to 21.21) | over 99%: 3.03 (0.00 to 9.09)
+    new  middle 80%: 81.82 (69.70 to 93.94) | over 90%: 18.18 (6.06 to 33.33) | over 95%: 6.06 (0.00 to 15.15) | over 99%: 3.03 (0.00 to 9.09)
+    whole games better by  -0.30 (-0.92 to 0.33) % of the score
+  stack 66 average real 58.2, simulated 56.8 / 56.7; spread 19.5 / 20.0; miss sd 21.3
+    old  middle 80%: 74.24 (60.61 to 86.36) | over 90%: 18.18 (7.58 to 31.82) | over 95%: 9.09 (1.52 to 18.18) | over 99%: 0.00 (0.00 to 0.00)
+    new  middle 80%: 75.76 (63.64 to 87.88) | over 90%: 16.67 (6.06 to 28.79) | over 95%: 6.06 (1.52 to 12.12) | over 99%: 0.00 (0.00 to 0.00)
+    whole games better by  0.08 (-0.66 to 0.75) % of the score
+  team 66 average real 87.3, simulated 82.8 / 82.8; spread 22.7 / 24.4; miss sd 23.5
+    old  middle 80%: 77.27 (66.67 to 87.88) | over 90%: 16.67 (7.58 to 25.76) | over 95%: 7.58 (1.52 to 15.15) | over 99%: 1.52 (0.00 to 4.55)
+    new  middle 80%: 78.79 (66.67 to 89.39) | over 90%: 16.67 (7.58 to 25.76) | over 95%: 6.06 (1.52 to 12.12) | over 99%: 0.00 (0.00 to 0.00)
+    whole games better by  -0.01 (-0.62 to 0.62) % of the score
+
+Single players
+  QB      n    66  in Floor to Ceiling 71.2 -> 66.7  over Ceiling 15.2 -> 18.2  over top 1% 0.00 -> 0.00  under Median 51.5 -> 53.0  sd 8.08 -> 7.70  mean moves -0.042 (most 0.56)  better by  -0.35 (-1.02 to 0.35) %
+  RB      n   129  in Floor to Ceiling 82.2 -> 82.9  over Ceiling 9.3 -> 8.5  over top 1% 1.55 -> 0.78  under Median 45.0 -> 44.2  sd 6.42 -> 6.84  mean moves +0.005 (most 0.27)  better by  -0.56 (-1.29 to 0.22) %
+  TE      n    97  in Floor to Ceiling 72.2 -> 78.4  over Ceiling 13.4 -> 12.4  over top 1% 1.03 -> 1.03  under Median 42.3 -> 41.2  sd 5.45 -> 5.54  mean moves +0.004 (most 0.30)  better by  -0.12 (-0.47 to 0.17) %
+  WR      n   202  in Floor to Ceiling 75.7 -> 79.2  over Ceiling 12.4 -> 11.4  over top 1% 0.00 -> 0.00  under Median 44.6 -> 44.1  sd 6.69 -> 6.83  mean moves -0.003 (most 0.37)  better by  -0.21 (-0.59 to 0.15) %
+  all 3+  n   494  in Floor to Ceiling 76.1 -> 78.3  over Ceiling 12.1 -> 11.7  over top 1% 0.61 -> 0.40  under Median 45.1 -> 44.7  sd 6.56 -> 6.69  mean moves -0.005 (most 0.56)  better by  -0.31 (-0.64 to 0.02) %
+  all 10+ n   223  in Floor to Ceiling 80.7 -> 79.8  over Ceiling 9.9 -> 10.3  over top 1% 0.00 -> 0.00  under Median 47.1 -> 47.1  sd 8.39 -> 8.54  mean moves -0.014 (most 0.56)  better by  -0.38 (-0.97 to 0.10) %

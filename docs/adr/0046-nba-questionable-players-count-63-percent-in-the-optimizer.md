@@ -26,7 +26,7 @@ Replay of the saved projections and DraftKings salaries, lineups scored on the r
 All four ranges include zero, so a gain is not proven, and neither is a loss. Three hours before, the best lineup changed on 10 of 35 slates, and one of them (Dec 20, Night) lost 56.5 points. Slates of one day share games, the 63% was measured on mostly the same days, and nobody was swapped out after the lineup was built, as the Owner would do.
 
 ## Consequences
-- The server lowers the points when it loads the player pool, so the lineups built there, the ones worked out in the browser (ADR 0037), the totals and Value all use one number. The DraftKings file holds only player ids.
+- The server lowers the points when it loads the player pool, so the lineups built there, the totals and Value all use one number. The DraftKings file holds only player ids.
 - The number is stored with each projection run. A run from before this change counts everyone in full, and a change of the setting shows from the next refresh on. To turn it off, set `questionable_share` to 1 (`PUT /api/nba/settings`).
 - After the tip his row is frozen with the tag he had, so a Questionable player who turns out to play stays at 63% in the totals of a late swap. It changes no lineup: he is either locked or no longer available.
 - Cash %, ownership and the entry plan still take a tagged player as active, and the lineup card already warns about him by name. So a lineup's total counts him at 63% while its Cash % counts him in full.

@@ -52,7 +52,7 @@ const col={name:p=>p.name,position:p=>p.position,team:p=>p.team,salary:p=>p.sala
 // ---- saved work (localStorage): settings for all slates; locks, excludes, max % and swap time per slate
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}return null};
 const OPK=dg=>"fp.nflOpt."+dg,SETK="fp.nflOptSettings";
-const SET=["n","min_unique","qb_stack","bring_back","randomness","min_salary","max_exposure","no_opp_dst","no_low_mkt"];
+const SET=["goal","n","min_unique","qb_stack","bring_back","randomness","min_salary","max_exposure","no_opp_dst","no_low_mkt"];
 function saveOpt(){if(!S.dg)return;
   LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp,slot:S.slot,swap:S.swapSet?S.swap:null}))}
 function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};S.slot={};S.swapSet=false;
@@ -90,13 +90,11 @@ function swapUi(){const t=S.kicks,sel=$("swaptime");
   $("swapinfo").textContent=n?`Late swap: ${n} players in games before ${koFmt(S.swap)} are left out unless locked (${lk} locked). Lock the ones already in your lineup.`:""}
 $("swaptime").onchange=e=>{S.swap=e.target.value;S.swapSet=true;saveOpt();render()};
 const LL=window.fpSport==="nba"?null:lockedLineups({sport:"nfl",S,pre:"",startKey:"kickoff_utc",fmt:koFmt,next:defSwap,
-  badge:p=>`<span class="pos ${p.position}">${p.position}</span>`,chips:()=>"",changed:()=>{saveOpt();render()},open:(ps,t)=>FAST.open(ps,t),listed:()=>FAST.listed()});
-const FAST=window.fpSport==="nba"?null:fastLineup({sport:"nfl",S,pre:"",slots:p=>nflSlots(p),startKey:"kickoff_utc",early,low:p=>lowOut(p,S.lock,"no_low_mkt"),chips:p=>noProps(p)?noPropsChip(p):lowMkt(p),LL,
-  settings:()=>({minSalary:+$("min_salary").value||0,stack:+$("qb_stack").value,bring:+$("bring_back").value,noOppDst:$("no_opp_dst").checked}),changed:()=>{saveOpt();render()}});
+  badge:p=>`<span class="pos ${p.position}">${p.position}</span>`,chips:()=>"",changed:()=>{saveOpt();render()}});
 function render(){
   swapUi();
   const heads=[["name","Player","l"],["team","Team","l"],["salary","Salary"],["proj","Proj"],["value","Value"],["p10","Floor"],["p90","Ceiling"],["own","Own %"]];
-  $("thead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}"${RTIP[k]?` title="${RTIP[k]}"`:""} class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th><th>Yours</th></tr>';
+  $("thead").innerHTML="<tr>"+heads.map(([k,l,c])=>`<th data-k="${k}"${RTIP[k]?` title="${RTIP[k]}"`:""} class="${c||""} ${S.sort===k?"on":""}">${l}${S.sort===k?(S.dir>0?" ▲":" ▼"):""}</th>`).join("")+'<th>Max %</th><th>Lock</th><th>Excl</th></tr>';
   document.querySelectorAll("#thead th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k;
     if(S.sort===k)S.dir*=-1;else{S.sort=k;S.dir=k==="name"||k==="team"?1:-1}render()});
   const q=S.q.toLowerCase();
@@ -107,15 +105,14 @@ function render(){
     return `<tr class="${L?"locked":""} ${X?"excluded":""}"${E?' title="Game kicks off before the swap time: left out unless locked"':M?' title="Low market share: left out by the setting unless locked"':N?' title="No props: projected as not playing, left out unless locked"':""}><td class="l"><span class="pos ${p.position}">${p.position}</span> ${esc(p.name)}${noProps(p)?noPropsChip(p):lowMkt(p)}</td>
     <td class="l">${esc(p.team)}</td><td>$${p.salary.toLocaleString()}</td><td class="proj">${p.proj.toFixed(1)}</td><td>${val(p).toFixed(2)}</td><td>${n1(p.p10)}</td><td>${n1(p.p90)}</td><td>${OWN.text(p)}</td>
     <td><input class="ex" type="number" min="0" max="100" placeholder="100" data-id="${id}" value="${S.exp[id]??""}"></td>
-    <td class="nw"><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button>${L?slotSel(id,nflSlots(p),S.slot[id]):""}</td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td><td>${FAST.poolBtn(id)}</td></tr>`}).join("");
+    <td class="nw"><button class="tg lock ${L?"on":""}" data-l="${id}">Lock</button>${L?slotSel(id,nflSlots(p),S.slot[id]):""}</td><td><button class="tg excl ${S.excl.has(id)?"on":""}" data-x="${id}">Excl</button></td></tr>`}).join("");
   $("pinfo").textContent=`(${rows.length}/${S.pool.length})`;
   document.querySelectorAll("#tbody [data-l]").forEach(b=>b.onclick=()=>{const id=+b.dataset.l;S.lock.has(id)?(S.lock.delete(id),delete S.slot[id]):(S.lock.add(id),S.excl.delete(id));saveOpt();render()});
   document.querySelectorAll("#tbody [data-x]").forEach(b=>b.onclick=()=>{const id=+b.dataset.x;S.excl.has(id)?S.excl.delete(id):(S.excl.add(id),S.lock.delete(id),delete S.slot[id]);saveOpt();render()});
   document.querySelectorAll("#tbody select.slot").forEach(e=>e.onchange=()=>{const id=e.dataset.s;if(e.value)S.slot[id]=e.value;else delete S.slot[id];saveOpt();render()});
   lockBoard($("lockboard"),SLOTS_NFL,S,nflSlots,p=>`<span class="pos ${p.position}">${p.position}</span>`,()=>{saveOpt();render()});
   document.querySelectorAll("input.ex").forEach(i=>i.onchange=()=>{const v=i.value===""?null:Math.max(0,Math.min(100,+i.value));
-    if(v==null)delete S.exp[i.dataset.id];else S.exp[i.dataset.id]=v;saveOpt();FAST.draw()});
-  FAST.wire($("tbody"));FAST.draw();
+    if(v==null)delete S.exp[i.dataset.id];else S.exp[i.dataset.id]=v;saveOpt()});
 }
 function body(){
   const g=id=>+$(id).value, ex={};
@@ -123,15 +120,16 @@ function body(){
   return {run_id:S.run,draft_group_id:S.dg,n:g("n"),locks:[...S.lock],excludes:[...new Set([...S.excl,...S.pool.filter(p=>lowOut(p,S.lock,"no_low_mkt")).map(p=>p.dk_player_id)])],exposures:ex,
     max_exposure:g("max_exposure")/100,min_unique:g("min_unique"),qb_stack:g("qb_stack"),min_salary:g("min_salary"),bring_back:g("bring_back"),
     randomness:g("randomness"),no_opp_dst:$("no_opp_dst").checked,swap_utc:S.swap,
-    slot_locks:Object.fromEntries(Object.entries(S.slot).filter(([k])=>S.lock.has(+k)))};
+    slot_locks:Object.fromEntries(Object.entries(S.slot).filter(([k])=>S.lock.has(+k))),...GOAL.body()};
 }
-async function post(url){return fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body())})}
+async function post(url,b){return fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)})}
 async function errText(r){try{const j=await r.json();return j.detail||r.status}catch{return r.status}}
 $("go").onclick=async()=>{
-  $("err").textContent="";$("status").textContent="Optimizing…";$("go").disabled=true;
-  try{const r=await post("/api/optimize");
+  const b=body();
+  $("err").textContent="";$("status").textContent=GOAL.on()?"Optimizing for EV…":"Optimizing…";$("go").disabled=true;
+  try{const r=await post("/api/optimize",b);
     if(!r.ok){$("err").textContent=await errText(r);$("status").textContent="";return}
-    const j=await r.json();S.lus=j.lineups||[];S.lusDg=S.dg;$("status").textContent=`${j.n} lineups`;$("csv").disabled=!S.lus.length;show(j);
+    const j=await r.json();S.lus=j.lineups||[];S.lusDg=S.dg;$("status").textContent=`${j.n} lineups${j.ev?", built for EV":""}`;GOAL.built(b);$("csv").disabled=!S.lus.length;show(j);
   }finally{$("go").disabled=false}
 };
 $("csv").onclick=()=>{ // built from the lineups on screen, so the file always matches the cards (randomness included)
@@ -140,7 +138,8 @@ $("csv").onclick=()=>{ // built from the lineups on screen, so the file always m
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv"}));a.download=`dk_lineups_${S.lusDg}.csv`;a.click();
 };
 const OWN=window.fpSport==="nba"?null:ownershipBox({el:$("ownbar"),sport:"nfl",dg:()=>S.run?S.dg:null,redraw:()=>{render();if(S.lus.length)cards()}});
-const CASH=window.fpSport==="nba"?null:cashBox({el:$("cash"),sport:"nfl",state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),owned:i=>OWN.total(S.lus[i],CASH.own(i)),redraw:()=>cards()});
+const CASH=window.fpSport==="nba"?null:cashBox({el:$("cash"),sport:"nfl",state:()=>({dg:S.lusDg,run:S.run,lus:S.lus}),owned:i=>OWN.total(S.lus[i],CASH.own(i)),redraw:()=>cards(),changed:()=>GOAL.draw()});
+const GOAL=window.fpSport==="nba"?null:evGoal({pre:"",cash:()=>CASH});
 function show(j){
   $("expo").innerHTML=j.exposure.map(e=>`<tr><td class="l"><span class="pos ${e.position}">${e.position}</span> ${esc(e.name)}</td><td class="l">${esc(e.team)}</td><td>$${e.salary.toLocaleString()}</td><td>${e.proj.toFixed(1)}</td><td>${e.count}</td><td>${e.pct}</td></tr>`).join("");
   S.lus=j.lineups;
@@ -201,5 +200,5 @@ $("impfile").onchange=async()=>{
     try{localStorage.setItem("slate-"+$("week").value,S.dg)}catch(e){}loadPool()};
   $("q").oninput=e=>{S.q=e.target.value;render()};
   $("clear").onclick=()=>{S.lock.clear();S.excl.clear();S.exp={};S.slot={};saveOpt();render()};
-  restoreSettings();$("no_low_mkt").addEventListener("change",render);["min_salary","qb_stack","bring_back","no_opp_dst"].forEach(k=>$(k).addEventListener("change",FAST.draw));pillUi();if(WEEKS.length)loadWeek();else $("err").textContent="No projection runs yet.";
+  restoreSettings();GOAL.draw();$("no_low_mkt").addEventListener("change",render);pillUi();if(WEEKS.length)loadWeek();else $("err").textContent="No projection runs yet.";
 })();

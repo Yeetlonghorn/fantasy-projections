@@ -40,6 +40,11 @@ def _pmf(implied: float) -> np.ndarray:
     return pa_pmf(params(), implied)
 
 
+def points_allowed_pmf(opp_implied: float) -> np.ndarray:
+    """Chance of the opponent scoring 0, 1, 2, ... points."""
+    return _pmf(round(float(opp_implied), 2))
+
+
 def dst_means(ctx: dict) -> dict:
     p = params()
     opp_imp = ctx["opp_implied"]
@@ -53,7 +58,7 @@ def dst_means(ctx: dict) -> dict:
     ints = qb_int[0] if qb_int else stat_mean(p, "def_int", opp_imp, imp, h.get("def_int"), oh.get("int_thrown"))
     fr = stat_mean(p, "fum_rec", opp_imp, imp, h.get("fumbles_rec"), oh.get("fum_lost"))
     td = p["td"]
-    pmf = _pmf(round(float(opp_imp), 2))
+    pmf = points_allowed_pmf(opp_imp)
     return {"sacks": sacks, "def_int": ints, "fum_rec": fr,
             "def_td": td["per_int"] * ints + td["per_fr"] * fr + td["other"],
             "safety": p["safety"], "blocked_kick": p["blocked_kick"],
@@ -115,7 +120,7 @@ def dst_stat_draws(m: dict, opp_imp: float, team: str, n: int = N_SIMS) -> dict[
     """Simulated games of one DST: stat -> n values, with def_td also split into TD_PARTS (they add up to it)."""
     p = params()
     rng = np.random.default_rng(zlib.crc32(("DST" + team).encode()))
-    pmf = _pmf(round(opp_imp, 2))
+    pmf = points_allowed_pmf(opp_imp)
     pa = rng.choice(len(pmf), size=n, p=pmf).astype(float)
     draws = {"pts_allowed": pa}
     for k in ("sacks", "def_int", "fum_rec"):

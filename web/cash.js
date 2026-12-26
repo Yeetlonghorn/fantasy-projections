@@ -2,7 +2,7 @@
 // the simulated field. The entry plan (entry_plan.js) sits under it. Loaded before optimizer.js; uses its $ / esc helpers at call time.
 // "Entries allowed" picks the field it plays against (ADR 0040) and is the entry plan's setting too.
 // cashBox({el, sport, state: () => ({dg, run, lus}), owned: i => total ownership or null, redraw})
-//   -> {run(), line(i), own(i), order(n), clear()}
+//   -> {run(), line(i), own(i), order(n), clear(), contest(), words()}; changed() is called when the contest changes
 function cashBox(o){
   const KEY="fp.cashContest."+o.sport;
   const PRESET={double_up:{label:"Double-up",share:0.435,x:2},fifty_fifty:{label:"50/50",share:0.5,x:1.8}};
@@ -34,10 +34,10 @@ function cashBox(o){
       `<label>Order cards<select data-c="sort"><option value="built"${sort==="built"?" selected":""}>As built</option><option value="cash"${sort==="cash"?" selected":""}>Cash %</option><option value="own_hi"${sort==="own_hi"?" selected":""}>Total ownership, highest first</option><option value="own_lo"${sort==="own_lo"?" selected":""}>Total ownership, lowest first</option></select></label></div>`+out;
     el.querySelectorAll("[data-c]").forEach(e=>e.onchange=()=>{const k=e.dataset.c;
       if(k==="sort"){sort=e.value;o.redraw();return}
-      if(k==="multi"){PLAN.setMulti(e.value==="1");draw();run();return}
+      if(k==="multi"){PLAN.setMulti(e.value==="1");draw();run();o.changed();return}
       if(k==="type"){C.type=e.value;preset()}
       else{C[k]=+e.value;if(k==="paid"||k==="prize")C.type="custom";else preset()}
-      save();draw();run()});
+      save();draw();run();o.changed()});
   }
   async function run(){
     const st=o.state();if(!st.lus||!st.lus.length||!st.dg||!st.run){R=null;err="";PLAN.clear();draw();return}
@@ -63,6 +63,21 @@ function cashBox(o){
     return ix}
   const own=i=>R&&R.lineups[i]?{own:R.lineups[i].ownership,contest:R.field.contest}:null;   // total ownership in the field it was played against
   function clear(){seq++;R=null;err="";busy=false;PLAN.clear();draw()}
+  const contest=()=>({entries:C.entries,paid:C.paid,fee:C.fee,prize:C.prize,multi:PLAN.multi()});
+  const words=()=>`${C.type==="custom"?"your own contest":PRESET[C.type].label}, ${PLAN.multi()?"multi":"single"} entry, ${C.entries.toLocaleString()} entries, ${C.paid.toLocaleString()} paid, $${C.fee} to win $${C.prize}`;
   draw();
-  return {run,line,own,order,clear};
+  return {run,line,own,order,clear,contest,words};
+}
+// The "Optimize for" setting of both optimizer pages (ADR 0049). pre: id prefix; cash: () => its cashBox
+//   -> {on(), body(): what the request needs, built(answer), draw()}
+function evGoal(o){
+  const id=k=>$(o.pre+k);let made=null;       // made = the contest the cards on screen were built for, null = by projection
+  const on=()=>id("goal").value==="ev";
+  function draw(){const ev=on(),r=id("randomness");r.disabled=ev;r.title=ev?"Not used when building for EV":"";
+    id("evnote").hidden=!ev;
+    if(ev)id("evnote").innerHTML=`EV is the expected profit per entry in the contest set under Cash % below: <b>${esc(o.cash().words())}</b>. It does not cover GPPs. Randomness is not used. Not proven yet: on past contests it built nearly the same lineups as Projection with Randomness at 0.`+
+      (made&&made!==JSON.stringify(o.cash().contest())?` <span class="err">The contest has changed since these lineups were built. Press Optimize again.</span>`:"")}
+  id("goal").addEventListener("change",draw);
+  return {on,draw,body:()=>on()?{optimize_for:"ev",contest:o.cash().contest()}:{},
+    built:b=>{made=b.optimize_for==="ev"?JSON.stringify(b.contest):null;draw()}};
 }
