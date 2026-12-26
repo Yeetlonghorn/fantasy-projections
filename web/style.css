@@ -194,7 +194,7 @@ html.mobile .settings .epslide{grid-column:1/-1}html.mobile .eptab th,html.mobil
 /* Projected ownership (ownership.js) */
 .ownbar:empty{display:none}.ownbar{margin:4px 0 8px}.ownbar .mut{cursor:help}.ownbar .err{margin:0}.ownbar .tagw{color:var(--warn);font-weight:700;cursor:help}
 /* ESPN leagues (league.js): whole-cell colours, solid so the pinned name column on a phone covers what scrolls under it */
-.bar[hidden]{display:none}
+.bar[hidden],.pills[hidden]{display:none}
 tr.lg-mine td{background:#CFE3C0}tr.lg-available td{background:#E3E6F2}tr.lg-taken td,tr.lg-taken td.proj{color:var(--mut);font-weight:500}tr.lg-taken .pos{background:none;color:var(--mut);outline:1px solid var(--line);outline-offset:-1px}
 tr.lg-mine:hover td{background:#BFD9AD}tr.lg-available:hover td{background:#D5DBEE}
 html.mobile .tw tr.lg-mine td:nth-child(2){background:#CFE3C0}html.mobile .tw tr.lg-available td:nth-child(2){background:#E3E6F2}
@@ -237,12 +237,8 @@ html.mobile .gain::after{display:none}html.mobile .gain i{top:auto;bottom:0;heig
 .tmnote{margin:36px 0 0}.tmnote p{margin:0 0 6px}
 .mv{border-top:3px solid var(--fg)}.mv div{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr) 50px;gap:12px;align-items:center;min-height:34px;border-bottom:1px solid var(--line)}
 .mv b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mv strong{text-align:right}.mv i{position:relative;height:16px;display:block}.mv i u{position:absolute;top:0;height:16px;background:var(--good)}.mv .dn i u{background:var(--bad)}.mv i s{position:absolute;top:-4px;bottom:-4px;width:1px;background:var(--fg)}
-.up strong,.chg.up{color:var(--good);font-weight:700}.dn strong,.chg.dn{color:var(--bad);font-weight:700}
-.tml td,.tml th{text-align:right}.tml td.l,.tml th.l{text-align:left}.tml td.l b{display:block;font-weight:700;line-height:1.25}.tml td small{font-size:13px;color:var(--mut)}
-.tml th.a{cursor:default}.tml .tr{width:22%}.tml svg{display:block;width:100%;height:30px}.tml svg path{fill:none;stroke:var(--mut);stroke-width:2;stroke-linejoin:round;vector-effect:non-scaling-stroke}.tml svg.up path{stroke:var(--good)}.tml svg.dn path{stroke:var(--bad)}
-.tml td.proj{font-size:18px}.tml .own{max-width:190px;overflow:hidden;text-overflow:ellipsis}
+.up strong{color:var(--good);font-weight:700}.dn strong{color:var(--bad);font-weight:700}
 .empty{background:var(--panel);border:1px solid var(--fg);padding:clamp(18px,3vw,36px);max-width:860px}.empty p{max-width:62ch;font-size:16px;margin:12px 0}
-html.mobile .tml td,html.mobile .tml th{padding:6px 4px;white-space:normal}html.mobile .tml .hidem{display:none}html.mobile .tml .tr{width:24%}
 /* ESPN sign-in from the phone (espn-signin.html): 16px inputs, so an iPhone does not zoom in */
 .esi{max-width:460px}.esi label{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}.esi input{font-size:16px;min-height:44px;min-width:0}.esi button{min-height:44px}
 #typer{display:flex;gap:8px;position:sticky;top:0;background:var(--bg);padding:6px 0}#typer input{flex:1}#hint{margin:0 0 8px}.esi [hidden]{display:none}
