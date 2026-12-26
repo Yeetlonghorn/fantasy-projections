@@ -158,6 +158,7 @@ def test_started_players_points_never_move(con):
 def test_a_run_from_before_league_scoring_has_no_league_points(con):
     run = run_projections(con, SEASON, WEEK, now=BEFORE)
     con.execute("DELETE FROM sim_inputs")
+    con.execute("DELETE FROM box_sim_inputs")
     assert points.league_points(con, run, rules.parse(DK_AS_ESPN)) == {}
 
 
@@ -362,6 +363,7 @@ def test_an_old_season_does_not_sync(con, site):
 def test_no_lineup_from_a_run_without_league_points(con, site):
     league = connected(con)
     con.execute("DELETE FROM sim_inputs")
+    con.execute("DELETE FROM box_sim_inputs")
     con.execute("DELETE FROM league_lineups")
     con.commit()
     assert store.week_lineups(con, league, db.latest_run_id(con, SEASON, WEEK), BEFORE) is None

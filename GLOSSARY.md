@@ -111,7 +111,7 @@ NFL or NBA, picked with the header toggle (remembered in the browser). Each spor
 Once a game starts (NFL kickoff, NBA tip-off), its players' projections stop changing; later runs copy them from the last run before the start (the *frozen run*).
 
 **Floor / Median / Ceiling**:
-The 10th, 50th and 90th percentile of a player's simulated DK points: a bad night, a typical night, a great night. NBA: from the whole box score simulation; for a player without props they include the games he never enters, so under a 50% chance to play his Median is 0.
+The 10th, 50th and 90th percentile of a player's simulated DK points: a bad night, a typical night, a great night. NFL: from the whole game simulation. NBA: from the whole box score simulation; for a player without props they include the games he never enters, so under a 50% chance to play his Median is 0.
 _Avoid_: p10/p50/p90 on the page
 
 **Player range**:
@@ -121,6 +121,10 @@ _Avoid_: volatility, consistency rating
 **Whole box score simulation** (NBA):
 Many simulated games per matchup, each a complete box score: both teams' possessions and scores, 240 minutes a team shared by the players, then every stat, so assists come from teammates' baskets, rebounds from misses and steals from turnovers. Every player's averages stay the projected ones. Gives Floor, Median and Ceiling, the double-double bonus, and the nights behind Cash % (ADR 0043).
 _Avoid_: correlation model
+
+**Whole game simulation** (NFL):
+Many simulated games per matchup with both teams in them: the scores first, then the touchdowns that make them, then who threw, caught and ran. The receivers' catches, yards and touchdowns add up to the quarterback's. Every player's average stats stay the projected ones. Gives Floor, Median and Ceiling, the yardage bonuses, the ESPN win chance, and the nights behind Cash % (ADR 0048).
+_Avoid_: correlation model, game script model
 
 **Minutes-first simulation** (NBA, runs before Dec 25, 2026):
 Many simulated games per player, each player by himself: minutes are drawn first, then each stat given those minutes (so a short night lowers every stat together), with DK double-double/triple-double bonuses scored on each draw. Gives DK points (mean incl. expected bonus) and Floor/Median/Ceiling.

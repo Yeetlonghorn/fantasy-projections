@@ -32,6 +32,7 @@ from scipy import special
 from fp import nba_db
 from fp.model.nba_minutes import position_groups
 from fp.model.nba_simulate import dk_draws
+from fp.model.sharing import ROUNDS, TINY, share_out, weights
 
 PARAMS = nba_db.DEFAULT_BOX_SIM
 STATS = ("pts", "fg3m", "reb", "ast", "stl", "blk", "tov")
@@ -41,32 +42,8 @@ EXPECTED = 241.5                # nba_minutes.TEAM_MINUTES: 240 and the average 
 MAX_MINUTES = 48.0
 MAX_REBOUNDED = 0.95            # of all missed shots, at most this share is somebody's rebound
 MOST_THREES = 0.9
-ROUNDS = 6                      # passes to bring averages onto the projected ones
-_TINY = 1e-12
 # per minute, for the unnamed teammate: league averages 2023-24 to 2026-27
 UNNAMED = {"pts": 0.472, "fg3m": 0.055, "reb": 0.181, "ast": 0.110, "stl": 0.033, "blk": 0.020, "tov": 0.056}
-
-
-def _share_out(rng: np.random.Generator, total: np.ndarray, weight: np.ndarray) -> np.ndarray:
-    """[players, n] counts adding up to total [n], by weight [players, n]."""
-    s = weight.sum(0)
-    p = (weight / np.maximum(s, _TINY)).T
-    out = rng.multinomial(np.where(s > 0, total, 0).astype(np.int64), p).T
-    return out.astype(float)
-
-
-def _weights(target: np.ndarray, total: np.ndarray, minutes: np.ndarray, form: np.ndarray) -> np.ndarray:
-    """[players, n] weights whose shares of `total` average out to each player's target."""
-    base = minutes * form
-    if target.sum() <= 0:
-        return np.zeros_like(base)
-    want = target / target.sum() * total.mean()
-    c = np.where(base.mean(1) > 0, target / np.maximum(base.mean(1), _TINY), 0.0)
-    for _ in range(ROUNDS):
-        w = c[:, None] * base
-        got = (w * (total / np.maximum(w.sum(0), _TINY))).mean(1)
-        c = c * np.where(got > 0, want / np.maximum(got, _TINY), 0.0)
-    return c[:, None] * base
 
 
 class _Team:
@@ -185,7 +162,7 @@ def _tie(raw: np.ndarray, give: np.ndarray, total: np.ndarray, top: np.ndarray) 
             break
         room = np.where(gap > 0, m < top - 1e-9, m > 0.2 + 1e-9) & on
         g = np.where(room, give, 0.0)
-        m = np.where(on, np.clip(m + g * (gap / np.maximum(g.sum(0), _TINY)), 0.2, top), 0.0)
+        m = np.where(on, np.clip(m + g * (gap / np.maximum(g.sum(0), TINY)), 0.2, top), 0.0)
     return m
 
 
@@ -279,11 +256,11 @@ def simulate_game(teams: Sequence[Sequence[dict]], n: int, seed: int, params: Op
                                    1.0 if name in ("fg3m", "ftm") else active) for name, cv in sorted(params["form"].items())}   # sorted: saved settings come back in another order
 
         def give(total, target, night):
-            return _share_out(rng, total, _weights(target, total, m, night * np.ones((size, n))))
+            return share_out(rng, total, weights(target, total, m, night * np.ones((size, n))))
         two = give(e[:, 0], me.two, form["shots"])
         three = give(e[:, 2], me.three, form["shots"] * form["fg3m"])
-        line = _weights(me.ft, 2 * e[:, 4] + e[:, 5], m, form["shots"] * form["ftm"] * np.ones((size, n)))
-        ft = 2 * _share_out(rng, e[:, 4], line) + _share_out(rng, e[:, 5], line)
+        line = weights(me.ft, 2 * e[:, 4] + e[:, 5], m, form["shots"] * form["ftm"] * np.ones((size, n)))
+        ft = 2 * share_out(rng, e[:, 4], line) + share_out(rng, e[:, 5], line)
         made = two + three
         # assists: teammates' makes only
         rate = np.array(params["assisted"])
