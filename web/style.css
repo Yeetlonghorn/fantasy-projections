@@ -201,6 +201,7 @@ html.mobile .tw tr.lg-mine td:nth-child(2){background:#CFE3C0}html.mobile .tw tr
 .lgw{font-size:11px;font-weight:700;color:var(--acc);margin-left:6px;cursor:help}.lgt{font-size:12px;color:var(--mut);margin-left:6px}
 #lgbar select{max-width:240px}
 .lgnote{margin:0 0 8px;font-size:13px}
+.lgscore{margin:18px 0;max-width:960px;font-size:16px}.lgscore summary{cursor:pointer;font-weight:700;font-size:18px;padding:8px 0}
 #lgdialog{background:var(--panel);color:var(--fg);border:2px solid var(--fg);width:min(560px,calc(100vw - 24px))}#lgdialog::backdrop{background:rgba(27,33,64,.6)}
 #lgdialog h3{margin:14px 0 6px}#lgdialog label{display:flex;flex-direction:column;gap:2px;margin-bottom:8px;color:var(--mut);font-size:13px}
 .lgrow{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap}.lgrow b{flex:1}.lgbtns{display:flex;gap:8px;justify-content:flex-end}

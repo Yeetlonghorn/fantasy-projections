@@ -108,8 +108,9 @@ window.fpLeague = (function () {
     const none = L ? L.players.filter(p => p.why === "no_projection" && p.slot !== 21).map(p => p.name) : [], um = L ? week.unmatched : [];
     $("lgmiss").innerHTML = (none.length ? `<div class="mut lgnote">On your team without a projection, so not in its total: ${esc(none.join(", "))}.</div>` : "") +
       (um.length ? `<div class="mut lgnote">On a fantasy team but not found in our player list (${um.length}): ${esc(um.map(u => `${u.name} (${u.position}, ${u.team})`).join(", "))}. If one of them is in the Rankings list, he wrongly shows as available there.</div>` : "");
-    if (!$("lgnotes")) return;                              // My team: the scoring note is on Rankings only
-    $("lgnotes").innerHTML = u.length ? `<div class="mut lgnote">Your league also scores these, which we don't project, so they are not in the points: ${u.map(x => `${esc(x.rule)} (${x.points > 0 ? "+" : ""}${+x.points}, ${esc(x.positions.join("/"))})`).join(", ")}.</div>` : "";
+    const box = $("lgnotes"), was = box && box.querySelector("details");
+    if (!box) return;                                       // My team: the scoring note is on Rankings only
+    box.innerHTML = u.length ? `<details class="lgscore"${was && was.open ? " open" : ""}><summary>Scoring</summary><div>Your league also scores these, which we don't project, so they are not in the points: ${u.map(x => `${esc(x.rule)} (${x.points > 0 ? "+" : ""}${+x.points}, ${esc(x.positions.join("/"))})`).join(", ")}.</div></details>` : "";
   }
   function draw(scoring) { bar(); panel(); notes(scoring); }
 
