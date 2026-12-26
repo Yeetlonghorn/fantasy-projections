@@ -58,6 +58,15 @@ def test_phone_buttons_drive_the_rankings(rankings):
     assert refresh["y"] > table["y"] + table["height"]
 
 
+def test_players_missing_from_the_numbers_are_named_under_the_table_on_a_phone(rankings):
+    page = rankings
+    table, missing = page.locator(".tw").bounding_box(), page.locator("#lgmiss").bounding_box()
+    assert "Nobody Known" in page.inner_text("#lgmiss") and missing["y"] >= table["y"] + table["height"]
+    page.set_viewport_size({"width": 1360, "height": 900})
+    page.wait_for_function("!document.querySelector('.rkt')")
+    assert page.locator("#lgmiss").bounding_box()["y"] < page.locator(".tw").bounding_box()["y"]
+
+
 def test_a_wide_window_gets_every_control_back(rankings):
     page = rankings
     page.select_option("[aria-label=Scoring]", "std")

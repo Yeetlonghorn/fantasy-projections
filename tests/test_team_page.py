@@ -81,7 +81,7 @@ def test_the_player_list_is_only_on_rankings(browser, env):  # noqa: F811
         assert page.get_attribute('#range [data-k="week"]', "aria-pressed") == "true"
         page.goto("http://localhost:8000/")
         page.wait_for_selector("#lgfilter")
-        assert page.is_visible("#lgfilter") and "which we don't project" in page.inner_text("#lgnotes")
+        assert page.is_visible("#lgfilter") and "which we don't project" in page.text_content("#lgnotes")   # closed under "Scoring"
         page.click('#lgfilter [data-k="mine"]')
         assert "on" in page.get_attribute('#lgfilter [data-k="mine"]', "class")
         assert errors == []
