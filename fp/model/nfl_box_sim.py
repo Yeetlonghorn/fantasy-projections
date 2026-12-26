@@ -12,8 +12,8 @@ so every simulated game adds up the way a real one does:
      carry. The quarterback's completions, yards and touchdowns are the sum of his receivers'.
 
 It changes no projection: every share is set so that each player's average over the simulated games is the projected
-one, and his catches, carries and pass attempts spread about as far as his own range says (fp.model.nfl_ranges): within 3%
-for catches and passes, within 10% for most runners.
+one, and his catches, carries and pass attempts spread about as far as his own range says (fp.model.nfl_ranges).
+How closely: ADR 0048.
 
 A DST and a kicker keep the simulation of their own (fp.model.dst, fp.model.kicker); the game only says which of their
 nights is a good one. Catches, yards or touchdowns nobody is projected for go to an unnamed teammate, who is left out.
@@ -121,13 +121,14 @@ def _scoring(rng, score: np.ndarray, tds: float, returns: float, rates: Sequence
     return off[pick], ret[pick], fgs[pick], extra[pick]
 
 
-def _scores(rng, implied: Sequence[float], n: int, together: float) -> Tuple[List[np.ndarray], List[float]]:
-    """([n] points per team, their averages). implied: each team's implied points."""
+def _scores(rng, chances: Sequence[np.ndarray], n: int, together: float) -> Tuple[List[np.ndarray], List[float]]:
+    """([n] points per team, their averages). chances: each team's chance of scoring 0, 1, 2, ... points."""
     z = rng.standard_normal((2, n))
     z[1] = together * z[0] + np.sqrt(1 - together ** 2) * z[1]
     out, mean = [], []
     for k in (0, 1):
-        pmf = dst.points_allowed_pmf(implied[k])
+        pmf = np.asarray(chances[k], dtype=float)
+        pmf = pmf / pmf.sum()
         out.append(np.minimum(np.searchsorted(np.cumsum(pmf), special.ndtr(z[k]) * (1 - 1e-12)), len(pmf) - 1).astype(float))
         mean.append(float(pmf @ np.arange(len(pmf))))
     return out, mean
@@ -335,11 +336,12 @@ def simulate_game(teams: Sequence[dict], n: int, seed: int, par: Optional[Dict[s
     "dst", "kicks", ...} per team]}. "dst" = the DK points of the team's DST, "kicks" = 3 x field goals + extra points.
 
     A team: {"team", "implied" points, "players": [{"player_id", "means": {stat: average}, "ranges"}], "dst": {stat:
-    average} or None}. ranges as from fp.model.nfl_ranges.for_player. ValueError: the team cannot be drawn this way."""
+    average} or None, and "chances" of each score where they are saved}. ranges as from fp.model.nfl_ranges.for_player. ValueError: the team cannot be drawn this way."""
     par = params() if par is None else par
     rng = np.random.default_rng(seed)
     t = [_Team(x) for x in teams]
-    pts, usual = _scores(rng, [float(x["implied"]) for x in teams], n, par["scores"])
+    chances = [x["chances"] if x.get("chances") else dst.points_allowed_pmf(float(x["implied"])) for x in teams]
+    pts, usual = _scores(rng, chances, n, par["scores"])
     z = np.linalg.cholesky(np.array(par["luck"])) @ rng.standard_normal((4, n))
     made, players, side = [], [], []
     for k in (0, 1):
@@ -367,7 +369,9 @@ def pack(teams: Sequence[dict], seed: int, par: Optional[Dict[str, Any]] = None)
         if isinstance(x, (list, tuple)):
             return [short(v) for v in x]
         return float("%.6g" % x) if isinstance(x, float) else x
-    game = {"teams": short(list(teams)), "seed": seed, "params": params() if par is None else par}
+    # the chances of each score are saved too: fitting the DST numbers again must not change a saved game
+    teams = [dict(t, chances=[round(float(x), 7) for x in dst.points_allowed_pmf(float(t["implied"]))]) for t in teams]
+    game = {"teams": short(teams), "seed": seed, "params": params() if par is None else par}
     return zlib.compress(json.dumps(game, sort_keys=True).encode("utf-8"), 9)
 
 

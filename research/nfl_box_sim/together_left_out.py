@@ -1,4 +1,6 @@
 """Today's correlations (fp.model.together) fitted without each season, so they are judged on games they never saw."""
+from __future__ import annotations
+
 import pickle
 import sys
 from pathlib import Path

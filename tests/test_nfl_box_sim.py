@@ -101,7 +101,8 @@ def test_the_same_seed_gives_the_same_game_after_saving():
 def test_a_saved_game_keeps_the_numbers_it_was_drawn_with(monkeypatch):
     box = sim.pack([team("A"), team("B")], 9)
     before = sim.player_games(box, N)[0]
-    monkeypatch.setattr(sim, "params", lambda: 1 / 0)       # fitted again later: a saved game must not look at it
+    for at, name in ((sim, "params"), (sim.dst, "params"), (sim.dst, "points_allowed_pmf")):
+        monkeypatch.setattr(at, name, lambda *a: 1 / 0)     # fitted again later: a saved game must not look at it
     assert np.array_equal(before["A3"]["rec_yds"], sim.player_games(box, N)[0]["A3"]["rec_yds"])
 
 

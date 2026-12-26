@@ -1,5 +1,7 @@
 # NBA games are simulated as whole box scores
 
+> Amended by ADR 0048: NFL games are simulated whole too.
+
 The Owner asked for "a true simulation of an NBA box score", with stats that are not independent (2026-12-25). Until now every player was drawn by himself: his own stats shared his minutes, but teammates did not share 240 minutes, nobody needed a teammate's basket for an assist, and a rebound needed no miss. Cash % linked players afterwards with fitted correlations (ADR 0029).
 
 ## Decisions
