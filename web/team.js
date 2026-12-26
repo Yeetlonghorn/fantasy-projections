@@ -99,24 +99,29 @@
     plot.onpointerleave = () => { bar.hidden = tip.hidden = true; };
   }
 
-  // ---- ESPN lineup against the optimal one
+  // ---- a player in a lineup
   const WHY = { bye: "no game", out: "out", no_projection: "no projection", no_props: "no props, projected as not playing" };
   const inj = s => s ? `<span class="inj ${esc(s)}" title="${esc(s)}">${esc(s.slice(0, 4).toUpperCase())}</span>` : "";
   const who = p => !p ? '<span class="mut">Empty</span>' : `<span class="p"><b>${esc(p.name)}</b>${inj(p.injury)}<small>${esc(p.team || "")}${WHY[p.why] ? ", " + WHY[p.why] : ""}${p.started ? ' <span class="lock" title="Game started: stays where he is">🔒</span>' : ""}${p.done ? "" : lg.yaNote(p)}</small><strong>${f1(p.points)}</strong></span>`;
 
   // ---- this week's matchup: the chance to win, both ESPN lineups
   const pct = v => v > 0 && v < 0.01 ? "under 1%" : v < 1 && v > 0.99 ? "over 99%" : Math.round(v * 100) + "%";
+  function firstLock() {                                     // time left until the first of my starters locks
+    const by = {}; L.players.forEach(p => { by[p.key] = p; });
+    const first = L.rows.map(r => by[r.current]).filter(p => p && !p.started && p.kickoff_utc).map(p => new Date(p.kickoff_utc).getTime()).filter(t => t > Date.now()).sort((a, b) => a - b)[0];
+    const mins = first ? Math.round((first - Date.now()) / 6e4) : 0;
+    return first ? `<div><b>${mins >= 60 ? Math.floor(mins / 60) + "h " : ""}${mins % 60}m</b> to your first lock, ${time(first)}</div>` : "";
+  }
   function versus() {
     const box = $("versus"), M = lg.week.matchup;
     box.hidden = !M;
     if (!M) return;
-    if (M.why) { box.innerHTML = `<p style="margin:0">${M.why === "no_opponent" ? "You have no opponent this week." : "No matchup for this week in the last ESPN sync. Press Sync ESPN to read it."}</p>`; return; }
+    if (M.why) { box.innerHTML = `<p style="margin:0">${M.why === "no_opponent" ? "You have no opponent this week." : "No matchup for this week in the last ESPN sync. Press Sync ESPN to read it."}</p>${firstLock()}`; return; }
     const mine = {}, foes = {}; L.players.forEach(p => { mine[p.key] = p; }); M.players.forEach(p => { foes[p.key] = p; });
     const foe = esc(M.opponent.name), part = M.through > M.week, a = M.mine, b = M.theirs, small = document.documentElement.classList.contains("mobile");
     const starters = [...M.rows.map(r => mine[r.mine]), ...M.rows.map(r => foes[r.theirs])].filter(Boolean), names = ps => esc(ps.map(p => p.name).join(", "));
     const head = M.over ? (M.win === 0.5 ? `Level with ${foe}` : `${M.win > 0.5 ? "Ahead of" : "Behind"} ${foe}`) + `, ${a.total.toFixed(2)} to ${b.total.toFixed(2)}`
       : part ? `${pct(M.win)} chance to be ahead of ${foe} after week ${M.week}` : `${pct(M.win)} chance to beat ${foe}`;
-    const better = M.win_optimal == null ? null : M.win_optimal - M.win;
     const live = starters.filter(p => p.started && p.final == null && !p.why), none = starters.filter(p => p.why === "no_projection" && p.final == null), idle = M.rows.map(r => foes[r.theirs]).filter(p => p && p.final == null && p.why && p.why !== "no_projection");
     const empty = M.rows.filter(r => r.theirs == null).length, open = box.querySelector("details") ? box.querySelector("details").open : !small;
     const cell = p => who(p && p.final != null ? { ...p, points: p.final, done: true, why: null, team: (p.team || "") + ", final" } : p);
@@ -127,28 +132,12 @@
       live.length ? `Playing now or waiting for the next sync, so counted at the projection from before kickoff: ${names(live)}.` : "",
       none.length ? `No projection, so counted as 0: ${names(none)}.` : "",
       M.over ? "" : "Both lineups are as set on ESPN at the last sync. The chance comes from 5,000 simulated weeks. Not proven yet: it has not been checked against real matchups."].filter(Boolean);
-    box.innerHTML = `<div class="vsh"><div><h2>${head}</h2>` +
-      (better == null || M.over ? "" : `<div>${Math.abs(better) < 0.01 ? "Your optimal lineup has about the same chance." : `With your optimal lineup: <b>${pct(M.win_optimal)}</b>.`}</div>`) + "</div></div>" +
+    box.innerHTML = `<div class="vsh"><div><h2>${head}</h2></div>${firstLock()}</div>` +
       (M.over ? "" : `<div class="duel" role="img" aria-label="You ${pct(M.win)}, ${foe} ${pct(1 - M.win)}"><i style="width:${M.win * 100}%"></i><u></u></div><div class="duels"><span>You ${pct(M.win)}</span><span>${foe} ${pct(1 - M.win)}</span></div>`) +
       `<details${open ? " open" : ""}><summary>Both lineups</summary><table class="vs fixed pair"><thead><tr><th class="s">Slot</th><th class="y">You, ${f1(a.total)}</th><th class="y">${foe}, ${f1(b.total)}</th></tr></thead><tbody>` +
       M.rows.map(r => `<tr><td class="s">${esc(r.slot)}</td><td>${cell(mine[r.mine])}</td><td>${cell(foes[r.theirs])}</td></tr>`).join("") + `</tbody></table></details>` +
       `<div class="vsn">${notes.map(t => `<p class="mut">${t}</p>`).join("")}</div>`;
   }
-  function slots() {
-    const by = {}; L.players.forEach(p => { by[p.key] = p; });
-    const rows = L.rows.map(r => ({ slot: r.slot, a: by[r.current], b: by[r.optimal], d: (by[r.optimal] && by[r.optimal].points || 0) - (by[r.current] && by[r.current].points || 0) }));
-    const big = Math.max(1, ...rows.map(r => Math.abs(r.d))), names = ks => ks.map(k => esc(by[k].name)).join(", ");
-    const first = L.rows.map(r => by[r.current]).filter(p => p && !p.started && p.kickoff_utc).map(p => new Date(p.kickoff_utc).getTime()).filter(t => t > Date.now()).sort((a, b) => a - b)[0];
-    const mins = first ? Math.round((first - Date.now()) / 6e4) : 0, moved = L.start.length || L.sit.length;
-    $("slots").innerHTML = `<div class="vsh"><div><h2>${moved && !flat(L.gain) ? f1(L.gain) + " points short of the optimal lineup" : "Your ESPN lineup is already optimal"}</h2>` +
-      `<div>${moved ? `${L.start.length ? `Start <b>${names(L.start)}</b>. ` : ""}${L.sit.length ? `Bench <b>${names(L.sit)}</b>. ` : ""}Change it in ESPN: this page only reads your league.` : "Nothing to change on ESPN."}</div></div>` +
-      (first ? `<div><b>${mins >= 60 ? Math.floor(mins / 60) + "h " : ""}${mins % 60}m</b> to your first lock, ${time(first)}</div>` : "") + `</div>` +
-      `<table class="vs fixed team"><thead><tr><th class="s">Slot</th><th class="y">ESPN lineup, ${f1(L.current_points)}</th><th class="g">${document.documentElement.classList.contains("mobile") ? "Gain" : "Points gained or given up"}</th><th>Optimal lineup, ${f1(L.optimal_points)}</th></tr></thead><tbody>` +
-      rows.map(r => { const same = r.a === r.b, w = flat(r.d) ? 0 : Math.abs(r.d) / big * 30, side = r.d < 0 && w ? "right" : "left";
-        return `<tr><td class="s">${esc(r.slot)}</td><td>${who(r.a)}</td><td><span class="gain ${w ? (r.d < 0 ? "dn" : "") : "eq"}">${w ? `<i style="width:${w}%;${side}:50%"></i>` : ""}<strong style="${side}:${52 + w}%">${same ? "Same" : w ? sign(r.d) : "Even"}</strong></span></td><td class="${same ? "same" : "new"}">${who(r.b)}</td></tr>`; }).join("") +
-      `</tbody></table><div class="vsn">${lg.lineupNotes(L)}</div>`;
-  }
-
   // ---- players: league points now, their change since the same run as the headline, and the week as a line
   const ORDER = ["QB", "RB", "WR", "TE", "DST", "K", "LB", "DB"], posOf = r => r.position === "DEF" ? "DST" : r.position;
   const wasOf = r => (st.was[st.base.run] || {})[r.player_id], chg = r => { const w = wasOf(r); return w == null || r.proj == null ? null : r.proj - w; };
@@ -222,7 +211,7 @@
       $("team").hidden = true;
       $("lgbar").hidden = true; $("lgpanel").innerHTML = "";
       if (lg.failed) return state("Could not load your leagues", [esc(lg.failed) + " Check that the site is still running on the PC, then reload this page."]);
-      return state("Connect your ESPN league to see your team", ["This page shows how your fantasy team's projected points move through the week, who moved them, and who to start and bench, in your league's own scoring.",
+      return state("Connect your ESPN league to see your team", ["This page shows how your fantasy team's projected points move through the week, and who moved them, in your league's own scoring.",
         lg.canConnect ? "You need the link or number of your league and your ESPN sign-in." : "Connecting works on the PC the site runs on, or on your phone at the site's Tailscale address (https://….ts.net). Open this page there and it will show a Connect button."], lg.canConnect ? "Connect ESPN league" : "");
     }
     if (!wk) $("team").hidden = true;
@@ -237,13 +226,13 @@
     if (n !== asked) return;
     const keep = h.runs.filter(r => r.run_id <= lg.week.run_id).length;   // a run finished in between belongs to the next load
     H0 = { runs: h.runs.slice(0, keep), points: h.points, without_points: h.without_points };
-    totals(); $("team").hidden = false; versus(); top(); slots();
+    totals(); $("team").hidden = false; versus(); top();
     loadRows(n).catch(e => { if (n === asked) $("msg").textContent = e.message; });
   }
   $("q").oninput = e => { st.q = e.target.value; st.show = SHOW; list(); };
   (async () => {
     try { wk = (await json("/api/weeks", "the weeks"))[0] || null; } catch (e) { return state("Could not reach the server", ["Check that the site is still running on the PC, then reload this page."]); }
-    await lg.init({ changed: load, redraw: list, connected: load, isLatest: () => true, ownLineup: true });
+    await lg.init({ changed: load, redraw: list, connected: load, isLatest: () => true, mine: true });
     load();
   })();
 })();

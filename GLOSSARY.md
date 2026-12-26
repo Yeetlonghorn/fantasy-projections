@@ -291,8 +291,8 @@ _Avoid_: owned, ownership (that's the share of a DraftKings field)
 The league's own scoring rules as read from ESPN, applied to our projected stats. A rule for something we do not project is named on the page, never estimated.
 
 **Optimal lineup**:
-The legal lineup from the Owner's own roster with the most projected points in league scoring for the week. Players whose games have started stay where they are. It never suggests available players.
-_Avoid_: best lineup by win chance (it goes by points; its own win chance is shown next to it); lineup, alone, for DraftKings lineups
+The legal lineup from the Owner's own roster with the most projected points in league scoring for the week. Players whose games have started stay where they are. It never suggests available players. Saved with each sync, not shown on the pages.
+_Avoid_: best lineup by win chance (it goes by points); lineup, alone, for DraftKings lineups
 
 **Your team** (My team page):
 The players in the Owner's current ESPN starting lineup. Its total at an earlier update is those same players' points at that update, not the lineup the Owner had then.
