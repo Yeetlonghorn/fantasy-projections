@@ -15,18 +15,21 @@
     if (!r.ok) throw new Error("Could not load " + what + " (error " + r.status + ")."); return r.json(); };
   const q = () => `season=${wk.season}&week=${wk.week}`;
 
-  // ---- the team's total at every projection run: the players who start on ESPN now, with their points at that run
+  // ---- the team's total at every projection run: the players who start on ESPN now, with their points at that run;
+  // once a player's game is over his real points take the place of his projection, from the sync that first had them (as in the matchup's projected total)
   function totals() {
     const by = {}; L.players.forEach(p => { by[p.key] = p; });
-    st.starters = L.rows.filter(r => r.current != null).map(r => by[r.current]).filter(p => p.points != null);
+    st.starters = L.rows.filter(r => r.current != null).map(r => by[r.current]).filter(p => p.points != null || p.final != null);
+    const now = p => p.final ?? p.points;
     const hist = st.starters.map(p => { const h = H0.points[p.player_id] || [];
       const last = h.reduce((a, v, i) => v == null ? a : i, -1);          // bye or ruled out: no projection from then on, which counts 0, as in today's total
-      return H0.runs.map((r, i) => h[i] == null && p.why && i > last ? 0 : h[i] ?? null); });
+      return H0.runs.map((r, i) => p.final != null && new Date(r.created_at) >= new Date(p.final_at) ? p.final
+        : h[i] == null && (p.points == null || p.why && i > last) ? 0 : h[i] ?? null); });
     line = H0.runs.map((r, i) => { const miss = st.starters.filter((p, k) => hist[k][i] == null).map(p => p.name);
       return { t: new Date(r.created_at).getTime(), run: r.run_id, each: hist.map(h => h[i]), miss, v: miss.length ? null : hist.reduce((a, h) => a + h[i], 0) }; });
-    const end = { t: line.length ? line[line.length - 1].t : Date.now(), run: lg.week.run_id, each: st.starters.map(p => p.points), miss: [], v: L.current_points };
-    const run = line[line.length - 1], since = run && st.starters.some((p, k) => p.why && Math.abs((run.each[k] || 0) - p.points) >= 0.05);
-    if (since) { end.t = Date.now(); end.now = true; line.push(end); }         // ruled out after the last update: that drop is a step of its own
+    const end = { t: line.length ? line[line.length - 1].t : Date.now(), run: lg.week.run_id, each: st.starters.map(now), miss: [], v: st.starters.reduce((a, p) => a + now(p), 0) };
+    const run = line[line.length - 1], since = run && st.starters.some((p, k) => (p.why || p.final != null) && Math.abs((run.each[k] || 0) - now(p)) >= 0.05);
+    if (since) { end.t = Date.now(); end.now = true; line.push(end); }         // ruled out or finished after the last update: that move is a step of its own
     else if (run) line[line.length - 1] = end; else line = [end];
   }
   const at = p => p.now ? "Now" : time(p.t);
@@ -65,10 +68,9 @@
   }
   function chart(pts) {
     const box = $("chart"), known = pts.filter(p => p.v != null);
-    const about = `<p>Total points in your league's scoring for the ${st.starters.length} players who start for you on ESPN now, at each update.` + (known.length > 1 ? " The dashed line is where they started." : "") + "</p>";
     const gaps = [...new Set(pts.flatMap(p => p.miss))], notes = (gaps.length ? `<p class="mut">The line breaks where a starter had no projection: ${esc(gaps.join(", "))}.</p>` : "") +
       (st.range === "week" && H0.without_points ? `<p class="mut">${H0.without_points} earlier update${H0.without_points === 1 ? "" : "s"} of this week ${H0.without_points === 1 ? "has" : "have"} no league points (made before league scoring was added), so the line starts after them.</p>` : "");
-    if (known.length < 2) { box.innerHTML = `<p>The line starts with the next update: there is only one with points for all your starters so far.</p>${about}${notes}`; return; }
+    if (known.length < 2) { box.innerHTML = `<p>The line starts with the next update: there is only one with points for all your starters so far.</p>${notes}`; return; }
     const t0 = pts[0].t, t1 = pts[pts.length - 1].t, vs = known.map(p => p.v), step = niceStep(Math.max(4, Math.max(...vs) - Math.min(...vs)));
     const lo = Math.floor(Math.min(...vs) / step) * step, hi = Math.max(lo + step, Math.ceil(Math.max(...vs) / step) * step);
     const x = t => (t - t0) / (t1 - t0 || 1) * 1000, y = v => (hi - v) / (hi - lo) * (H - 2) + 1;
@@ -88,8 +90,7 @@
       ys + xs + `<span class="tmdot" style="left:100%;top:${y(e.v)}px"></span>` +
       (j ? `<span class="tmdot j" style="left:${jx}%;top:${jy}px"></span><span class="tmj" style="${left ? "right:" + (101.5 - jx) : "left:" + (jx + 1.5)}%;${jy > H - 44 ? `bottom:${H - jy + 8}px` : `top:${jy + 10}px`}">${esc(j.text)}</span>` : "") +
       `<span class="tmcur" hidden></span><span class="tmtip" hidden></span></div>` +
-      `<div class="tmnote">${about}${notes}<details><summary>Every update as a table</summary><div class="scroll" style="max-height:40vh"><table class="fixed"><thead><tr><th class="l">Update</th><th>Total</th><th>Change</th></tr></thead><tbody>` +
-      pts.slice().reverse().map((p, i, a) => { const b = a[i + 1]; return `<tr><td class="l">${at(p)}</td><td>${f1(p.v)}</td><td>${p.v == null || !b || b.v == null ? "–" : sign(p.v - b.v)}</td></tr>`; }).join("") + `</tbody></table></div></details></div>`;
+      (notes ? `<div class="tmnote">${notes}</div>` : "");
     const plot = box.querySelector(".tmplot"), bar = plot.querySelector(".tmcur"), tip = plot.querySelector(".tmtip");
     plot.onpointermove = ev => { const r = plot.getBoundingClientRect(), t = t0 + (ev.clientX - r.left) / r.width * (t1 - t0);
       const p = pts.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a), px = x(p.t) / 10;
@@ -103,17 +104,11 @@
 
   // ---- this week's matchup: the chance to win, both ESPN lineups
   const pct = v => v > 0 && v < 0.01 ? "under 1%" : v < 1 && v > 0.99 ? "over 99%" : Math.round(v * 100) + "%";
-  function firstLock() {                                     // time left until the first of my starters locks
-    const by = {}; L.players.forEach(p => { by[p.key] = p; });
-    const first = L.rows.map(r => by[r.current]).filter(p => p && !p.started && p.kickoff_utc).map(p => new Date(p.kickoff_utc).getTime()).filter(t => t > Date.now()).sort((a, b) => a - b)[0];
-    const mins = first ? Math.round((first - Date.now()) / 6e4) : 0;
-    return first ? `<div class="mo"><b>${mins >= 60 ? Math.floor(mins / 60) + "h " : ""}${mins % 60}m</b> to your first lock, ${time(first)}</div>` : "";
-  }
   function versus() {
     const box = $("versus"), M = lg.week.matchup;
     box.hidden = !M;
     if (!M) return;
-    if (M.why) { box.innerHTML = `<div class="mh">${M.why === "no_opponent" ? "You have no opponent this week." : "No matchup for this week in the last ESPN sync. Press Sync ESPN to read it."}${firstLock()}</div>`; return; }
+    if (M.why) { box.innerHTML = `<div class="mh">${M.why === "no_opponent" ? "You have no opponent this week." : "No matchup for this week in the last ESPN sync. Press Sync ESPN to read it."}</div>`; return; }
     const mine = {}, foes = {}; L.players.forEach(p => { mine[p.key] = p; }); M.players.forEach(p => { foes[p.key] = p; });
     const foe = esc(M.opponent.name), part = M.through > M.week, a = M.mine, b = M.theirs, small = document.documentElement.classList.contains("mobile");
     const starters = [...M.rows.map(r => mine[r.mine]), ...M.rows.map(r => foes[r.theirs])].filter(Boolean), names = ps => esc(ps.map(p => p.name).join(", "));
@@ -125,24 +120,27 @@
     const tag = s => !s ? "" : small ? `<span class="inj ${esc(s)}" title="${esc(s)}">${esc({ Questionable: "Q", Doubtful: "D", Out: "O" }[s] || s.slice(0, 4).toUpperCase())}</span>` : inj(s);
     const game = p => { const g = p.game; if (!g) return "";
       return (g.home ? "" : "@") + esc(g.opp) + (g.score ? ` ${g.score[0]}-${g.score[1]} Final` : p.started ? ", started" : p.kickoff_utc ? " " + time(p.kickoff_utc) : ""); };
-    const cell = p => { if (!p) return '<div class="mc"><div class="mn mut">Empty</div><div class="mp"><strong>–</strong><small>0.0</small></div></div>';
+    const cell = (p, pos) => { if (!p) return '<div class="mc"><div class="mn mut">Empty</div><div class="mp"><strong>–</strong><small>0.0</small></div></div>';
       const more = p.final != null ? "" : WHY[p.why] || lg.yaNote(p), g = game(p);
-      return `<div class="mc"><div class="mn"><b>${esc(name(p))}</b> <i>${esc(p.team || "")}</i>${tag(p.injury)}${g ? `<small>${g}</small>` : ""}${more ? `<small>${more}</small>` : ""}</div>` +
+      return `<div class="mc"><div class="mn"><b>${esc(name(p))}</b> <i>${esc(p.team || "")}${pos ? " " + esc(p.position || "") : ""}</i>${tag(p.injury)}${g ? `<small>${g}</small>` : ""}${more ? `<small>${more}</small>` : ""}</div>` +
         `<div class="mp"><strong title="Points scored">${f1(p.final)}</strong><small title="Our projection">${f1(p.points)}</small></div></div>`; };
+    // not starting on ESPN: the bench, then injured reserve, most projected points first; none of it is in the totals
+    const sits = [[20, "BE"], [21, "IR"]].flatMap(([slot, label]) => { const [x, y] = [L.players, M.players].map(ps => ps.filter(p => p.slot === slot).sort((p, q) => (q.points ?? -1) - (p.points ?? -1)));
+      return Array.from({ length: Math.max(x.length, y.length) }, (_, i) => `<li>${[x[i], y[i]].map(p => p ? cell(p, true) : '<div class="mc none"></div>').join(`<span class="ms">${label}</span>`)}</li>`); }).join("");
     const side = (n, t) => `<div><h2>${n}</h2><strong>${f1(t.before + t.scored)}</strong>${M.over ? "" : `<small>${f1(t.total)} projected</small>`}</div>`;
     const notes = [
       part ? `Your matchup runs through week ${M.through}. Later weeks are not projected yet, so this is only the chance to lead after this week.` : "",
       a.before || b.before ? `Both totals include the points brought into this week: ${f1(a.before)} for you, ${f1(b.before)} for ${foe}.` : "",
       idle.length || empty ? `${foe} has ${[idle.length ? names(idle) + " starting at 0" : "", empty ? empty + " empty spot" + (empty > 1 ? "s" : "") : ""].filter(Boolean).join(" and ")}. Your chance drops if they fix that.` : "",
       live.length ? `Playing now or waiting for the next sync, so counted at the projection from before kickoff: ${names(live)}.` : "",
-      none.length ? `No projection, so counted as 0: ${names(none)}.` : "",
-      M.over ? "" : "Both lineups are as set on ESPN at the last sync. The chance comes from 5,000 simulated weeks. Not proven yet: it has not been checked against real matchups."].filter(Boolean);
+      none.length ? `No projection, so counted as 0: ${names(none)}.` : ""].filter(Boolean);
     box.innerHTML = `<div class="mh"><div class="mt">${side(me, a)}${side(foe, b)}</div>` +
       (M.over ? `<div class="mo">${M.win === 0.5 ? `Level with ${foe}` : `${M.win > 0.5 ? "Ahead of" : "Behind"} ${foe}`}, ${a.total.toFixed(2)} to ${b.total.toFixed(2)}</div>`
         : `<div class="duel" role="img" aria-label="${part ? `Chance to lead after week ${M.week}` : "Win chance"}: you ${pct(M.win)}, ${foe} ${pct(1 - M.win)}"><i style="width:${M.win * 100}%"></i><u></u></div>` +
-          `<div class="duels"><span>${pct(M.win)}</span><span>${part ? `Chance to lead after week ${M.week}` : "Win chance"}</span><span>${pct(1 - M.win)}</span></div>`) + firstLock() + `</div>` +
+          `<div class="duels"><span>${pct(M.win)}</span><span>${part ? `Chance to lead after week ${M.week}` : "Win chance"}</span><span>${pct(1 - M.win)}</span></div>`) + `</div>` +
       `<ul class="ml" aria-label="Both lineups">${M.rows.map(r => `<li>${cell(mine[r.mine])}<span class="ms">${esc(r.slot)}</span>${cell(foes[r.theirs])}</li>`).join("")}</ul>` +
-      `<div class="vsn">${notes.map(t => `<p class="mut">${t}</p>`).join("")}</div>`;
+      (sits ? `<h3 class="mbh">Bench</h3><ul class="ml" aria-label="Both benches">${sits}</ul>` : "") +
+      (notes.length ? `<div class="vsn">${notes.map(t => `<p class="mut">${t}</p>`).join("")}</div>` : "");
   }
 
   // ---- loading and the states before there is a team to show

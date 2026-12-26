@@ -260,6 +260,7 @@ CREATE TABLE IF NOT EXISTS league_players (
     eligible         TEXT NOT NULL,         -- JSON list of slot ids he may fill
     locked           INTEGER NOT NULL,      -- 1 = ESPN had locked him in his slot
     points           REAL,                  -- ESPN's league points this week, only once his game was final at the sync
+    points_at        TEXT,                  -- the first sync that had them
     PRIMARY KEY (league_id, espn_id)
 );
 -- Both lineups as they stood at the last good sync before each kickoff of the week, to be scored later.
@@ -514,7 +515,7 @@ _ADDED_COLUMNS = {
     "ownership_runs": ["contest TEXT NOT NULL DEFAULT 'double_up'"],
     "cash_predictions": ["plan TEXT"],
     "leagues": ["matchups TEXT"],
-    "league_players": ["points REAL"],
+    "league_players": ["points REAL", "points_at TEXT"],
     "league_lineups": ["matchup TEXT"],
 }
 
