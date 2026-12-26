@@ -27,7 +27,8 @@ def world(sport, pool, seed=0, n=3000):
     q = [np.clip(p["proj"] + rng.uniform(-4, 4) + np.linspace(-8, 8, QUANTILES), 0, None) for p in pool]
     players = [dict(p, q=x, out=False) for p, x in zip(pool, q)]
     build = dk.optimize if sport == "nfl" else nba.optimize
-    field = ids(build(pool, 25, randomness=0.6, seed=seed, **({"qb_stack": 0} if sport == "nfl" else {})))
+    field = [ids(build([dict(p, proj=max(0.0, p["proj"] + 0.6 * p["sd"] * z)) for p, z in zip(pool, rng.standard_normal(len(pool)))],
+                       1, **({"qb_stack": 0} if sport == "nfl" else {})))[0] for _ in range(25)]     # 25 entrants who disagree
     return players, field, ev_lineups.climber(sport, pool, players, field, DU, (1, seed), n)
 
 
@@ -66,7 +67,7 @@ def test_nfl_rules_hold_for_ev_as_the_optimizer_itself_sees_them():
     rb = next(p for p in pool if p["position"] == "RB")
     gone = {p["dk_player_id"] for p in pool[::9]} - {rb["dk_player_id"]}
     top = Counter(d for lu in ids(dk.optimize(pool, 6, improve=climb)) for d in lu).most_common(1)[0][0]
-    rules = dict(qb_stack=2, bring_back=1, no_opp_dst=True, max_per_team=4, min_salary=48000,
+    rules = dict(qb_stack=2, bring_back=1, no_opp_dst=True, max_per_team=4,
                  slot_locks={rb["dk_player_id"]: "FLEX"}, excludes=gone)
     exposures = {top: (0.0, 0.34)} if top != rb["dk_player_id"] and top not in gone else {}
     lus = dk.optimize(pool, 6, min_unique=3, exposures=exposures, improve=climb, **rules)
@@ -76,7 +77,7 @@ def test_nfl_rules_hold_for_ev_as_the_optimizer_itself_sees_them():
         again = dk.optimize([p for p in pool if p["dk_player_id"] in mine], 1, **rules)
         assert again and set(ids(again)[0]) == mine and not mine & gone
         assert next(p for p in lu["players"] if p["slot"] == "FLEX")["dk_player_id"] == rb["dk_player_id"]
-        assert 48000 <= lu["salary"] <= 50000
+        assert lu["salary"] <= 50000
     assert all(len(set(a) & set(b)) <= 6 for a, b in itertools.combinations(ids(lus), 2))
     assert sum(top in lu for lu in ids(lus)) <= 2 or not exposures
 
@@ -85,13 +86,13 @@ def test_nba_slots_locks_and_excluded_teams_hold_for_ev():
     pool = nba_pool()
     _, _, climb = world("nba", pool)
     pinned = next(p for p in pool if p["team"] != "T3" and "SG" in nba._eligible(p))
-    rules = dict(slot_locks={pinned["dk_player_id"]: "UTIL"}, exclude_teams=["T3"], min_salary=49000)
+    rules = dict(slot_locks={pinned["dk_player_id"]: "UTIL"}, exclude_teams=["T3"])
     lus = nba.optimize(pool, 5, min_unique=2, improve=climb, **rules)
     assert len(lus) == 5
     for lu in lus:
         assert [p["slot"] for p in lu["players"]] == nba.SLOTS and all(p["slot"] in nba._eligible(p) for p in lu["players"])
         assert lu["players"][7]["dk_player_id"] == pinned["dk_player_id"] and "T3" not in {p["team"] for p in lu["players"]}
-        assert 49000 <= lu["salary"] <= 50000 and len({p["game_id"] for p in lu["players"]}) >= 2
+        assert lu["salary"] <= 50000 and len({p["game_id"] for p in lu["players"]}) >= 2
 
 
 def test_a_questionable_player_sits_in_part_of_the_games():
@@ -121,7 +122,7 @@ def test_ev_from_the_database_uses_the_contest_and_is_refused_after_lock(con):  
 
 
 def test_the_api_builds_for_ev_only_when_asked(client, monkeypatch):  # noqa: F811
-    body = {"game_day": DAY, "draft_group_id": DG, "n": 2, "randomness": 0.0}
+    body = {"game_day": DAY, "draft_group_id": DG, "n": 2}
     plain = client.post("/api/nba/optimize", json=body).json()
     assert plain["ev"] is None
     r = client.post("/api/nba/optimize", json=dict(body, optimize_for="ev"))

@@ -52,7 +52,7 @@ const col={name:p=>p.name,position:p=>p.position,team:p=>p.team,salary:p=>p.sala
 // ---- saved work (localStorage): settings for all slates; locks, excludes, max % and swap time per slate
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}return null};
 const OPK=dg=>"fp.nflOpt."+dg,SETK="fp.nflOptSettings";
-const SET=["goal","n","min_unique","qb_stack","bring_back","randomness","min_salary","max_exposure","no_opp_dst","no_low_mkt"];
+const SET=["goal","n","min_unique","qb_stack","bring_back","max_exposure","no_opp_dst","no_low_mkt"];
 function saveOpt(){if(!S.dg)return;
   LS(OPK(S.dg),JSON.stringify({lock:[...S.lock],excl:[...S.excl],exp:S.exp,slot:S.slot,swap:S.swapSet?S.swap:null}))}
 function restoreOpt(){S.lock=new Set();S.excl=new Set();S.exp={};S.slot={};S.swapSet=false;
@@ -118,8 +118,8 @@ function body(){
   const g=id=>+$(id).value, ex={};
   for(const [k,v] of Object.entries(S.exp))ex[k]=v/100;
   return {run_id:S.run,draft_group_id:S.dg,n:g("n"),locks:[...S.lock],excludes:[...new Set([...S.excl,...S.pool.filter(p=>lowOut(p,S.lock,"no_low_mkt")).map(p=>p.dk_player_id)])],exposures:ex,
-    max_exposure:g("max_exposure")/100,min_unique:g("min_unique"),qb_stack:g("qb_stack"),min_salary:g("min_salary"),bring_back:g("bring_back"),
-    randomness:g("randomness"),no_opp_dst:$("no_opp_dst").checked,swap_utc:S.swap,
+    max_exposure:g("max_exposure")/100,min_unique:g("min_unique"),qb_stack:g("qb_stack"),bring_back:g("bring_back"),
+    no_opp_dst:$("no_opp_dst").checked,swap_utc:S.swap,
     slot_locks:Object.fromEntries(Object.entries(S.slot).filter(([k])=>S.lock.has(+k))),...GOAL.body()};
 }
 async function post(url,b){return fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)})}
@@ -132,7 +132,7 @@ $("go").onclick=async()=>{
     const j=await r.json();S.lus=j.lineups||[];S.lusDg=S.dg;$("status").textContent=`${j.n} lineups${j.ev?", built for EV":""}`;GOAL.built(b);$("csv").disabled=!S.lus.length;show(j);
   }finally{$("go").disabled=false}
 };
-$("csv").onclick=()=>{ // built from the lineups on screen, so the file always matches the cards (randomness included)
+$("csv").onclick=()=>{ // built from the lineups on screen, so the file always matches the cards
   if(!S.lus.length)return;
   const txt="QB,RB,RB,WR,WR,WR,TE,FLEX,DST\n"+S.lus.map(lu=>lu.players.map(p=>p.dk_player_id).join(",")).join("\n")+"\n";
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type:"text/csv"}));a.download=`dk_lineups_${S.lusDg}.csv`;a.click();

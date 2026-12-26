@@ -73,9 +73,9 @@ function cashBox(o){
 function evGoal(o){
   const id=k=>$(o.pre+k);let made=null;       // made = the contest the cards on screen were built for, null = by projection
   const on=()=>id("goal").value==="ev";
-  function draw(){const ev=on(),r=id("randomness");r.disabled=ev;r.title=ev?"Not used when building for EV":"";
+  function draw(){const ev=on();
     id("evnote").hidden=!ev;
-    if(ev)id("evnote").innerHTML=`EV is the expected profit per entry in the contest set under Cash % below: <b>${esc(o.cash().words())}</b>. It does not cover GPPs. Randomness is not used. Not proven yet: on past contests it built nearly the same lineups as Projection with Randomness at 0.`+
+    if(ev)id("evnote").innerHTML=`EV is the expected profit per entry in the contest set under Cash % below: <b>${esc(o.cash().words())}</b>. It does not cover GPPs. Not proven yet: on past contests it built nearly the same lineups as Projection.`+
       (made&&made!==JSON.stringify(o.cash().contest())?` <span class="err">The contest has changed since these lineups were built. Press Optimize again.</span>`:"")}
   id("goal").addEventListener("change",draw);
   return {on,draw,body:()=>on()?{optimize_for:"ev",contest:o.cash().contest()}:{},

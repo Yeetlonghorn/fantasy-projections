@@ -6,7 +6,7 @@ const NSLOTS=["PG","SG","SF","PF","C","G","F","UTIL"];
 const S={tips:[],pool:[],left:[],pos:"ALL",q:"",lock:new Set(),excl:new Set(),exp:{},slot:{},swap:null,run:null,gd:null,dg:null,slate:null,sort:"proj",dir:-1,lus:[],es:null};
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}return null};
 const SLK=d=>"fp.nbaSlate."+d,OPK=g=>"fp.nbaOpt."+g,SETK="fp.nbaOptSettings";
-const SET=["ngoal","nn","nmin_unique","nrandomness","nmin_salary","nmax_exposure","nno_low_mkt"];
+const SET=["ngoal","nn","nmin_unique","nmax_exposure","nno_low_mkt"];
 const val=p=>p.salary?p.proj/(p.salary/1000):0;
 const rp=p=>Array.isArray(p.roster_positions)?p.roster_positions:String(p.roster_positions||p.position||"").split(/[\/,]/).map(x=>x.trim());
 const nbaSlots=p=>NSLOTS.filter(s=>rp(p).includes(s));
@@ -107,7 +107,7 @@ function body(){
   const g=id=>+$(id).value,ex={};
   for(const [k,v] of Object.entries(S.exp))ex[k]=v/100;
   return {game_day:S.gd,draft_group_id:S.dg,run_id:S.run,n:g("nn"),locks:[...S.lock],excludes:[...new Set([...S.excl,...S.pool.filter(p=>lowOut(p,S.lock,"nno_low_mkt")).map(p=>p.dk_player_id)])],swap_utc:S.swap,
-    exposures:ex,max_exposure:g("nmax_exposure")/100,min_unique:g("nmin_unique"),randomness:g("nrandomness"),min_salary:g("nmin_salary"),
+    exposures:ex,max_exposure:g("nmax_exposure")/100,min_unique:g("nmin_unique"),
     slot_locks:Object.fromEntries(Object.entries(S.slot).filter(([k])=>S.lock.has(+k))),...GOAL.body()};
 }
 const post=(url,b)=>fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});

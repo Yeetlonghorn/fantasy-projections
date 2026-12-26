@@ -20,17 +20,13 @@ def main():
     ap.add_argument("--qb-stack", type=int, default=1)
     ap.add_argument("--bring-back", type=int, default=0)
     ap.add_argument("--max-per-team", type=int, default=4)
-    ap.add_argument("--min-salary", type=int, default=0)
-    ap.add_argument("--randomness", type=float, default=0.0)
-    ap.add_argument("--seed", type=int)
     a = ap.parse_args()
     con = db.connect()
     pool = load_pool(con, a.run_id, a.draft_group)
     print(f"pool: {len(pool)} players")
     lus = optimize(pool, a.n, locks=a.lock, excludes=a.exclude, max_exposure=a.max_exposure,
                    min_unique=a.min_unique, qb_stack=a.qb_stack, bring_back=a.bring_back,
-                   max_per_team=a.max_per_team, min_salary=a.min_salary,
-                   randomness=a.randomness, seed=a.seed)
+                   max_per_team=a.max_per_team)
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(to_dk_csv(lus))

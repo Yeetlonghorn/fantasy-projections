@@ -30,8 +30,6 @@
     <label>Min unique players<input type="number" id="min_unique" value="2" min="1" max="9"></label>
     <label>QB stack (WR/TE teammates)<select id="qb_stack"><option value="0" selected>Off</option><option value="1">QB + 1</option><option value="2">QB + 2</option><option value="3">QB + 3</option></select></label>
     <label>Bring-back (opp skill)<select id="bring_back"><option value="0" selected>Off</option><option value="1">1</option><option value="2">2</option></select></label>
-    <label>Randomness (0-1)<input type="number" id="randomness" value="0.15" min="0" max="1" step="0.05"></label>
-    <label>Min salary ($, 0 = none)<input type="number" id="min_salary" value="0" min="0" max="50000" step="100"></label>
     <label>Global max exposure %<input type="number" id="max_exposure" value="100" min="1" max="100"></label>
     <label class="chk"><input type="checkbox" id="no_opp_dst"> No DST vs own offense</label>
     <label class="chk" title="Leave out players marked with a red ! (under half the projection from betting markets; DST: none). Locked players stay in."><input type="checkbox" id="no_low_mkt"> <span>Leave out low-market players (<span class="lowmkt">!</span>)</span></label>
@@ -63,8 +61,6 @@
     <label title="Projection: the lineups with the most DK points. EV: the lineups with the highest expected profit in the double-up or 50/50 set under Cash %.">Optimize for<select id="ngoal"><option value="projection" selected>Projection</option><option value="ev">EV</option></select></label>
     <label>Lineups<input type="number" id="nn" value="10" min="1" max="150"></label>
     <label>Min unique players<input type="number" id="nmin_unique" value="2" min="1" max="8"></label>
-    <label>Randomness (0-1)<input type="number" id="nrandomness" value="0.15" min="0" max="1" step="0.05"></label>
-    <label>Min salary ($, 0 = none)<input type="number" id="nmin_salary" value="0" min="0" max="50000" step="100"></label>
     <label>Global max exposure %<input type="number" id="nmax_exposure" value="100" min="1" max="100"></label>
     <label class="chk" title="Leave out players marked with a red ! (under half the projection from betting markets). Locked players stay in."><input type="checkbox" id="nno_low_mkt"> <span>Leave out low-market players (<span class="lowmkt">!</span>)</span></label>
    </div>
