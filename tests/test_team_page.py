@@ -80,9 +80,13 @@ def test_the_player_list_is_only_on_rankings(browser, env):  # noqa: F811
         page.click('#range [data-k="week"]')
         assert page.get_attribute('#range [data-k="week"]', "aria-pressed") == "true"
         page.goto("http://localhost:8000/")
-        page.wait_for_selector("#lgfilter")
-        assert page.is_visible("#lgfilter") and "which we don't project" in page.text_content("#lgnotes")   # closed under "Scoring"
-        page.click('#lgfilter [data-k="mine"]')
+        phone = size["width"] == 390                  # there the filter is a menu in the row of buttons (rankings_top.js)
+        page.wait_for_selector("[aria-label=Players]" if phone else "#lgfilter")
+        assert "which we don't project" in page.text_content("#lgnotes")   # closed under "Scoring"
+        if phone:
+            page.select_option("[aria-label=Players]", "mine")
+        else:
+            page.click('#lgfilter [data-k="mine"]')
         assert "on" in page.get_attribute('#lgfilter [data-k="mine"]', "class")
         assert errors == []
         page.close()
